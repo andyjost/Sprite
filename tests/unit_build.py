@@ -160,7 +160,9 @@ class TestDistribution(cytest.TestCase):
       if os.name == 'nt':
         # Windows Python needs its original DLL layout. Explicitly disable
         # front-end discovery beside that interpreter as well as on PATH.
-        env.update(SPRITE_FRONTEND='', CC='clang-cl', CXX='clang-cl')
+        from curry import config
+        compiler = config.cxx_tool()
+        env.update(SPRITE_FRONTEND='', CC=compiler, CXX=compiler)
       build, prefix = root / 'build', root / 'install'
       def run(*command):
         result = subprocess.run(list(map(str, command)),

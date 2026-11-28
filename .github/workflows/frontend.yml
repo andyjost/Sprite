@@ -643,6 +643,7 @@ jobs:
         run: |
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if exist "%VSPATH%\VC\Tools\Llvm\x64\bin\clang-cl.exe" set "PATH=%VSPATH%\VC\Tools\Llvm\x64\bin;%PATH%"
           python -m pip install --retries 3 --quiet cmake ninja || exit /b 1
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DPython_EXECUTABLE=%pythonLocation%\python.exe -DWITH_PAKCS= -DWITH_ICURRY= -DWITH_CURRY_FRONTEND=%GITHUB_WORKSPACE%\frontend-work\build\curry-frontend.exe > frontend-work\logs\cmake.log 2>&1 || (type frontend-work\logs\cmake.log & exit /b 1)
           cmake --build build --parallel > frontend-work\logs\stage.log 2>&1 || (type frontend-work\logs\stage.log & exit /b 1)

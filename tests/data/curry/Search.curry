@@ -1,5 +1,6 @@
 module Search where
 import Control.SetFunctions
+import Sprite.Stream
 
 data Op = A | B | C | D | E | F
   deriving (Eq, Show)
@@ -43,3 +44,9 @@ failedChoice :: Int
 failedChoice = (failed ? failed) ? 2
 loops :: Int
 loops = loop ? loop
+
+data Box = Box
+instance Show Box where
+  show Box = if isEmpty (set0 (loop ? 1)) then "empty" else "value"
+printerMain :: IO ()
+printerMain = yield Box
