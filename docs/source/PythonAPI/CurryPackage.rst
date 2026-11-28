@@ -65,9 +65,13 @@ it does not set interpreter flags.  The docstring of ``curry.interpreter.flags``
      - ``auto``
      - ``auto`` selects llvmlite, then a C++ compiler, then the interpreter alone with one warning. Forced ``llvm`` and ``cxx`` error when unavailable.
 
+   * - ``search``
+     - ``fair``
+     - Search order: ``fair`` takes turns between alternatives; ``dfs`` tries the left alternative first without rotation. ``curry.eval`` and ``curry.solve`` accept ``search=`` for one evaluation.
+
    * - ``rotation``
      - ``time:10ms``
-     - How the runtime paces the rotation of its queue of alternatives: time mode (``time:<N><unit>``) or step mode (``steps:<N>``), in which the order of the values of a search reproduces.  ``SPRITE_ROTATION`` sets it alone.
+     - How the runtime paces the rotation of its queue of alternatives: time mode (``time:<N><unit>``) or step mode (``steps:<N>``), in which the order of the values of a search reproduces.  ``SPRITE_ROTATION`` sets it alone. Under ``dfs`` it sets only the cancellation polling cadence.
 
    * - ``stack_limit``
      - ``4194304``

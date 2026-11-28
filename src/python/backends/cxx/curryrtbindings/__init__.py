@@ -150,7 +150,7 @@ RuntimeStateBase.interp = property(
 
 
 class RuntimeState(RuntimeStateBase):
-  def __init__(self, interp, goal=None):
+  def __init__(self, interp, goal=None, *, search=None):
     self.interp = interp
     istate = interp.backend.get_interpreter_state(interp)
     self.tracing = interp.flags['trace']
@@ -168,7 +168,7 @@ class RuntimeState(RuntimeStateBase):
         self, istate, goal, self.tracing, self.stack_limit
       , self.rotation_steps, self.rotation_quantum_ns, self.checker
       , 0 if interp.flags['worker_stack'] is None else int(interp.flags['worker_stack'])
-      , getattr(SearchMode, interp.flags['search'])
+      , getattr(SearchMode, interp.flags['search'] if search is None else search)
       )
     # The count of the stepper starts here (StepCounter.reset_global).
     self._step_base = 0

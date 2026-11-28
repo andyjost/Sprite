@@ -61,6 +61,106 @@ print('ok')
       self.assertEqual(json.loads(child(self, mode,
         "print(json.dumps(list(curry.eval(M.order))))")), expected)
 
+  def test_keyword_order(self):
+    for mode, expected in [('fair', [2, 0, 1]), ('dfs', [0, 1, 2])]:
+      other = 'dfs' if mode == 'fair' else 'fair'
+      self.assertEqual(json.loads(child(self, mode, """
+assert list(curry.eval(M.order)) == %r
+assert list(curry.eval(M.order, search=None)) == %r
+assert [a.value for a in curry.solve(M.order)] == list(curry.eval(M.order))
+assert [a.value for a in curry.solve(M.order, search=None)] == list(curry.eval(M.order))
+print(json.dumps(list(curry.eval(M.order, search=%r))))
+assert curry.flags['search'] == %r
+""" % (expected, expected, other, mode))),
+          [0, 1, 2] if other == 'dfs' else [2, 0, 1])
+
+  def test_keyword_solve(self):
+    self.assertEqual(child(self, 'fair', """
+def answers(**kwds):
+  goal = curry.parse('xs ++ ys =:= [1,2,3] where xs, ys free')
+  return [(str(a.value), str(a.bindings['xs']), str(a.bindings['ys']))
+          for a in curry.solve(goal, **kwds)]
+dfs = answers(search='dfs')
+assert [xs for _, xs, _ in dfs] == ['[1, 2, 3]', '[1, 2]', '[1]', '[]'], dfs
+assert sorted(dfs) == sorted(answers(search='fair'))
+assert answers(search=None) == answers()
+assert curry.flags['search'] == 'fair'
+print('ok')
+"""), 'ok')
+
+  def test_keyword_validation(self):
+    self.assertEqual(child(self, 'fair', """
+from unittest.mock import patch
+from curry.interpreter.flags import check_flags
+from curry.backends.cxx import curryrtbindings as native
+# Validation precedes goal construction as well as any runtime step.
+with patch.object(native.RuntimeState, '__init__',
+                  side_effect=AssertionError('evaluation started')) as start:
+  for evaluate in (curry.eval, curry.solve):
+    for bad in ('bfs', 1, ''):
+      try:
+        check_flags({'search': bad})
+      except curry.FlagError as error:
+        expected = str(error)
+      try:
+        evaluate(object(), search=bad)
+      except curry.FlagError as error:
+        assert str(error) == expected, str(error)
+      else:
+        raise AssertionError('accepted invalid search')
+      assert curry.flags['search'] == 'fair'
+    try:
+      evaluate(M.order, 'dfs')
+    except TypeError:
+      pass
+    else:
+      raise AssertionError('accepted positional search')
+  start.assert_not_called()
+print('ok')
+"""), 'ok')
+
+  def test_keyword_retained(self):
+    self.assertEqual(child(self, 'fair', """
+import cytest
+for evaluate in (curry.eval, curry.solve):
+  results = evaluate(M.order, search='dfs')
+  assert curry.flags['search'] == 'fair'
+  # Interpreter.flags permits in-place changes without retiring the session.
+  cytest.raw.interp().flags['search'] = 'dfs'
+  cytest.raw.interp().flags['search'] = 'fair'
+  values = list(results)
+  if evaluate is curry.solve:
+    values = [a.value for a in values]
+  assert values == [0, 1, 2], values
+print('ok')
+"""), 'ok')
+
+  def test_keyword_nested_order(self):
+    self.assertEqual(json.loads(child(self, 'fair', """
+print(json.dumps(list(curry.eval(M.nestedOrder, search='dfs'))))
+assert curry.flags['search'] == 'fair'
+""")), [[0, 1, 2]])
+
+  @cytest.skipIfGcStress('279,936 leaves collect at every step')
+  def test_keyword_memory(self):
+    self.assertEqual(child(self, 'fair', """
+from unittest.mock import patch
+from curry.backends.cxx import curryrtbindings as native
+original = native.RuntimeState.generate_values
+largest = 0
+def observe(rts):
+  global largest
+  for value in original(rts):
+    largest = max(largest, rts.queue_size)
+    yield value
+with patch.object(native.RuntimeState, 'generate_values', observe):
+  count = sum(1 for _ in curry.eval(M.main, search='dfs'))
+assert count == 21875, count
+assert largest <= 36, largest
+assert curry.flags['search'] == 'fair'
+print('ok')
+"""), 'ok')
+
   def test_same_values(self):
     results = []
     for mode in ['fair', 'dfs']:

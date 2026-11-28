@@ -19,7 +19,7 @@ import types
 import builtins as _builtins
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from os import PathLike
-from typing import Any, ClassVar, Final, NamedTuple, NoReturn, TypeAlias, TypeVar, final
+from typing import Any, ClassVar, Final, Literal, NamedTuple, NoReturn, TypeAlias, TypeVar, final
 
 # Runtime arguments and name; defaults are sys.argv[1:] and sys.argv[0].
 program_arguments: list[str]
@@ -471,7 +471,7 @@ class Module(types.ModuleType):
 # Evaluation
 # ---------------------------------------------------------------------------
 
-def eval(goal: Convertible) -> Results[PyValue]:
+def eval(goal: Convertible, *, search: Literal['fair', 'dfs'] | None = None) -> Results[PyValue]:
   """
   The values of ``goal``, lazily: nothing runs at the call; each ``next``
   runs the Fair Scheme to the next value and yields it as Python data by
@@ -483,11 +483,15 @@ def eval(goal: Convertible) -> Results[PyValue]:
   term or anything ``term`` converts, except a bare ``str``, which raises
   ``ConversionError`` naming ``parse`` (text) and ``term`` (a String).
 
+  ``search`` selects the order of this evaluation, ``'fair'`` or
+  ``'dfs'`` (the flag ``search``); ``None``, the default, takes the
+  flag of the session.  Another value raises ``FlagError`` at the call.
+
   >>> list(curry.eval(Coin.coin)), list(curry.eval(P.failed)), list(curry.eval((Coin.coin, 'ab')))
   ([0, 1], [], [(0, 'ab'), (1, 'ab')])
   """
 
-def solve(goal: Convertible) -> Results[Answer]:
+def solve(goal: Convertible, *, search: Literal['fair', 'dfs'] | None = None) -> Results[Answer]:
   """
   The answers of ``goal``: for each value, an ``Answer`` of the value and
   the bindings of every held free variable of the goal, named or unnamed,
@@ -496,6 +500,10 @@ def solve(goal: Convertible) -> Results[Answer]:
   (PAKCS: ``{x=x, y=x} True`` for ``x =:= y``).
   ``print(answer)`` is the REPL's line.  Two different variables with one
   name raise ``CurryTypeError`` at the call.
+
+  ``search`` selects the order of this evaluation, ``'fair'`` or
+  ``'dfs'`` (the flag ``search``); ``None``, the default, takes the
+  flag of the session.  Another value raises ``FlagError`` at the call.
 
   >>> for a in curry.solve(curry.parse('not b where b free')): print(a)
   {b=False} True

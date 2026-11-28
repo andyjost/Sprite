@@ -31,7 +31,7 @@ class Goal:
   def expr(self):
     return self._expr
 
-  def evaluate(self, interp):
+  def evaluate(self, interp, *, search=None):
     '''
     Start the evaluation and return a generator of runtime nodes.
 
@@ -50,7 +50,7 @@ class Goal:
     expr, self._expr = self._expr, None
     if expr is None:
       raise ValueError('the goal was evaluated already')
-    results = evaluator.evaluate(interp, expr)
+    results = evaluator.evaluate(interp, expr, search=search)
     return _values(interp, results)
 
   def __str__(self):

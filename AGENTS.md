@@ -378,6 +378,13 @@ reproducers pass.
   flag `rotation`) and in step mode (`steps:65536`) under the test runner,
   the benchmark harness and CI, where the exact counters and the order of
   the values of a search must reproduce.
+- The interpreter flag `search` selects the order of a search: `fair`
+  (the default, the order of the Fair Scheme) or `dfs` (depth-first,
+  the left alternative first, no rotation). `curry.eval` and
+  `curry.solve` take `search=` for one evaluation. Under `dfs` the
+  flag `rotation` sets only how often the cancellation is polled.
+  `tests/unit_search.py` pins the order, the equal values and the
+  bound of the queue.
 - A goal without a type signature keeps its class constraints. Sprite
   defaults them as the PAKCS REPL does (`Num` and `Integral` to `Int`, `Fractional` and `Floating` to
   `Float`, `Monad` to `IO`, a lone `Data` to `Bool`) and rejects the rest

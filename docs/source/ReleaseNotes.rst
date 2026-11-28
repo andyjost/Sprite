@@ -9,6 +9,15 @@ A compile error now shows the front end's whole diagnostic below its first line 
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
+The interpreter flag ``search`` selects the order of a search: ``fair``, the
+default and the order of the Fair Scheme, or ``dfs``, depth-first with the left
+alternative first. A search that ends has the same values under both. Under
+``dfs`` the pending alternatives are bounded by the depth of the search, and an
+alternative that never ends hides the values after it. Set the flag with
+``curry.reset(search='dfs')``, with ``SPRITE_INTERPRETER_FLAGS=search:dfs`` or
+with ``:set search dfs`` in the REPL, or select the order of one evaluation with
+``curry.eval(goal, search='dfs')`` and ``curry.solve(goal, search='dfs')``.
+
 0.9.0a3 (2026-11-10)
 ====================
 

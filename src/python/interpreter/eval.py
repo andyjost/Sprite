@@ -1,6 +1,6 @@
 '''The lazy searches returned by Interpreter.eval and Interpreter.solve.'''
 
-from . import conversions
+from . import conversions, flags
 from .. import backends, expressions, inspect
 from ..objects import CurryNodeInfo
 from ..objects.results import Answer, Bindings, Results, Stream
@@ -128,14 +128,14 @@ def _live_values(interp, session, values):
     yield value
 
 
-def _run(interp, goal, convert, answer=False, session=None):
+def _run(interp, goal, convert, answer=False, session=None, search=None):
   if session is None:
     session = interp._session
   if interp._session is not session:
     raise StaleError('the interpreter was reset before consuming the results')
   # Creating a runtime state can inspect the root. Defer it until next().
   interp.backend.before_evaluation(interp)
-  values = goal.evaluate(interp)
+  values = goal.evaluate(interp, search=search)
   try:
     for value in _live_values(interp, session, values):
       bindings = Bindings() if answer else None
@@ -158,9 +158,11 @@ def _run(interp, goal, convert, answer=False, session=None):
     values.close()
 
 
-def eval(interp, *args, **kwds):
+def eval(interp, *args, search=None, **kwds):
   """Return the converted values of an internal goal description."""
-  return _evaluate(interp, args, kwds, raw=False)
+  if search is not None:
+    flags.check_flags({'search': search})
+  return _evaluate(interp, args, kwds, raw=False, search=search)
 
 
 def eval_nodes(interp, *args, **kwds):
@@ -168,18 +170,20 @@ def eval_nodes(interp, *args, **kwds):
   return _evaluate(interp, args, kwds, raw=True)
 
 
-def _evaluate(interp, args, kwds, raw):
+def _evaluate(interp, args, kwds, raw, search=None):
   session = interp._session
   args = _arguments(interp, args, kwds)
   variables = [v for v in walk_forms(args) if isinstance(v, Var)]
   goal = goals.make_goal(interp, args, exprtype=kwds.pop('exprtype', None), anchors=kwds)
   text = goal.text or _lazy_text(args[0])
   convert = None if raw else _converter(interp, expressions.result_type(interp, goal.expr), variables)
-  return Results(_run(interp, goal, convert, session=session), text)
+  return Results(_run(interp, goal, convert, session=session, search=search), text)
 
 
-def solve(interp, goal):
+def solve(interp, goal, *, search=None):
   '''Return a Results of Answer(value, bindings), reporting every held Var.'''
+  if search is not None:
+    flags.check_flags({'search': search})
   session = interp._session
   args = _arguments(interp, (goal,), {})
   value = args[0]
@@ -193,7 +197,7 @@ def solve(interp, goal):
     goal = goals.make_goal(interp, ((value, bindings),))
     convert = _converter(interp, expressions.result_type(interp, goal.expr), variables)
     def answers():
-      values = _run(interp, goal, convert, session=session)
+      values = _run(interp, goal, convert, session=session, search=search)
       try:
         for result, bindings in values:
           parts = []
@@ -207,7 +211,7 @@ def solve(interp, goal):
   else:
     goal = goals.make_goal(interp, args)
     convert = _converter(interp, expressions.result_type(interp, goal.expr), all_vars)
-    values = _run(interp, goal, convert, answer=True, session=session)
+    values = _run(interp, goal, convert, answer=True, session=session, search=search)
   return Results(values, _lazy_text(value))
 
 
