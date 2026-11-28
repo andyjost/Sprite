@@ -106,6 +106,7 @@ runs Curry in a browser.
 
    PythonAPI/index
    CompilationOptions
+   SearchOrder
    REPL
    CommandLineInterface/index
 
