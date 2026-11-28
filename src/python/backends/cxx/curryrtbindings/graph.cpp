@@ -922,7 +922,7 @@ namespace curryrt { namespace python
       .def_readonly("time_rotations", &RuntimeState::time_rotations,
           "Internal diagnostic: rotation requests, including requests that cross nested queues.", curryrt::python::heap_access{})
       .def_readonly("time_rotation_bounded", &RuntimeState::time_rotation_bounded,
-          "Internal diagnostic: turns ended at the deferred-tick bound.", curryrt::python::heap_access{})
+          "Internal diagnostic: turns ended at the deadline before meeting the step minimum.", curryrt::python::heap_access{})
       .def_readonly("time_rotation_deferred", &RuntimeState::time_rotation_deferred,
           "Internal diagnostic: ticks deferred before a turn can rotate.", curryrt::python::heap_access{})
       .def_readonly("time_turn_maximum", &RuntimeState::time_turn_maximum,

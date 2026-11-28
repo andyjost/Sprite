@@ -162,11 +162,14 @@ namespace curryrt
     size_t                 rotation_steps;
     size_t                 rotation_next;
     uint64_t               rotation_quantum_ns;
+    // Internal clock seam for native tests; read only by time_rotation_due.
+    static uint64_t time_rotation_clock_ns();
+    uint64_t             (*time_now_ns)() = time_rotation_clock_ns;
+    static constexpr uint64_t TIME_TURN_QUANTA = 100;
     // Diagnostics updated only on a tick, never on the safepoint fast path:
     // requested rotations (one request may rotate nested queues too),
-    // rotations at the tick bound, deferred ticks, and the largest frozen
+    // rotations at the deadline, deferred ticks, and the largest frozen
     // minimum and sampled depth.
-    static constexpr size_t TIME_TURN_MAX_DEFERRED = 100;
     size_t                 time_rotations = 0;
     size_t                 time_rotation_bounded = 0;
     size_t                 time_rotation_deferred = 0;

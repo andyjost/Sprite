@@ -19,13 +19,13 @@
 // the scheduler fixes a minimum of completed steps from the C-stack depth.
 // The minimum grows with stack depth so a deep evaluation does new work
 // in a turn and not only its descent.  A shallow turn needs just one step.
-// A turn has three intervals: until the first tick it observes (at most a
-// quantum and a completed step); until its minimum is met or K ticks have
-// been deferred (K = 100); and until the next tick is observed at a
-// completed step.  If already eligible at the first tick, it rotates then.
+// At that tick it also fixes a deadline K quanta later (K = 100), using
+// this evaluation's quantum. A turn lasts at most until its first observed
+// tick (a quantum and the step in progress), then K quanta, then until the
+// next tick is observed at a completed step (a quantum and that step).
+// The minimum of steps only shortens this bound. It holds whatever a step
+// costs, provided each step ends and the ticker thread is scheduled.
 // A waiting alternative waits for these intervals in each turn ahead of it.
-// This bound assumes the ticker thread is scheduled; a step that does not
-// end cannot be interrupted.  The fixed minimum only shortens the bound.
 //
 // The thread starts at the first evaluation in time mode and parks on a
 // condition variable while no such evaluation is on the C stack (TickerScope

@@ -71,8 +71,8 @@ namespace curryrt
   // program alone; in time mode it is the quantum of the ticker, which sets
   // g_tick (curryrt/ticker.hpp), and the check is a load of the byte and a
   // branch.  A tick rotates after the turn's fixed minimum of steps or
-  // its bound on deferred ticks;
-  // time_rotation_due computes it on the first tick from the C-stack depth.
+  // its deadline; time_rotation_due fixes both at the first contested tick,
+  // sampling the C-stack depth and the monotonic clock.
   // Both modes keep the increment of ``stepcount``, which the
   // concurrent conjunction reads, and the test of the mode.  The
   // target is the outermost queue that holds more than one configuration,

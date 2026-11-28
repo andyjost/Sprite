@@ -4,13 +4,23 @@
 #include "curryrt/state/rts.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <chrono>
+#include <limits>
 #include <sstream>
 
 namespace curryrt
 {
+  uint64_t RuntimeState::time_rotation_clock_ns()
+  {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+      ).count();
+  }
+
   bool RuntimeState::time_rotation_due(Queue * Q)
   {
     Configuration * C = Q->front();
+    auto const now = this->time_now_ns();
     if(!C->time_turn_minimum)
     {
       char probe;
@@ -30,22 +40,28 @@ namespace curryrt
       // Include this tick's completed step.  Freeze the minimum here:
       // following a stack that keeps growing could starve the next turn.
       C->time_turn_start = C->steps - 1;
+      // Saturate an unrepresentably distant deadline instead of wrapping.
+      auto const latest = std::numeric_limits<uint64_t>::max();
+      C->time_turn_deadline_ns =
+          this->rotation_quantum_ns > (latest - now) / TIME_TURN_QUANTA
+          ? latest : now + TIME_TURN_QUANTA * this->rotation_quantum_ns;
       this->time_turn_maximum = std::max(
           this->time_turn_maximum, C->time_turn_minimum
         );
     }
-    // Without coalesced ticks, a turn lasts at most its time to the first
-    // observed tick, then K more quanta, then the observing step (K = 100).
-    // This counter bounds observed ticks: a step longer than a quantum can
-    // merge ticker pulses in the byte. The minimum only shortens the turn;
-    // the ticker must run, and an unfinished step cannot be interrupted.
-    if(C->time_turn_deferred == TIME_TURN_MAX_DEFERRED)
-      ++this->time_rotation_bounded;
-    else if(C->steps - C->time_turn_start < C->time_turn_minimum)
+    // A turn lasts at most until its first observed tick (a quantum and
+    // the step in progress), then K quanta (K = 100), then until the next
+    // tick is observed at a completed step (a quantum and that step).
+    // The minimum only shortens this bound. It holds whatever a step costs,
+    // provided each step ends and the ticker thread is scheduled.
+    if(C->steps - C->time_turn_start < C->time_turn_minimum)
     {
-      ++C->time_turn_deferred;
-      ++this->time_rotation_deferred;
-      return false;
+      if(now < C->time_turn_deadline_ns)
+      {
+        ++this->time_rotation_deferred;
+        return false;
+      }
+      ++this->time_rotation_bounded;
     }
     ++this->time_rotations;
     return true;
@@ -171,7 +187,7 @@ namespace curryrt
     if(Q->size() > 1)
     {
       Q->front()->time_turn_minimum = 0;
-      Q->front()->time_turn_deferred = 0;
+      Q->front()->time_turn_deadline_ns = 0;
       Q->rotate();
     }
   }
