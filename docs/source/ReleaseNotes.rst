@@ -9,9 +9,6 @@ A compile error now shows the front end's whole diagnostic below its first line 
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
-In fair search with time rotation, a deep evaluation could spend each turn
-resuming its stack and do almost no work. A turn now gets a fixed minimum
-of steps based on its depth before yielding to a waiting alternative (#290).
 The interpreter flag ``search`` selects the order of a search: ``fair``, the
 default and the order of the Fair Scheme, or ``dfs``, depth-first with the left
 alternative first. A search that ends without an error finds the same values
@@ -25,6 +22,12 @@ the flag with ``curry.reset(search='dfs')``, with
 ``SPRITE_INTERPRETER_FLAGS=search:dfs`` or with ``:set search dfs`` in the REPL,
 or select the order of one evaluation with ``curry.eval(goal, search='dfs')``
 and ``curry.solve(goal, search='dfs')``.
+
+Under the fair order with time rotation, a deep evaluation could spend each
+turn on the descent to the place where it had stopped and do almost no new
+work. A turn now gets a minimum of steps that grows with the depth of its
+stack, and a deadline of 100 quanta, before it yields to a waiting
+alternative (#290).
 
 On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
 
