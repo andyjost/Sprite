@@ -744,15 +744,33 @@ report(finite=sorted(str(x) for x in curry.eval(R.nested(128 if cytest.GC_STRESS
 
   @cytest.skipIfGcStress('deep retained lists collect at every step')
   def test_retained_lists_make_progress(self):
-    # At 200000 the former rule repeatedly re-entered length at its root
-    # for over 300 seconds.  The child timeout is a hang guard, not a timing
-    # assertion; this finishes in a few seconds with the depth allowance.
+    # Twelve alternatives, each about as deep as its list is long.  At
+    # 100000 cells the former rule took six times as long as this one, and
+    # at 200000 it re-entered length at its root for over 300 seconds.  The
+    # fair order keeps several lists alive, and 200000 is at the edge of the
+    # address-space cap of the child (a free-threaded Python passed it), so
+    # the test runs the smaller size and checks that a turn got its minimum
+    # from the depth.  The child timeout is a hang guard, not a timing
+    # assertion.
     lines = run_child(self, TIME_MODE, '''
+import cytest
 curry.reset(backend='cxx', search='fair', rotation='time:10ms', jit='hot')
 R = curry.import_('RotationTurn')
-report(values=list(curry.eval(R.retain(200000))))
+rts = curryrt.RuntimeState(cytest.raw.interp(),
+                           cytest.raw.expr(R.retain, 100000))
+try:
+  values = [str(x) for x in rts.generate_values()]
+  report(values=values, rotations=rts.time_rotations,
+         minimum=rts.time_turn_maximum, stack=rts.time_stack_maximum)
+finally:
+  rts.close()
 ''')
-    self.assertEqual(lines, [{'values': []}])
+    (line,) = lines
+    print('Retained-list sample: ' + json.dumps(line, sort_keys=True))
+    self.assertEqual(line['values'], [])
+    self.assertGreater(line['rotations'], 0, line)
+    # One step per 256 bytes: a minimum of 10000 steps is 2.5 MB of stack.
+    self.assertGreater(line['minimum'], 10000, line)
 
   @unittest.skipIf(curry.config.cxx_tool() is None, 'needs a C++ compiler')
   def test_injected_ticks(self):
