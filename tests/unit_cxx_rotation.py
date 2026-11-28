@@ -687,7 +687,10 @@ class TestTimeTurns(cytest.TestCase):
   def test_paced_deep_and_shallow_turns(self):
     # Brief sleeps give the ticker opportunities to run, but guarantee no
     # tick. Exact scheduling assertions belong to the injected-tick test.
-    lines = run_child(self, 'time:1ns', '''
+    # The quantum is that of the sleep: the deadline of a turn is 100 quanta,
+    # so a quantum of 1 ns would end every turn at its second tick, and the
+    # deep sample would descend again at every step.
+    lines = run_child(self, 'time:1ms', '''
 import cytest
 calls = 0
 def pulse(n):
