@@ -50,7 +50,11 @@ class Goal:
     expr, self._expr = self._expr, None
     if expr is None:
       raise ValueError('the goal was evaluated already')
-    results = evaluator.evaluate(interp, expr, search=search)
+    # Without an explicit order the call is the one it was before the keyword.
+    if search is None:
+      results = evaluator.evaluate(interp, expr)
+    else:
+      results = evaluator.evaluate(interp, expr, search=search)
     return _values(interp, results)
 
   def __str__(self):

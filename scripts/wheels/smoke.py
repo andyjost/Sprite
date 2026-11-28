@@ -17,6 +17,13 @@ def main():
       help='the bitcode of the JIT helpers ships; with llvmlite, a child compiles a hot function')
   args = parser.parse_args()
   import curry
+  if args.compile and sys.platform == 'win32' and 'CXX' not in os.environ:
+    from curry.backends.cxx import msvc
+    selected = curry.config.cxx_tool()
+    discovered = msvc.compiler()
+    print('Selected compiler:', selected)
+    print('Discovered compiler:', discovered)
+    assert selected == discovered, (selected, discovered)
   from curry.lib import Prelude
   from curry.backends.cxx.toolchain import Cpp2So
   if 'SPRITE_INTERPRETER_FLAGS' not in os.environ:

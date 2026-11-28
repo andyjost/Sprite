@@ -2,7 +2,7 @@ name: Windows
 
 # The runtime, its Python bindings and the staged package built on Windows
 # (the portability memo of 2026-10-18, step 4; the owner's go of 2026-10-29).
-# The compiler is clang-cl, which knows the GNU builtins of the runtime;
+# The compiler is clang-cl of Visual Studio, which knows the GNU builtins;
 # Microsoft cl is not supported.  The job configures in the developer
 # environment of Visual Studio, builds every target with Ninja past the
 # first error so one run reports every translation unit, runs the
@@ -53,9 +53,17 @@ jobs:
           python -c "import sys, platform; print(sys.version); print(platform.machine())"
           "/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath || true
           clang-cl --version || echo "no clang-cl on PATH"
+          # The clang of Visual Studio itself and the LLVM of llvmlite. The
+          # standard library of Visual Studio states the oldest clang it
+          # accepts, and an LLVM is not promised to read the bitcode of a newer one.
+          vsroot=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
+          ls "$vsroot/VC/Tools/Llvm/x64/bin" || echo "no clang of Visual Studio"
+          "$vsroot/VC/Tools/Llvm/x64/bin/clang-cl.exe" --version || true
+          "$vsroot/VC/Tools/Llvm/x64/bin/clang++.exe" --version || true
+          python -c "import llvmlite, llvmlite.binding as b; print('llvmlite', llvmlite.__version__, 'LLVM', b.llvm_version_info)"
       # The developer environment of Visual Studio (INCLUDE, LIB, PATH) comes
       # from vcvars64.bat, which only cmd can call; Ninja then builds with the
-      # clang-cl compiler and keeps going past errors, so one run
+      # clang-cl of that installation (preferred over PATH) and keeps going past errors, so one run
       # reports every translation unit.
       - name: Configure and build in the developer environment
         id: build
@@ -64,6 +72,9 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSPATH=%%i"
           echo Visual Studio: %VSPATH%
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if exist "%VSPATH%\VC\Tools\Llvm\x64\bin\clang-cl.exe" set "PATH=%VSPATH%\VC\Tools\Llvm\x64\bin;%PATH%"
+          clang-cl --version || exit /b 1
+          clang++ --version || exit /b 1
           set "CC=clang-cl"
           set "CXX=clang-cl"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython_EXECUTABLE=%pythonLocation%\python.exe -DWITH_PAKCS= -DWITH_CURRY_FRONTEND= -DWITH_ICURRY= -DWITH_CLANG=clang++ > configure.log 2>&1
@@ -161,7 +172,7 @@ jobs:
         run: |
           set -euxo pipefail
           cd tests
-          python -c "from curry.backends.cxx import msvc; c, e = msvc.discover(); assert c and e.get('INCLUDE') and e.get('LIB'), (c, sorted(e))"
+          python -c "import os; from pathlib import Path; from curry.backends.cxx import msvc; c, e = msvc.discover(); print('Selected compiler:', c); root = os.environ.get('VSINSTALLDIR') or msvc._lookup_cached()[1]; candidate = Path(root) / 'VC/Tools/Llvm/x64/bin/clang-cl.exe' if root else None; assert candidate is None or not candidate.is_file() or Path(c).resolve() == candidate.resolve(), (c, candidate); assert c and e.get('INCLUDE') and e.get('LIB'), (c, sorted(e))"
           python -m unittest -v unit_windows_aot unit_make.TestMake.test_sprite_make_so
       - name: Unit tier
         # The fast tier took 1255 s to 2107 s on the same code in November

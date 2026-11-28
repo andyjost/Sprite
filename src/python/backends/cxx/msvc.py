@@ -29,11 +29,24 @@ def _initialized_prompt():
           and os.environ.get('VSCMD_ARG_TGT_ARCH', 'x64').lower() == 'x64')
 
 
+def _select_compiler(root):
+  if root:
+    candidate = os.path.join(root, 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-cl.exe')
+    if os.path.exists(candidate):
+      return candidate
+  return shutil.which('clang-cl')
+
+
+def _compiler_path(clang, env):
+  # Children calling clang-cl by name must use the selected compiler too.
+  if clang:
+    env['PATH'] = os.path.dirname(clang) + os.pathsep + env.get('PATH', '')
+
+
 def _lookup():
-  clang = shutil.which('clang-cl')
-  if _initialized_prompt():
-    return clang, None
   root = os.environ.get('VSINSTALLDIR')
+  if _initialized_prompt():
+    return _select_compiler(root), None
   if not root:
     installer = os.path.join(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)'),
                              'Microsoft Visual Studio', 'Installer', 'vswhere.exe')
@@ -46,11 +59,7 @@ def _lookup():
     root = found.stdout.strip()
   if not root:
     raise ValueError('no Visual Studio installation found')
-  if not clang:
-    candidate = os.path.join(root, 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-cl.exe')
-    if os.path.exists(candidate):
-      clang = candidate
-  return clang, root
+  return _select_compiler(root), root
 
 
 def _lookup_cached():
@@ -73,11 +82,13 @@ def compiler():
 
 
 def _discover():
-  if _initialized_prompt():
-    _deferred_log(logger, logging.INFO, 'Visual Studio%s: environment from developer prompt',
-                ' ' + os.environ['VSINSTALLDIR'] if os.environ.get('VSINSTALLDIR') else '')
-    return shutil.which('clang-cl'), {}
   clang, root = _lookup_cached()
+  if _initialized_prompt():
+    env = os.environ.copy()
+    _compiler_path(clang, env)
+    _deferred_log(logger, logging.INFO, 'Visual Studio%s: environment from developer prompt; compiler %s',
+                ' ' + os.environ['VSINSTALLDIR'] if os.environ.get('VSINSTALLDIR') else '', clang)
+    return clang, {k: v for k, v in env.items() if os.environ.get(k) != v}
   if not root:
     return clang, {}
   script = os.path.join(root, 'VC', 'Auxiliary', 'Build', 'vcvars64.bat')
@@ -94,10 +105,9 @@ def _discover():
     raise ValueError('clang-cl is unavailable')
   if not env.get('INCLUDE') or not env.get('LIB'):
     raise ValueError('vcvars64 did not supply INCLUDE and LIB')
-  # Make the selected compiler visible to children that reuse this prompt.
-  if not shutil.which('clang-cl', path=env.get('PATH', '')):
-    env['PATH'] = os.path.dirname(clang) + os.pathsep + env.get('PATH', '')
-  _deferred_log(logger, logging.INFO, 'Visual Studio %s: environment from vcvars64.bat', root)
+  _compiler_path(clang, env)
+  _deferred_log(logger, logging.INFO,
+                'Visual Studio %s: environment from vcvars64.bat; compiler %s', root, clang)
   return clang, {k: v for k, v in env.items() if os.environ.get(k) != v}
 
 
