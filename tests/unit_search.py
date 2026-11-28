@@ -120,26 +120,85 @@ print('ok')
 """), 'ok')
 
   def test_keyword_retained(self):
-    self.assertEqual(child(self, 'fair', """
+    self.assertEqual(child(self, 'dfs', """
 import cytest
 for evaluate in (curry.eval, curry.solve):
   results = evaluate(M.order, search='dfs')
-  assert curry.flags['search'] == 'fair'
-  # Interpreter.flags permits in-place changes without retiring the session.
-  cytest.raw.interp().flags['search'] = 'dfs'
   cytest.raw.interp().flags['search'] = 'fair'
-  values = list(results)
-  if evaluate is curry.solve:
-    values = [a.value for a in values]
-  assert values == [0, 1, 2], values
+  try:
+    values = list(results)
+    if evaluate is curry.solve:
+      values = [a.value for a in values]
+    assert values == [0, 1, 2], values
+  finally:
+    cytest.raw.interp().flags['search'] = 'dfs'
+print('ok')
+"""), 'ok')
+
+  def test_keyword_default_deferred(self):
+    self.assertEqual(child(self, 'fair', """
+import cytest
+for evaluate in (curry.eval, curry.solve):
+  for kwds in ({}, {'search': None}):
+    results = evaluate(M.order, **kwds)
+    cytest.raw.interp().flags['search'] = 'dfs'
+    try:
+      values = list(results)
+      if evaluate is curry.solve:
+        values = [a.value for a in values]
+      assert values == [0, 1, 2], values
+    finally:
+      cytest.raw.interp().flags['search'] = 'fair'
 print('ok')
 """), 'ok')
 
   def test_keyword_nested_order(self):
-    self.assertEqual(json.loads(child(self, 'fair', """
-print(json.dumps(list(curry.eval(M.nestedOrder, search='dfs'))))
-assert curry.flags['search'] == 'fair'
-""")), [[0, 1, 2]])
+    self.assertEqual(child(self, 'dfs', """
+for evaluate in (curry.eval, curry.solve):
+  for mode, expected in [('fair', [2, 0, 1]), ('dfs', [0, 1, 2])]:
+    values = list(evaluate(M.nestedOrder, search=mode))
+    if evaluate is curry.solve:
+      values = [a.value for a in values]
+    assert values == [expected], values
+assert curry.flags['search'] == 'dfs'
+print('ok')
+"""), 'ok')
+
+  def test_keyword_yield_printer_inherits_order(self):
+    self.assertEqual(child(self, 'dfs', """
+from unittest.mock import patch
+from curry.backends.cxx import curryrtbindings as native
+original = native.RuntimeState.__init__
+orders = []
+def observe(rts, interp, goal=None, *, search=None):
+  original(rts, interp, goal, search=search)
+  orders.append(rts._search)
+for evaluate in (curry.eval, curry.solve):
+  orders.clear()
+  with patch.object(native.RuntimeState, '__init__', observe):
+    list(evaluate(M.printerMain, search='fair'))
+  assert orders == ['fair'] * 2, orders
+assert curry.flags['search'] == 'dfs'
+"""), 'value\nvalue')
+
+  def test_search_named_anchor(self):
+    self.assertEqual(child(self, 'fair', """
+import cytest
+from curry import expressions
+from curry.interpreter.eval import eval_nodes
+interp = cytest.raw.interp()
+assert interp.eval(expressions.ref('search'), search=1).one() == 1
+assert interp.eval(expressions.ref('search'), search='fair').one() == 'fair'
+assert str(eval_nodes(interp, expressions.ref('search'), search=1).one()) == '1'
+assert list(curry.eval(M.order, search='dfs')) == [0, 1, 2]
+try:
+  curry.stream(M.printerMain, search='dfs')
+except TypeError:
+  pass
+else:
+  raise AssertionError('stream accepted search')
+print('ok')
+"""), 'ok')
 
   @cytest.skipIfGcStress('279,936 leaves collect at every step')
   def test_keyword_memory(self):

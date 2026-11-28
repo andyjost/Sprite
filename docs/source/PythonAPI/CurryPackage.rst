@@ -67,7 +67,7 @@ it does not set interpreter flags.  The docstring of ``curry.interpreter.flags``
 
    * - ``search``
      - ``fair``
-     - Search order: ``fair`` takes turns between alternatives; ``dfs`` tries the left alternative first without rotation. ``curry.eval`` and ``curry.solve`` accept ``search=`` for one evaluation.
+     - Search order: ``fair`` takes turns between alternatives; ``dfs`` runs the left alternative first, without periodic rotation. ``curry.eval`` and ``curry.solve`` accept ``search=`` for one evaluation.
 
    * - ``rotation``
      - ``time:10ms``

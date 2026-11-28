@@ -152,6 +152,7 @@ RuntimeStateBase.interp = property(
 class RuntimeState(RuntimeStateBase):
   def __init__(self, interp, goal=None, *, search=None):
     self.interp = interp
+    self._search = search
     istate = interp.backend.get_interpreter_state(interp)
     self.tracing = interp.flags['trace']
     limit = interp.flags['stack_limit']
@@ -213,7 +214,7 @@ class RuntimeState(RuntimeStateBase):
     from ....interpreter.eval import _print_yield
     for output, result in self.generate_events():
       if output:
-        _print_yield(self.interp, result)
+        _print_yield(self.interp, result, self._search)
       else:
         yield result
 

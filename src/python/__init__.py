@@ -107,7 +107,8 @@ def compile(source, *, name=None, imports=()):
 @_fork_work
 def eval(goal, *, search=None):
   """Return the converted values of a goal as a lazy Results."""
-  return _interpreter_.eval(goal, search=search)
+  from .interpreter.eval import _eval_search
+  return _eval_search(_interpreter_, goal, search)
 
 @_entry
 @_fork_work

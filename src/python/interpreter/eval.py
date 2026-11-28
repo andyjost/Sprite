@@ -158,11 +158,16 @@ def _run(interp, goal, convert, answer=False, session=None, search=None):
     values.close()
 
 
-def eval(interp, *args, search=None, **kwds):
+def eval(interp, *args, **kwds):
   """Return the converted values of an internal goal description."""
+  return _evaluate(interp, args, kwds, raw=False)
+
+
+def _eval_search(interp, goal, search):
+  """Public evaluation entry, separate from the internal anchor keywords."""
   if search is not None:
     flags.check_flags({'search': search})
-  return _evaluate(interp, args, kwds, raw=False, search=search)
+  return _evaluate(interp, (goal,), {}, raw=False, search=search)
 
 
 def eval_nodes(interp, *args, **kwds):
@@ -221,13 +226,13 @@ def _yield_type(interp, printer):
   return output_type(interp, printer)
 
 
-def _print_yield(interp, event):
+def _print_yield(interp, event, search=None):
   value, printer = event.successors
   text = interp._expr(interp._symbol('Prelude.apply'), printer, value)
   text = interp._expr(interp._symbol('Prelude.$##'),
       interp._symbol('Prelude.returnIO'), text)
   typeexpr = expressions.result_type(interp, text)
-  values = eval_nodes(interp, text)
+  values = _evaluate(interp, (text,), {}, raw=True, search=search)
   try:
     line = conversions.ToPython(interp=interp)(next(values), typeexpr=typeexpr)
     print(line, flush=True)
