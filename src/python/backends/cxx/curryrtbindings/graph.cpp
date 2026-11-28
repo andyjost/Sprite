@@ -919,6 +919,16 @@ namespace curryrt { namespace python
       .def_readonly("_worker_attempts", &RuntimeState::worker_attempts, heap_access{})
       .def_readonly("_escalated", &RuntimeState::escalated, heap_access{})
       .def_readonly("steps_total", &RuntimeState::steps_total, curryrt::python::heap_access{})
+      .def_readonly("time_rotations", &RuntimeState::time_rotations,
+          "Internal diagnostic: rotation requests, including requests that cross nested queues.", curryrt::python::heap_access{})
+      .def_readonly("time_rotation_bounded", &RuntimeState::time_rotation_bounded,
+          "Internal diagnostic: turns ended at the deadline before meeting the step minimum.", curryrt::python::heap_access{})
+      .def_readonly("time_rotation_deferred", &RuntimeState::time_rotation_deferred,
+          "Internal diagnostic: ticks deferred before a turn can rotate.", curryrt::python::heap_access{})
+      .def_readonly("time_turn_maximum", &RuntimeState::time_turn_maximum,
+          "Internal diagnostic: largest minimum of steps sampled at a first tick.", curryrt::python::heap_access{})
+      .def_readonly("time_stack_maximum", &RuntimeState::time_stack_maximum,
+          "Internal diagnostic: largest stack depth in bytes sampled at a first tick.", curryrt::python::heap_access{})
       .def_readonly("forks_total", &RuntimeState::forks_total, curryrt::python::heap_access{})
       .def_readonly("stream_yielded", &RuntimeState::stream_yielded, curryrt::python::heap_access{})
       .def_property_readonly("queue_size", [](RuntimeState & rts)

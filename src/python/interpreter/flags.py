@@ -160,8 +160,18 @@ The following flags are available:
     cannot starve the others.  In time mode
     (``time:10ms``, the default; the unit may be ``s``, ``ms``, ``us`` or
     ``ns``) a ticker thread sets one byte every quantum and the safepoint
-    polls it: the latency of a waiting alternative is bounded by the quantum
-    whatever a step costs.  In step mode (``steps:65536``) the safepoint
+    polls it.  At its first contested tick a turn gets a fixed minimum of
+    steps.  The minimum grows with the depth of the stack, so that a deep
+    evaluation does new work in a turn and not only its descent.  A shallow
+    turn needs just one step.  At that tick it also fixes a deadline K quanta
+    later (K = 100), using this evaluation's quantum.  A turn lasts at most
+    until its first observed tick (a quantum and the step in progress), then
+    K quanta, then until the next tick is observed at a completed step (a
+    quantum and that step).  The minimum of steps only shortens this bound.
+    It holds whatever a step costs, provided each step ends and the ticker
+    thread is scheduled.  A waiting alternative waits for these intervals
+    in each turn ahead of it.
+    In step mode (``steps:65536``) the safepoint
     counts the steps and rotates every N of them: the schedule depends on
     the program alone, so the exact steps and forks of a search, and the
     order of its values, reproduce between runs.  A deterministic

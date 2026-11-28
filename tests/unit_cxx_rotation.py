@@ -679,3 +679,435 @@ class TestRotationTestsInBothModes(cytest.TestCase):
 
   def test_step_mode(self):
     self.run_tests(STEP_MODE)
+
+
+class TestTimeTurns(cytest.TestCase):
+  '''A tick preserves polling but gives a deep resumption time to progress.'''
+
+  def test_paced_deep_and_shallow_turns(self):
+    # Brief sleeps give the ticker opportunities to run, but guarantee no
+    # tick. Exact scheduling assertions belong to the injected-tick test.
+    # The quantum is that of the sleep: the deadline of a turn is 100 quanta,
+    # so a quantum of 1 ns would end every turn at its second tick, and the
+    # deep sample would descend again at every step.
+    lines = run_child(self, 'time:1ms', '''
+import cytest
+calls = 0
+def pulse(n):
+  global calls
+  calls += 1
+  time.sleep(0.001)
+  return n - 1
+curryrt.register_primitive('RotationTurn.pulse', 1, pulse)
+R = curry.import_('RotationTurn')
+for depth in [0, 128 if cytest.GC_STRESS else 4000]:
+  calls = 0
+  rts = curryrt.RuntimeState(cytest.raw.interp(),
+                           cytest.raw.expr(R.paced, depth))
+  try:
+    values = sorted(int(str(x)) for x in rts.generate_values())
+    report(depth=depth, values=values, calls=calls, steps=rts.steps_total,
+           rotations=rts.time_rotations, deferred=rts.time_rotation_deferred,
+           minimum=rts.time_turn_maximum, stack=rts.time_stack_maximum)
+  finally:
+    rts.close()
+''')
+    shallow, deep = lines
+    print('Time-turn samples: ' + json.dumps(lines, sort_keys=True))
+    for line in lines:
+      self.assertEqual(line['values'], [line['depth']] * 2)
+      self.assertGreater(line['rotations'], 0, line)
+    self.assertGreater(deep['deferred'], 0, deep)
+
+  def test_a_growing_stack_cannot_extend_the_turn(self):
+    lines = run_child(self, TIME_MODE, '''
+R = curry.import_('RotationTurn')
+report(value=next(curry.eval(R.fairDeep)))
+''')
+    self.assertEqual(lines, [{'value': 42}])
+
+  def test_nested_turns(self):
+    results = []
+    for mode in [STEP_MODE, TIME_MODE]:
+      lines = run_child(self, mode, '''
+R = curry.import_('RotationTurn')
+import cytest
+report(finite=sorted(str(x) for x in curry.eval(R.nested(128 if cytest.GC_STRESS else 20000))),
+       live=sorted(curry.eval(R.nestedLive(0))))
+''')
+      results.append(lines)
+    self.assertEqual(results[0], results[1])
+    expected = '[129, 130]' if cytest.GC_STRESS else '[20001, 20002]'
+    self.assertEqual(results[0], [
+        {'finite': sorted([expected, '[99]']), 'live': [False, True]}
+      ])
+
+  @cytest.skipIfGcStress('deep retained lists collect at every step')
+  def test_retained_lists_make_progress(self):
+    # Twelve alternatives, each about as deep as its list is long.  At
+    # 100000 cells the former rule took six times as long as this one, and
+    # at 200000 it re-entered length at its root for over 300 seconds.  The
+    # fair order keeps several lists alive, and 200000 is at the edge of the
+    # address-space cap of the child (a free-threaded Python passed it), so
+    # the test runs the smaller size and checks that a turn got its minimum
+    # from the depth.  The child timeout is a hang guard, not a timing
+    # assertion.
+    lines = run_child(self, TIME_MODE, '''
+import cytest
+curry.reset(backend='cxx', search='fair', rotation='time:10ms', jit='hot')
+R = curry.import_('RotationTurn')
+rts = curryrt.RuntimeState(cytest.raw.interp(),
+                           cytest.raw.expr(R.retain, 100000))
+try:
+  values = [str(x) for x in rts.generate_values()]
+  report(values=values, rotations=rts.time_rotations,
+         minimum=rts.time_turn_maximum, stack=rts.time_stack_maximum)
+finally:
+  rts.close()
+''')
+    (line,) = lines
+    print('Retained-list sample: ' + json.dumps(line, sort_keys=True))
+    self.assertEqual(line['values'], [])
+    self.assertGreater(line['rotations'], 0, line)
+    # One step per 256 bytes: a minimum of 10000 steps is 2.5 MB of stack.
+    self.assertGreater(line['minimum'], 10000, line)
+
+  @unittest.skipIf(curry.config.cxx_tool() is None, 'needs a C++ compiler')
+  def test_injected_ticks(self):
+    # Exercise the production safepoint with explicitly injected ticks.
+    # No ticker thread or wall-clock assumptions enter these assertions.
+    source = r'''
+#include "curryrt/curryrt.hpp"
+#include "curryrt/ticker.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+using namespace curryrt;
+#define CHECK(x) do { if(!(x)) { std::printf("line %d: %s\n", __LINE__, #x); std::exit(1); } } while(0)
+static size_t polls = 0;
+static uint64_t now_ns = 0;
+static size_t clock_reads = 0;
+static uint64_t clock_ns() { ++clock_reads; return now_ns; }
+static void use_clock(RuntimeState & rts)
+{
+  now_ns = 7000000000;
+  clock_reads = 0;
+  rts.time_now_ns = clock_ns;
+}
+static void poll() { ++polls; }
+// Report an artificial depth; no stack allocation or platform frame size
+// determines the assertion. The runtime never dereferences stack_base.
+static void depth(RuntimeState & rts, size_t bytes)
+{
+  char probe;
+  rts.stack_base = reinterpret_cast<char const *>(
+      reinterpret_cast<std::uintptr_t>(&probe) + bytes);
+}
+static tag_type step(RuntimeState & rts, bool inject=true)
+{
+  auto before = polls;
+  rts.count_step();
+  g_tick.store(inject ? 1 : 0);
+  auto tag = rts.check_interrupts(T_CTOR);
+  CHECK(!ticker_due());
+  CHECK(polls == before + (inject ? 1 : 0));
+  if(tag == E_GC)
+  {
+    // The scheduler keeps the front when collecting, including in stress
+    // mode. All active queues are rooted in qstack during this collection.
+    rts.C()->forced_rotate = true;
+    run_gc();
+    CHECK(rts.ready());
+    tag = T_CTOR;
+  }
+  return tag;
+}
+static void finish_minimum(RuntimeState & rts, Configuration * C)
+{
+  while(C->steps - C->time_turn_start + 1 < C->time_turn_minimum)
+    CHECK(step(rts, false) == T_CTOR);
+  CHECK(step(rts) == E_ROTATE);
+  CHECK(C->steps - C->time_turn_start == C->time_turn_minimum);
+}
+static void frozen_and_cancelled(InterpreterState & istate)
+{
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  rts.append(Configuration::create());
+  depth(rts, 65536);
+  CHECK(step(rts) == T_CTOR);
+  auto C = rts.C();
+  auto minimum = C->time_turn_minimum;
+  CHECK(minimum == std::max<size_t>(1, (rts.time_stack_maximum - 4096) / 256));
+  CHECK(minimum > 3);
+  auto deadline = C->time_turn_deadline_ns;
+  CHECK(deadline == now_ns + 100 * rts.rotation_quantum_ns);
+  auto sampled = rts.time_stack_maximum;
+  depth(rts, 1 << 24);
+  ++now_ns;
+  g_gc_collect = true;
+  CHECK(step(rts) == T_CTOR);
+  CHECK(C->time_turn_minimum == minimum);
+  CHECK(C->time_turn_deadline_ns == deadline);
+  CHECK(rts.time_stack_maximum == sampled);
+  rts.cancelled.store(true);
+  auto before = polls;
+  bool cancelled = false;
+  try { step(rts); }
+  catch(EvaluationError const &) { cancelled = true; }
+  CHECK(cancelled && !ticker_due());
+  CHECK(polls == before);
+  CHECK(clock_reads == 2);
+  CHECK(C->time_turn_minimum == minimum && C->time_turn_deadline_ns == deadline);
+  rts.cancelled.store(false);
+  now_ns = deadline;  // meeting the minimum takes precedence over the bound
+  finish_minimum(rts, C);
+  CHECK(rts.time_rotations == 1 && rts.time_rotation_bounded == 0);
+  CHECK(rts.rotate_target == rts.Q());
+  rts.rotate(rts.Q(), true);
+  CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+  // A zero reported depth pins shallow behavior without ABI assumptions.
+  rts.stack_base = nullptr;
+  for(int i = 0; i < 4; ++i)
+  {
+    CHECK(step(rts) == E_ROTATE);
+    CHECK(rts.C()->time_turn_minimum == 1);
+    rts.rotate(rts.Q(), true);
+  }
+}
+static void deadline_bound(InterpreterState & istate)
+{
+  constexpr auto K = RuntimeState::TIME_TURN_QUANTA;
+  CHECK(K == 100);
+  // Two observed ticks suffice even when one long step spans the allowance.
+  // Many observations before the same deadline must not move it either.
+  for(auto quantum: {uint64_t(1000000), DEFAULT_QUANTUM_NS})
+  for(auto observations: {size_t(2), size_t(257)})
+  for(auto overshoot: {uint64_t(0), uint64_t(123456)})
+  {
+    RuntimeState rts(istate, nullptr, false, DEFAULT_STACK_LIMIT,
+                     TIME_MODE, quantum);
+    use_clock(rts);
+    rts.append(Configuration::create());
+    depth(rts, 1 << 24);
+    auto C = rts.C();
+    auto start = now_ns;
+    CHECK(step(rts) == T_CTOR);
+    auto deadline = C->time_turn_deadline_ns;
+    CHECK(deadline == start + K * quantum);
+    if(quantum == 1000000)
+      CHECK(deadline - start == 100000000);  // 1 ms gives 100 ms
+    CHECK(C->time_turn_minimum > observations);
+    for(size_t i = 1; i + 1 < observations; ++i)
+    {
+      now_ns = start + (K * quantum - 1) * i / (observations - 2);
+      CHECK(step(rts) == T_CTOR);
+      CHECK(C->time_turn_deadline_ns == deadline);
+      CHECK(rts.time_rotation_bounded == 0);
+    }
+    now_ns = deadline + overshoot;
+    CHECK(step(rts) == E_ROTATE);
+    CHECK(C->time_turn_deadline_ns == deadline);
+    CHECK(rts.time_rotation_deferred == observations - 1);
+    CHECK(clock_reads == observations);
+    CHECK(rts.time_rotation_bounded == 1 && rts.time_rotations == 1);
+    rts.rotate(rts.Q(), true);
+    CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+    rts.rotate(rts.Q(), true);  // the same configuration starts a new turn
+    CHECK(rts.C() == C);
+    now_ns += quantum;
+    CHECK(step(rts) == T_CTOR);
+    CHECK(C->time_turn_deadline_ns == now_ns + K * quantum);
+    CHECK(C->time_turn_deadline_ns > deadline);
+  }
+  // A huge quantum must not wrap the deadline into the past.
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  rts.rotation_quantum_ns = std::numeric_limits<uint64_t>::max();
+  rts.append(Configuration::create());
+  depth(rts, 1 << 24);
+  CHECK(step(rts) == T_CTOR);
+  CHECK(rts.C()->time_turn_deadline_ns == std::numeric_limits<uint64_t>::max());
+}
+static void clock_bypasses(InterpreterState & istate)
+{
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  CHECK(step(rts) == T_CTOR);  // uncontested
+  rts.append(Configuration::create());
+  CHECK(step(rts, false) == T_CTOR);  // no observed tick
+  rts.search = SearchMode::dfs;
+  CHECK(step(rts) == T_CTOR);
+  rts.search = SearchMode::fair;
+  rts.rotation_steps = 1;
+  rts.rotation_next = rts.stepcount + 1;
+  rts.count_step();
+  CHECK(rts.check_interrupts(T_CTOR) == E_ROTATE);
+  CHECK(clock_reads == 0);
+  CHECK(rts.C()->time_turn_deadline_ns == 0);
+}
+static void nested(InterpreterState & istate)
+{
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  rts.append(Configuration::create());
+  auto outer = rts.Q();
+  auto C = rts.C();
+  depth(rts, 65536);
+  CHECK(step(rts) == T_CTOR);
+  auto minimum = C->time_turn_minimum;
+  auto deadline = C->time_turn_deadline_ns;
+  Queue inner;
+  inner.push_back(Configuration::create());
+  inner.push_back(Configuration::create());
+  rts.push_queue(&inner, NOTRACE);
+  auto first = rts.C();
+  CHECK(step(rts) == T_CTOR);
+  rts.rotate(&inner, true);
+  CHECK(rts.C() != first);
+  depth(rts, 1 << 24);
+  CHECK(step(rts) == T_CTOR);
+  CHECK(C->time_turn_minimum == minimum && C->time_turn_deadline_ns == deadline);
+  CHECK(rts.C()->time_turn_minimum == 0);
+  finish_minimum(rts, C);
+  CHECK(rts.rotate_target == outer);
+  // The outward E_ROTATE path rotates the inner queue before the target.
+  rts.rotate(&inner, true);
+  CHECK(C->time_turn_minimum == minimum && C->time_turn_deadline_ns == deadline);
+  rts.pop_queue(NOTRACE);
+  rts.rotate(outer, true);
+  CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+}
+static void suspended(InterpreterState & istate)
+{
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  rts.append(Configuration::create());
+  auto C = rts.C();
+  depth(rts, 65536);
+  CHECK(step(rts) == T_CTOR);
+  Node * var = rts.freshvar();
+  auto vid = obj_id(var);
+  C->add_residual(vid);
+  CHECK(rts.ready());
+  CHECK(rts.C() != C);
+  CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+  // Satisfy the demand before this configuration runs again.
+  CHECK(rts.add_binding(C, vid, Node::create(&Unit_Info)));
+  rts.rotate(rts.Q());
+  CHECK(rts.C() == C && rts.ready());
+  CHECK(C->residuals.empty());
+  rts.stack_base = nullptr;
+  CHECK(step(rts) == E_ROTATE);
+  CHECK(C->time_turn_minimum == 1 && C->time_turn_deadline_ns > now_ns);
+}
+static void forked(InterpreterState & istate)
+{
+  Node * lhs = Node::create(&True_Info);
+  Node * rhs = Node::create(&False_Info);
+  RuntimeState rts(istate, choice(istate.xidfactory++, lhs, rhs));
+  use_clock(rts);
+  rts.append(Configuration::create(Node::create(&Unit_Info)));
+  auto Q = rts.Q();
+  auto sibling = *(Q->begin() + 1);
+  depth(rts, 65536);
+  CHECK(step(rts) == T_CTOR);
+  CHECK(rts.C()->time_turn_minimum != 0 && rts.C()->time_turn_deadline_ns > now_ns);
+  rts.fork(Q, rts.C());
+  // Fair forks leave the waiting sibling first, then the two new clones.
+  CHECK(Q->size() == 3 && Q->front() == sibling);
+  auto left = *(Q->begin() + 1);
+  auto right = *(Q->begin() + 2);
+  CHECK(left->root.arg->node == lhs && right->root.arg->node == rhs);
+  for(auto C: {left, right})
+  {
+    CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+    CHECK(C->time_turn_start == 0 && C->forced_rotate);
+  }
+}
+static void unwound(InterpreterState & istate)
+{
+  RuntimeState rts(istate, nullptr);
+  use_clock(rts);
+  rts.append(Configuration::create());
+  depth(rts, 65536);
+  CHECK(step(rts) == T_CTOR);
+  auto outer = rts.Q();
+  auto C = rts.C();
+  CHECK(rts.unwind(outer, C));
+  CHECK(outer->front() != C);
+  CHECK(C->time_turn_minimum == 0 && C->time_turn_deadline_ns == 0);
+  // One outer front lets the nested queue own the next contested tick.
+  outer->pop_front();
+  Queue inner;
+  inner.push_back(Configuration::create());
+  inner.push_back(Configuration::create());
+  rts.push_queue(&inner, NOTRACE);
+  CHECK(step(rts) == T_CTOR);
+  auto I = rts.C();
+  CHECK(rts.unwind(&inner, I));
+  CHECK(inner.front() != I);
+  CHECK(I->time_turn_minimum == 0 && I->time_turn_deadline_ns == 0);
+  CHECK(step(rts) == T_CTOR);
+  I = rts.C();
+  auto minimum = I->time_turn_minimum;
+  auto deadline = I->time_turn_deadline_ns;
+  I->unwind_total = rts.steps_total;  // no progress since last unwind
+  CHECK(!rts.unwind(&inner, I));
+  I->forced_rotate = true;  // procD hands E_UNWIND outward
+  CHECK(rts.ready() && rts.C() == I);
+  CHECK(I->time_turn_minimum == minimum && I->time_turn_deadline_ns == deadline);
+  rts.pop_queue(NOTRACE);
+}
+int main()
+{
+  HeapScope heap;
+  InterpreterState istate;
+  set_host_poll(poll);
+  frozen_and_cancelled(istate);
+  deadline_bound(istate);
+  clock_bypasses(istate);
+  nested(istate);
+  suspended(istate);
+  forked(istate);
+  unwound(istate);
+  std::puts("ok: frozen cancellation deadline bypasses nested suspended fork unwind");
+}
+'''
+    code = '''
+import os, subprocess, tempfile
+from curry import config
+from curry.backends.cxx import curryrtbindings as native, toolchain
+from cytest.buildtools import ROOT, runtime_test_command, runtime_test_environment
+from pathlib import Path
+for name in ('time_rotations', 'time_rotation_deferred', 'time_turn_maximum',
+             'time_stack_maximum', 'time_rotation_bounded'):
+  assert getattr(native.RuntimeStateBase, name).__doc__.startswith('Internal diagnostic:')
+native_flags = toolchain.gc_flags()
+if native.scheduler_counters_enabled():
+  native_flags.append('-DSPRITE_SCHEDULER_COUNTERS')
+cache = Path(ROOT, 'object-root', 'cmake', 'CMakeCache.txt')
+if cache.exists() and 'TRACE:BOOL=ON' in cache.read_text():
+  native_flags.append('-DSPRITE_TRACE_ENABLED')
+with tempfile.TemporaryDirectory() as directory:
+  source = os.path.join(directory, 'turn.cpp')
+  target = os.path.join(directory, 'turn')
+  with open(source, 'w') as stream:
+    stream.write(%r)
+  command = [config.cxx_tool(), '-std=c++17', '-O2', '-fno-strict-aliasing',
+             '-pthread', '-I' + config.installed_path('include'), source,
+             '-o', target, '-L' + config.installed_path('lib'), '-lcurryrt',
+             '-Wl,-rpath,' + config.installed_path('lib')]
+  if os.name == 'nt':
+    target += '.exe'
+    command = runtime_test_command(source, target)
+    native_flags = [flag.replace('-D', '/D', 1) for flag in native_flags]
+  command[1:1] = native_flags
+  subprocess.run(command, check=True)
+  subprocess.run([target], check=True, env=runtime_test_environment())
+''' % source
+    proc = cytest.run_in_subprocess(code, TIMEOUT, address_space=ADDRESS_SPACE)
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    self.assertEqual(proc.stdout.strip(),
+        'ok: frozen cancellation deadline bypasses nested suspended fork unwind')

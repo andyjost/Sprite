@@ -2,10 +2,71 @@
 #include "curryrt/exceptions.hpp"
 #include "curryrt/fingerprint.hpp"
 #include "curryrt/state/rts.hpp"
+#include <algorithm>
+#include <cstdint>
+#include <chrono>
+#include <limits>
 #include <sstream>
 
 namespace curryrt
 {
+  uint64_t RuntimeState::time_rotation_clock_ns()
+  {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()
+      ).count();
+  }
+
+  bool RuntimeState::time_rotation_due(Queue * Q)
+  {
+    Configuration * C = Q->front();
+    auto const now = this->time_now_ns();
+    if(!C->time_turn_minimum)
+    {
+      char probe;
+      auto const base = reinterpret_cast<std::uintptr_t>(this->stack_base);
+      auto const here = reinterpret_cast<std::uintptr_t>(&probe);
+      size_t const depth = this->stack_base
+          ? (base > here ? base - here : here - base) : 0;
+      this->time_stack_maximum = std::max(this->time_stack_maximum, depth);
+      // Leave the shallow scheduler frames out of the resumption cost.
+      // One step per 256 deeper bytes amortizes the descent of Retain2's length chain
+      // (see the #290 measurements); a shallow turn needs just one step.
+      size_t const shallow_bytes = 4096;
+      size_t const bytes_per_step = 256;
+      C->time_turn_minimum = std::max<size_t>(
+          1, (depth > shallow_bytes ? depth - shallow_bytes : 0) / bytes_per_step
+        );
+      // Include this tick's completed step.  Freeze the minimum here:
+      // following a stack that keeps growing could starve the next turn.
+      C->time_turn_start = C->steps - 1;
+      // Saturate an unrepresentably distant deadline instead of wrapping.
+      auto const latest = std::numeric_limits<uint64_t>::max();
+      C->time_turn_deadline_ns =
+          this->rotation_quantum_ns > (latest - now) / TIME_TURN_QUANTA
+          ? latest : now + TIME_TURN_QUANTA * this->rotation_quantum_ns;
+      this->time_turn_maximum = std::max(
+          this->time_turn_maximum, C->time_turn_minimum
+        );
+    }
+    // A turn lasts at most until its first observed tick (a quantum and
+    // the step in progress), then K quanta (K = 100), then until the next
+    // tick is observed at a completed step (a quantum and that step).
+    // The minimum only shortens this bound. It holds whatever a step costs,
+    // provided each step ends and the ticker thread is scheduled.
+    if(C->steps - C->time_turn_start < C->time_turn_minimum)
+    {
+      if(now < C->time_turn_deadline_ns)
+      {
+        ++this->time_rotation_deferred;
+        return false;
+      }
+      ++this->time_rotation_bounded;
+    }
+    ++this->time_rotations;
+    return true;
+  }
+
   void RuntimeState::append(std::unique_ptr<Configuration> config)
   {
     this->Q()->push_back(std::move(config));
@@ -124,7 +185,11 @@ namespace curryrt
     if(this->search == SearchMode::dfs && forced)
       return;
     if(Q->size() > 1)
+    {
+      Q->front()->time_turn_minimum = 0;
+      Q->front()->time_turn_deadline_ns = 0;
       Q->rotate();
+    }
   }
 
   // Handles E_UNWIND for C, the head of Q: the evaluation of C reached the
