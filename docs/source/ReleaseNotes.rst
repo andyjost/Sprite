@@ -11,9 +11,10 @@ The product cache no longer hands a build an object compiled in another director
 
 The interpreter flag ``search`` selects the order of a search: ``fair``, the
 default and the order of the Fair Scheme, or ``dfs``, depth-first with the left
-alternative first. A search that ends finds the same values under both, in a
-different sequence. What reads the sequence differs: the list of ``values2list``,
-and the values that arrive before an error. Under ``dfs`` the left alternative
+alternative first. A search that ends without an error finds the same values
+under both; their sequence can differ. Two things read the sequence: the list
+that the I/O action ``values2list`` returns, and the values that arrive before
+an error. Under ``dfs`` the left alternative
 runs to its end, or until it waits on a free variable, before the next one
 starts, so the queue holds the alternatives beside the current path and the
 waiting ones. An alternative that never ends hides the values after it. Set
