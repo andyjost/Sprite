@@ -118,6 +118,11 @@ namespace curryrt
     // nested set-function evaluation count as well.  See
     // RuntimeState::count_step.
     size_t            steps = 0;
+    // Time-mode turn, fixed at its first tick.  Nested steps count in
+    // ``steps`` too.  A real queue rotation clears the minimum; GC and
+    // stack recovery without rotation keep it.  Clones start a new turn.
+    size_t            time_turn_start = 0;
+    size_t            time_turn_minimum = 0;
     // The values of ``steps`` and of RuntimeState::steps_total when this
     // configuration last reached the stack limit.  NOLIMIT means never.  See
     // RuntimeState::unwind.

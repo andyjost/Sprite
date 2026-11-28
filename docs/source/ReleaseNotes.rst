@@ -9,6 +9,10 @@ A compile error now shows the front end's whole diagnostic below its first line 
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
+In fair search with time rotation, a deep evaluation could spend each turn
+resuming its stack and do almost no work. A turn now gets a fixed minimum
+of steps based on its depth before yielding to a waiting alternative (#290).
+
 0.9.0a3 (2026-11-10)
 ====================
 

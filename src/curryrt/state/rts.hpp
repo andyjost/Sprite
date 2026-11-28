@@ -162,6 +162,13 @@ namespace curryrt
     size_t                 rotation_steps;
     size_t                 rotation_next;
     uint64_t               rotation_quantum_ns;
+    // Diagnostics updated only on a tick, never on the safepoint fast path:
+    // requested rotations (one request may rotate nested queues too),
+    // deferred ticks, and the largest frozen minimum and sampled depth.
+    size_t                 time_rotations = 0;
+    size_t                 time_rotation_deferred = 0;
+    size_t                 time_turn_maximum = 0;
+    size_t                 time_stack_maximum = 0;
     // The error of an alternative dropped at the stack limit.  procD raises
     // it when the outermost queue is empty.  See unwind.
     std::string            deferred_error;
@@ -269,6 +276,7 @@ namespace curryrt
     void rotate(Queue *, bool forced=false);
     void set_goal(Node * goal);
     tag_type check_interrupts(tag_type);
+    bool time_rotation_due(Queue *);
     void count_step();
     tag_type nondet_monad_error(Configuration *);
     void set_stack_base(char const *);
