@@ -55,7 +55,7 @@ jobs:
           clang-cl --version || echo "no clang-cl on PATH"
           # The clang of Visual Studio itself and the LLVM of llvmlite. The
           # standard library of Visual Studio states the oldest clang it
-          # accepts, and llvmlite reads no bitcode of a newer LLVM.
+          # accepts, and an LLVM is not promised to read the bitcode of a newer one.
           vsroot=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath)
           ls "$vsroot/VC/Tools/Llvm/x64/bin" || echo "no clang of Visual Studio"
           "$vsroot/VC/Tools/Llvm/x64/bin/clang-cl.exe" --version || true

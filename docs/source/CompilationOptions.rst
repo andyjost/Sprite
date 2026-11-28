@@ -108,7 +108,8 @@ The backends are optional.  What you install selects them:
 - A C++ compiler on the machine (g++, clang++ from Xcode or clang-cl of
   Visual Studio on Windows) adds the C++ compiler backend and compilation
   ahead of time.  A source build records its compiler at ``tools/cxx``; a
-  wheel uses ``CXX`` or ``g++`` from PATH, on Windows clang-cl.
+  wheel uses ``CXX`` when set; otherwise ``g++`` from PATH, or on Windows
+  the clang-cl of Visual Studio, then a clang-cl on PATH.
 - Neither is needed to run Curry code: :doc:`Installation/WithoutCompiler`
   describes an installation with the interpreter alone.
 

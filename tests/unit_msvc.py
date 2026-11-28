@@ -152,17 +152,29 @@ class TestDiscovery(unittest.TestCase):
         lookup.assert_not_called()
         capture.assert_not_called()
 
-  def test_wheel_keeps_explicit_and_path_compilers(self):
+  def test_wheel_prefers_explicit_then_discovered_compiler(self):
     with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \
          mock.patch.object(config, '_is_wheel_install', return_value=True), \
-         mock.patch.object(msvc, 'compiler', return_value='discovered-clang'):
+         mock.patch.object(msvc, 'compiler', return_value='discovered-clang') as lookup:
       self.mocks[4].return_value = False
       os.environ['CXX'] = 'chosen-clang'
       self.mocks[3].side_effect = lambda name: 'chosen-tool' if name == 'chosen-clang' else None
       self.assertEqual(config.cxx_tool(cached=[]), 'chosen-tool')
+      lookup.assert_not_called()
       del os.environ['CXX']
       self.mocks[3].side_effect = lambda name: 'path-tool' if name == 'clang-cl' else None
+      self.assertEqual(config.cxx_tool(cached=[]), 'discovered-clang')
+      os.environ['CXX'] = 'missing-clang'
+      self.assertEqual(config.cxx_tool(cached=[]), 'discovered-clang')
+
+  def test_wheel_path_fallback_through_lookup(self):
+    with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \
+         mock.patch.object(config, '_is_wheel_install', return_value=True):
+      self.mocks[4].return_value = False
+      os.environ['INCLUDE'] = 'headers'
+      self.mocks[3].side_effect = lambda name: 'path-tool' if name == 'clang-cl' else None
       self.assertEqual(config.cxx_tool(cached=[]), 'path-tool')
+      self.run.assert_not_called()
 
   def test_wheel_does_not_pick_cl_from_path(self):
     with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \
