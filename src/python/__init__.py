@@ -91,7 +91,7 @@ if not getattr(_config._package_logger, '_sprite_process_logged', False):
     _config._package_logger.info(
         'process: %s installation=%s',
         ' '.join('%s=%s' % (key, _interpreter_.flags[key])
-                 for key in ('backend', 'interpret', 'jit', 'jit_backend', 'rotation')
+                 for key in ('backend', 'interpret', 'jit', 'jit_backend', 'rotation', 'search')
                  if key in _interpreter_.flags), _config.prefix())
 
 from .interpreter import session as _session
@@ -105,14 +105,15 @@ def compile(source, *, name=None, imports=()):
 
 @_entry
 @_fork_work
-def eval(goal):
+def eval(goal, *, search=None):
   """Return the converted values of a goal as a lazy Results."""
-  return _interpreter_.eval(goal)
+  from .interpreter.eval import _eval_search
+  return _eval_search(_interpreter_, goal, search)
 
 @_entry
 @_fork_work
-def solve(goal):
-  return _interpreter_.solve(goal)
+def solve(goal, *, search=None):
+  return _interpreter_.solve(goal, search=search)
 
 @_entry
 @_fork_work

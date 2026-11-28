@@ -138,11 +138,26 @@ The following flags are available:
 
     Reserved for compatibility; this flag has no effect.
 
+  * ``search`` (**'fair'** | 'dfs')
+
+    The order of search.  ``fair`` is the default, the order of the Fair
+    Scheme: alternatives take turns, and every value is found even beside
+    an alternative that never ends.  ``dfs`` is depth-first, left alternative
+    first.  Under ``dfs`` the pending alternatives grow with the depth of
+    the search rather than its width.  An alternative that suspends on a
+    free variable stays in the queue.  The memory of the graph an alternative
+    builds is the same under both values.  An alternative that never ends
+    hides the values after it.  ``rotation`` has no effect on the order
+    under ``dfs``.
+
   * ``rotation`` (**'time:10ms'** | 'time:<N>ms' | 'steps:<N>')
 
-    How the C++ backend paces the rotation of its queue of alternatives.  The
-    scheduler rotates at a safepoint, after a completed rewrite step, so a
-    diverging alternative cannot starve the others.  In time mode
+    How the C++ backend paces the rotation of its queue of alternatives.
+    The guarantees below on the turns of alternatives hold under
+    ``search='fair'``.  Under ``search='dfs'`` this flag sets only how often
+    cancellation is polled.  Under ``fair`` the scheduler rotates at a
+    safepoint, after a completed rewrite step, so a diverging alternative
+    cannot starve the others.  In time mode
     (``time:10ms``, the default; the unit may be ``s``, ``ms``, ``us`` or
     ``ns``) a ticker thread sets one byte every quantum and the safepoint
     polls it: the latency of a waiting alternative is bounded by the quantum
@@ -209,6 +224,7 @@ FLAG_INFO = {
   , 'lazycompile'         : ( bool                , True  )
   , 'postmortem'          : ( bool                , False )
   , 'recursion_limit'     : ({None, int}          , 1 << 18)
+  , 'search'              : ( {'fair', 'dfs'}     , 'fair')
   , 'rotation'            : ( str                 , 'time:10ms')
   , 'stack_limit'         : ({None, int}          , 4194304)
   , 'worker_stack'        : ({None, int}          , 1 << 30)

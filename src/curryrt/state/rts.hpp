@@ -108,6 +108,8 @@ namespace curryrt
 
   using qstack_type  = std::vector<Queue*>;
 
+  enum class SearchMode { fair, dfs };
+
   struct RuntimeState
   {
     // The defaults of the arguments are the defaults of the interpreter
@@ -119,6 +121,7 @@ namespace curryrt
       , uint64_t rotation_quantum_ns = DEFAULT_QUANTUM_NS
       , bool checker = false
       , size_t worker_stack = size_t(1) << 30
+      , SearchMode search = SearchMode::fair
       );
     ~RuntimeState();
     RuntimeState(RuntimeState const &) = delete;
@@ -148,6 +151,8 @@ namespace curryrt
     // The step is not a safepoint: ``stepcount`` and the rotation do not
     // see it, so a run without a limit keeps its counters.
     size_t                 step_limit = NOLIMIT;
+    // The search order of this evaluation.
+    SearchMode             search;
     // The rotation cadence of this evaluation (see check_interrupts).  In
     // step mode ``rotation_steps`` is the number of completed steps between
     // two rotation checks and ``rotation_next`` the value of ``stepcount``

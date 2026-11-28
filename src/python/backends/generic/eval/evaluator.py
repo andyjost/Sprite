@@ -186,11 +186,11 @@ class EvaluationTotals(object):
 class Evaluator(object):
   '''Manages the evaluation of a Curry expression.'''
 
-  def __init__(self, interp, goal):
+  def __init__(self, interp, goal, *, search=None):
     '''Initialize evaluation of ``goal`` under interpreter ``interp``.'''
     goal = getattr(goal, 'raw_expr', goal)
     self.interp = interp
-    self.rts = interp.backend.create_evaluation_rts(interp, goal)
+    self.rts = interp.backend.create_evaluation_rts(interp, goal, search=search)
 
   def evaluate(self):
     '''Evaluate the goal.'''
@@ -215,8 +215,8 @@ class Evaluator(object):
     self.rts.stepcounter.global_limit = limit
 
 
-def evaluate(interp, goal, steplimit=None):
-  evaluator = Evaluator(interp, goal)
+def evaluate(interp, goal, steplimit=None, *, search=None):
+  evaluator = Evaluator(interp, goal, search=search)
   if steplimit is not None:
     evaluator.set_global_step_limit(steplimit)
   return evaluator.evaluate()

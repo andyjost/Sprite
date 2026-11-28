@@ -105,6 +105,8 @@ namespace curryrt
     // The alternatives are in the queue.  The parent is destroyed.
     SCHEDULER_COUNT_END(C, END_FORK);
     Q->pop_front();
+    if(this->search == SearchMode::dfs && nclones)
+      Q->move_back_to_front(nclones);
     #ifdef SPRITE_SCHEDULER_COUNTERS
     if(!this->in_recursive_call() && Q->size() > this->counters.queue_max)
       this->counters.queue_max = Q->size();
