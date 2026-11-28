@@ -70,7 +70,10 @@ namespace curryrt
   // completed steps (65536 by default), so the schedule depends on the
   // program alone; in time mode it is the quantum of the ticker, which sets
   // g_tick (curryrt/ticker.hpp), and the check is a load of the byte and a
-  // branch.  Both modes keep the increment of ``stepcount``, which the
+  // branch.  A tick rotates after the turn's fixed minimum of steps or
+  // its deadline; time_rotation_due fixes both at the first contested tick,
+  // sampling the C-stack depth and the monotonic clock.
+  // Both modes keep the increment of ``stepcount``, which the
   // concurrent conjunction reads, and the test of the mode.  The
   // target is the outermost queue that holds more than one configuration,
   // so a set function cannot starve the alternatives outside it.  procD
@@ -108,6 +111,8 @@ namespace curryrt
       for(Queue * Q: this->qstack)
         if(Q->size() > 1)
         {
+          if(this->rotation_steps == TIME_MODE && !this->time_rotation_due(Q))
+            break;
           this->rotate_target = Q;
           return E_ROTATE;
         }

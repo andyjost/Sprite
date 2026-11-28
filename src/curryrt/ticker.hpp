@@ -15,9 +15,17 @@
 // In time mode, the default of the tools, a thread sets the byte g_tick
 // every quantum (10 ms by default) with a relaxed store, and the safepoint
 // polls the byte: a load and a branch per step, after the increment of the
-// step count that both modes keep.  The latency of a waiting alternative
-// is then bounded by the quantum whatever the cost of a step.  The
-// completeness of the Fair Scheme holds for any finite quantum.
+// step count that both modes keep.  At the first contested tick of a turn,
+// the scheduler fixes a minimum of completed steps from the C-stack depth.
+// The minimum grows with stack depth so a deep evaluation does new work
+// in a turn and not only its descent.  A shallow turn needs just one step.
+// At that tick it also fixes a deadline K quanta later (K = 100), using
+// this evaluation's quantum. A turn lasts at most until its first observed
+// tick (a quantum and the step in progress), then K quanta, then until the
+// next tick is observed at a completed step (a quantum and that step).
+// The minimum of steps only shortens this bound. It holds whatever a step
+// costs, provided each step ends and the ticker thread is scheduled.
+// A waiting alternative waits for these intervals in each turn ahead of it.
 //
 // The thread starts at the first evaluation in time mode and parks on a
 // condition variable while no such evaluation is on the C stack (TickerScope

@@ -23,6 +23,12 @@ the flag with ``curry.reset(search='dfs')``, with
 or select the order of one evaluation with ``curry.eval(goal, search='dfs')``
 and ``curry.solve(goal, search='dfs')``.
 
+Under the fair order with time rotation, a deep evaluation could spend each
+turn on the descent to the place where it had stopped and do almost no new
+work. A turn now gets a minimum of steps that grows with the depth of its
+stack, and a deadline of 100 quanta, before it yields to a waiting
+alternative (#290).
+
 On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
 
 0.9.0a3 (2026-11-10)
