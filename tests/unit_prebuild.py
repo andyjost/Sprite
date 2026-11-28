@@ -416,8 +416,10 @@ class TestPackagedModule(JsonModuleTestCase):
     cpp = self.cached_file(name, '.cpp')
     record = toolchain.input_record(cytest.raw.interp(), source)
     text = cytest.readfile(cpp)
-    text = re.sub(r'^// INPUT: .*$', '// INPUT: ' + json.dumps(record,
-        sort_keys=True), text, flags=re.MULTILINE)
+    # A function, not a template: re.sub would halve the backslashes that
+    # json.dumps doubles in a Windows path.
+    line = '// INPUT: ' + json.dumps(record, sort_keys=True)
+    text = re.sub(r'^// INPUT: .*$', lambda match: line, text, flags=re.MULTILINE)
     with open(cpp, 'w') as stream:
       stream.write(text)
     toolchain.Cpp2So(cytest.raw.interp()).write_stamp(target)

@@ -59,11 +59,15 @@ class TestDiscovery(unittest.TestCase):
     os.environ.update(INCLUDE='prompt-headers', VSINSTALLDIR='Prompt Studio')
     self.mocks[3].return_value = 'prompt-clang'
     with self.assertLogs(msvc.logger, 'INFO') as logs:
-      self.assertEqual(msvc.discover(), ('prompt-clang', {}))
+      compiler, overrides = msvc.discover()
+      self.assertEqual(compiler, os.path.join('Prompt Studio', 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-cl.exe'))
+      self.assertEqual(msvc.discover(), (compiler, overrides))
+      self.assertEqual(msvc.environment()['PATH'].split(os.pathsep)[0], os.path.dirname(compiler))
       self.assertEqual(msvc.environment()['INCLUDE'], 'prompt-headers')
     self.run.assert_not_called()
     self.assertEqual(len(logs.records), 1)
     self.assertIn('Prompt Studio: environment from developer prompt', logs.output[0])
+    self.assertIn(compiler, logs.output[0])
 
   def test_vsinstalldir_without_initialized_prompt(self):
     os.environ['VSINSTALLDIR'] = 'Prompt Studio'
@@ -74,12 +78,32 @@ class TestDiscovery(unittest.TestCase):
 
   def test_path_compiler_with_uninitialized_environment(self):
     self.mocks[3].return_value = 'path-clang'
-    self.assertEqual(msvc.discover()[0], 'path-clang')
+    compiler, env = msvc.discover()
+    self.assertEqual(compiler, os.path.join('Visual Studio', 'VC', 'Tools', 'Llvm', 'x64', 'bin', 'clang-cl.exe'))
+    self.assertEqual(env['PATH'].split(os.pathsep)[0], os.path.dirname(compiler))
+    self.assertEqual(msvc.environment()['PATH'], env['PATH'])
     self.assertEqual(self.run.call_count, 2)
+
+  def test_path_fallback_without_installation_clang(self):
+    self.mocks[4].side_effect = lambda path: not path.endswith('clang-cl.exe')
+    self.mocks[3].return_value = os.path.join('path-bin', 'clang-cl.exe')
+    compiler, env = msvc.discover()
+    self.assertEqual(compiler, os.path.join('path-bin', 'clang-cl.exe'))
+    self.assertEqual(env['PATH'].split(os.pathsep)[0], 'path-bin')
+
+  def test_prompt_path_fallback(self):
+    os.environ.update(INCLUDE='headers', VSINSTALLDIR='Prompt Studio', PATH='older-bin')
+    self.mocks[4].return_value = False
+    self.mocks[3].return_value = os.path.join('path-bin', 'clang-cl.exe')
+    compiler, env = msvc.discover()
+    self.assertEqual(compiler, os.path.join('path-bin', 'clang-cl.exe'))
+    self.assertEqual(msvc.environment()['PATH'].split(os.pathsep)[0], 'path-bin')
+    self.assertEqual(msvc.discover(), (compiler, env))
+    self.run.assert_not_called()
 
   def test_captured_path_compiler(self):
     self.mocks[4].side_effect = [False, True]
-    self.mocks[3].side_effect = [None, 'captured-clang', 'captured-clang']
+    self.mocks[3].side_effect = [None, 'captured-clang']
     self.assertEqual(msvc.discover()[0], 'captured-clang')
     self.mocks[3].assert_called_with('clang-cl', path='compiler-bin')
 
@@ -128,17 +152,29 @@ class TestDiscovery(unittest.TestCase):
         lookup.assert_not_called()
         capture.assert_not_called()
 
-  def test_wheel_keeps_explicit_and_path_compilers(self):
+  def test_wheel_prefers_explicit_then_discovered_compiler(self):
     with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \
          mock.patch.object(config, '_is_wheel_install', return_value=True), \
-         mock.patch.object(msvc, 'compiler', return_value='discovered-clang'):
+         mock.patch.object(msvc, 'compiler', return_value='discovered-clang') as lookup:
       self.mocks[4].return_value = False
       os.environ['CXX'] = 'chosen-clang'
       self.mocks[3].side_effect = lambda name: 'chosen-tool' if name == 'chosen-clang' else None
       self.assertEqual(config.cxx_tool(cached=[]), 'chosen-tool')
+      lookup.assert_not_called()
       del os.environ['CXX']
       self.mocks[3].side_effect = lambda name: 'path-tool' if name == 'clang-cl' else None
+      self.assertEqual(config.cxx_tool(cached=[]), 'discovered-clang')
+      os.environ['CXX'] = 'missing-clang'
+      self.assertEqual(config.cxx_tool(cached=[]), 'discovered-clang')
+
+  def test_wheel_path_fallback_through_lookup(self):
+    with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \
+         mock.patch.object(config, '_is_wheel_install', return_value=True):
+      self.mocks[4].return_value = False
+      os.environ['INCLUDE'] = 'headers'
+      self.mocks[3].side_effect = lambda name: 'path-tool' if name == 'clang-cl' else None
       self.assertEqual(config.cxx_tool(cached=[]), 'path-tool')
+      self.run.assert_not_called()
 
   def test_wheel_does_not_pick_cl_from_path(self):
     with mock.patch.object(config, 'installed_path', return_value='compiler-record'), \

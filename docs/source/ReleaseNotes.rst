@@ -9,6 +9,8 @@ A compile error now shows the front end's whole diagnostic below its first line 
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
+On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
+
 0.9.0a3 (2026-11-10)
 ====================
 
