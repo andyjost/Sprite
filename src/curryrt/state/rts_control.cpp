@@ -20,8 +20,7 @@ namespace curryrt
           ? (base > here ? base - here : here - base) : 0;
       this->time_stack_maximum = std::max(this->time_stack_maximum, depth);
       // Leave the shallow scheduler frames out of the resumption cost.
-      // The paced shallow test stays within 4096 bytes.  One step per
-      // 256 deeper bytes amortizes the descent of Retain2's length chain
+      // One step per 256 deeper bytes amortizes the descent of Retain2's length chain
       // (see the #290 measurements); a shallow turn needs just one step.
       size_t const shallow_bytes = 4096;
       size_t const bytes_per_step = 256;
@@ -35,8 +34,16 @@ namespace curryrt
           this->time_turn_maximum, C->time_turn_minimum
         );
     }
-    if(C->steps - C->time_turn_start < C->time_turn_minimum)
+    // Without coalesced ticks, a turn lasts at most its time to the first
+    // observed tick, then K more quanta, then the observing step (K = 100).
+    // This counter bounds observed ticks: a step longer than a quantum can
+    // merge ticker pulses in the byte. The minimum only shortens the turn;
+    // the ticker must run, and an unfinished step cannot be interrupted.
+    if(C->time_turn_deferred == TIME_TURN_MAX_DEFERRED)
+      ++this->time_rotation_bounded;
+    else if(C->steps - C->time_turn_start < C->time_turn_minimum)
     {
+      ++C->time_turn_deferred;
       ++this->time_rotation_deferred;
       return false;
     }
@@ -164,6 +171,7 @@ namespace curryrt
     if(Q->size() > 1)
     {
       Q->front()->time_turn_minimum = 0;
+      Q->front()->time_turn_deferred = 0;
       Q->rotate();
     }
   }

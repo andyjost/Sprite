@@ -2,7 +2,8 @@
 module RotationTurn where
 import Control.SetFunctions
 
--- The test registers a primitive that waits for a tick before returning.
+-- The test registers a primitive that sleeps briefly before returning.
+-- The sleep need not span a tick; ticker scheduling is independent.
 pulse :: Int -> Int
 pulse external
 

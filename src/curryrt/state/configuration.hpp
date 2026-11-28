@@ -123,6 +123,7 @@ namespace curryrt
     // stack recovery without rotation keep it.  Clones start a new turn.
     size_t            time_turn_start = 0;
     size_t            time_turn_minimum = 0;
+    size_t            time_turn_deferred = 0;
     // The values of ``steps`` and of RuntimeState::steps_total when this
     // configuration last reached the stack limit.  NOLIMIT means never.  See
     // RuntimeState::unwind.

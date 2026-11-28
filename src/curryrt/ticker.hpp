@@ -15,15 +15,17 @@
 // In time mode, the default of the tools, a thread sets the byte g_tick
 // every quantum (10 ms by default) with a relaxed store, and the safepoint
 // polls the byte: a load and a branch per step, after the increment of the
-// step count that both modes keep.  At the first tick of a turn, the
-// scheduler fixes a finite minimum of completed steps from the C-stack
-// depth, so a deep resumption has time to do new work.  A shallow turn
-// needs just one step.  After the minimum is met, the next tick observed
-// at a completed step rotates the queue.  Waiting includes that work and
-// the next quantum and completed step, for each turn ahead in the queue;
-// a step that does not end cannot be interrupted.  The minimum never grows
-// during a turn, so the Fair Scheme remains complete when steps end and
-// the ticker runs.
+// step count that both modes keep.  At the first contested tick of a turn,
+// the scheduler fixes a minimum of completed steps from the C-stack depth.
+// The minimum grows with stack depth so a deep evaluation does new work
+// in a turn and not only its descent.  A shallow turn needs just one step.
+// A turn has three intervals: until the first tick it observes (at most a
+// quantum and a completed step); until its minimum is met or K ticks have
+// been deferred (K = 100); and until the next tick is observed at a
+// completed step.  If already eligible at the first tick, it rotates then.
+// A waiting alternative waits for these intervals in each turn ahead of it.
+// This bound assumes the ticker thread is scheduled; a step that does not
+// end cannot be interrupted.  The fixed minimum only shortens the bound.
 //
 // The thread starts at the first evaluation in time mode and parks on a
 // condition variable while no such evaluation is on the C stack (TickerScope

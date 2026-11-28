@@ -160,12 +160,17 @@ The following flags are available:
     cannot starve the others.  In time mode
     (``time:10ms``, the default; the unit may be ``s``, ``ms``, ``us`` or
     ``ns``) a ticker thread sets one byte every quantum and the safepoint
-    polls it.  At its first tick a turn gets a fixed minimum of steps based
-    on its stack depth, so a deep evaluation does enough work to pay for
-    resuming it.  A shallow turn needs just one step.  Once the minimum is
-    met, the next tick seen at a completed step rotates the queue.  A waiting
-    alternative waits for that work, the next quantum and a completed step
-    in each turn ahead of it; a step that does not end cannot be interrupted.
+    polls it.  At its first contested tick a turn gets a fixed minimum of
+    steps.  The minimum grows with the depth of the stack, so that a deep
+    evaluation does new work in a turn and not only its descent.  A shallow
+    turn needs just one step.  A turn has three intervals: until the first
+    tick it observes (at most a quantum and a completed step); until its
+    minimum of steps is met or K ticks have been deferred (K = 100); then
+    until the next tick is observed at a completed step.  A turn already
+    eligible at its first tick rotates then.  A waiting alternative waits
+    for these intervals in each turn ahead of it.  The bound assumes the
+    ticker thread is scheduled; a step which does not end cannot be
+    interrupted.  The minimum of steps only shortens the bound.
     In step mode (``steps:65536``) the safepoint
     counts the steps and rotates every N of them: the schedule depends on
     the program alone, so the exact steps and forks of a search, and the

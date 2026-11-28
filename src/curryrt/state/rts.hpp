@@ -164,8 +164,11 @@ namespace curryrt
     uint64_t               rotation_quantum_ns;
     // Diagnostics updated only on a tick, never on the safepoint fast path:
     // requested rotations (one request may rotate nested queues too),
-    // deferred ticks, and the largest frozen minimum and sampled depth.
+    // rotations at the tick bound, deferred ticks, and the largest frozen
+    // minimum and sampled depth.
+    static constexpr size_t TIME_TURN_MAX_DEFERRED = 100;
     size_t                 time_rotations = 0;
+    size_t                 time_rotation_bounded = 0;
     size_t                 time_rotation_deferred = 0;
     size_t                 time_turn_maximum = 0;
     size_t                 time_stack_maximum = 0;
