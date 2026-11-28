@@ -22,6 +22,7 @@ the flag with ``curry.reset(search='dfs')``, with
 ``SPRITE_INTERPRETER_FLAGS=search:dfs`` or with ``:set search dfs`` in the REPL,
 or select the order of one evaluation with ``curry.eval(goal, search='dfs')``
 and ``curry.solve(goal, search='dfs')``.
+
 On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
 
 0.9.0a3 (2026-11-10)
