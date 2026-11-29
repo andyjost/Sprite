@@ -724,6 +724,13 @@ namespace curryrt { namespace python
         "ticker thread or wakes it.  For the tests; every call needs a "
         "ticker_leave.  A quantum of zero is a ValueError; a thread that "
         "cannot start is a RuntimeError, and the count is unchanged.", curryrt::python::heap_access{});
+    mod.def("ticker_test_tick", [](bool set)
+      {
+        if(set) g_tick.store(1, std::memory_order_relaxed);
+        return ticker_due();
+      }, py::arg("set") = false
+      , "For the tests: reads the tick byte and optionally sets it.",
+        curryrt::python::heap_access{});
     mod.def("ticker_leave", &ticker_leave
       , "Ends the count of a ticker_enter.", curryrt::python::heap_access{});
     // The objects of the scheduler, for leak checks.  See state/queue.hpp.

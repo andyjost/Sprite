@@ -25,6 +25,11 @@
 // next tick is observed at a completed step (a quantum and that step).
 // The minimum of steps only shortens this bound. It holds whatever a step
 // costs, provided each step ends and the ticker thread is scheduled.
+// A nested evaluation that consumed a tick sets the byte again when it
+// leaves the C stack while another evaluation in time mode is still on it.
+// A caller in time mode observes that tick at its next safepoint; a caller
+// in step mode does not poll the byte. A caller that unwinds may reach no
+// safepoint; the last evaluation in time mode clears the byte when it leaves.
 // A waiting alternative waits for these intervals in each turn ahead of it.
 //
 // The thread starts at the first evaluation in time mode and parks on a
@@ -44,11 +49,13 @@
 // back-edges through ticker_due and return to the scheduler when it is set.
 namespace curryrt
 {
-  // The byte the ticker sets every quantum.  Only the safepoint clears it.
+  // The ticker thread sets this byte every quantum. An evaluation that
+  // leaves returns a tick it consumed when another evaluation in time mode
+  // is still on the C stack. The safepoint clears it, as does the last
+  // evaluation in time mode when it leaves. A fork child starts clear.
   extern CURRYRT_DATA std::atomic<unsigned char> g_tick;
 
-  // The hook of the safepoint and of the native workers: true when a quantum
-  // passed since the last clear.
+  // The hook of the safepoint and native workers: true when a tick is pending.
   inline bool ticker_due()
     { return g_tick.load(std::memory_order_relaxed) != 0; }
 
@@ -65,15 +72,31 @@ namespace curryrt
   // next evaluation tries again.
   void ticker_enter(uint64_t quantum_ns);
   void ticker_leave();
+  void ticker_restore();
 
   struct TickerScope
   {
-    TickerScope(bool on, uint64_t quantum_ns) : on(on)
-      { if(on) ticker_enter(quantum_ns); }
-    ~TickerScope() { if(on) ticker_leave(); }
+    TickerScope(bool on, uint64_t quantum_ns, bool * consumed = nullptr)
+      : on(on), consumed(consumed)
+      {
+        if(on)
+        {
+          ticker_enter(quantum_ns);
+          if(consumed) *consumed = false;
+        }
+      }
+    ~TickerScope()
+      {
+        if(on)
+        {
+          if(consumed && *consumed) ticker_restore();
+          ticker_leave();
+        }
+      }
     TickerScope(TickerScope const &) = delete;
     TickerScope & operator=(TickerScope const &) = delete;
     bool on;
+    bool * consumed;
   };
 
   // The state of the ticker, for the tests and the statistics.

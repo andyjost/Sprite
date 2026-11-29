@@ -31,6 +31,11 @@ alternative (#290).
 
 On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
 
+A Python primitive that calls ``curry.eval`` could keep its alternative
+running long past its turn in a fair search with time rotation, because the
+nested evaluation took the signal that ends a turn. The outer search now
+sees that signal when the nested evaluation ends (#294).
+
 0.9.0a3 (2026-11-10)
 ====================
 
