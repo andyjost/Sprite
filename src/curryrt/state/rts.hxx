@@ -100,7 +100,10 @@ namespace curryrt
     {
       due = ticker_due();
       if(due)
+      {
         ticker_clear();
+        this->tick_consumed = true;
+      }
     }
     if(due)
     {
