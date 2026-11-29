@@ -450,6 +450,16 @@ class TestWrappers(cytest.TestCase):
       result = run(sys.executable, ROOT / 'scripts/build-settings.py', cache)
       self.assertEqual(result.returncode, 0, result.stdout)
       self.assertEqual(result.stdout.splitlines(), ['-DJOBS=3', '-DWITH_CCACHE=/tools/ccache'])
+      for clang in ['/tools/clang++', 'AUTO', '']:
+        with self.subTest(clang=clang):
+          cache.write_text('WITH_CLANG:STRING=%s\n'
+                           'WITH_CLANG_FLAGS:STRING=--gcc-install-dir=/tools/gcc/13 -v\n'
+                           % clang)
+          result = run(sys.executable, ROOT / 'scripts/build-settings.py', cache)
+          self.assertEqual(result.returncode, 0, result.stdout)
+          self.assertEqual(result.stdout.splitlines(), [
+              '-DWITH_CLANG=' + clang,
+              '-DWITH_CLANG_FLAGS=--gcc-install-dir=/tools/gcc/13 -v'])
 
   def test_runtime_compiler_alias(self):
     """A ccache compiler alias retains its basename behind tools/cxx."""
