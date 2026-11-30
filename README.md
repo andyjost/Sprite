@@ -88,7 +88,7 @@ print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 The constructors of `Formula` and the `render` function appear as Python
 objects. `L.render(formula)` builds an expression without running it;
 `curry.eval` evaluates it, and Sprite converts the result to a Python string.
-The Python examples below continue this session.
+The Python examples below continue this one.
 
 ## Nondeterminism
 
@@ -154,9 +154,6 @@ Haskell. `p` is a logic variable. To match the pattern, Sprite solves for the
 formula whose rendering is the given string, and that formula is the answer:
 
 ```python
-curry.reset()                          # start over: Logic.curry has changed
-from curry.lib import Logic as L
-
 tree = curry.eval(L.parse('((T | F) & !F)')).one()
 print(tree)                            # And (Or T F) (Not F)
 assert tree == formula
