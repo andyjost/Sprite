@@ -71,9 +71,9 @@ reproducers pass.
 - `docs/`: Sphinx sources.
 - `assets/`: the logo (`assets/logo/`): a burst of dust as the mark and
   the icon, the wordmark with a twig wand in place of the i, the lockup of
-  the two, the palette, the generator and a specimen sheet;
-  `assets/logo/README.md` describes them and the rules of use. The sdist
-  leaves the directory out.
+  the two, the animated burst of the README, the palette, the generator
+  and a specimen sheet; `assets/logo/README.md` describes them and the
+  rules of use. The sdist leaves the directory out.
 - `contrib/`: editor support outside the package: the Vim syntax of the
   trace log (`contrib/vim/`, with its `ftdetect` file).
 - `examples/`: runnable examples.
