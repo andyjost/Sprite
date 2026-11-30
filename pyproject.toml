@@ -6,7 +6,7 @@ build-backend = "scikit_build_core.build"
 authors = [{name = "Andy Jost"}]
 name = "curry"
 dynamic = ["version"]
-description = "The Sprite compiler and runtime for Curry"
+description = "An implementation of the multi-paradigm programming language Curry, embedded in Python."
 readme = "README.pypi.md"
 requires-python = ">=3.11.4"
 dependencies = ["curry-frontend>=3.1.0"]
