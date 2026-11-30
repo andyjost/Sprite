@@ -9,27 +9,27 @@ Sprite is an implementation of the multi-paradigm programming language
 programming and logic programming into your Python project. These features
 include algebraic data types, pattern matching, strong typing, type inference,
 lazy evaluation, nondeterminism, logic variables, and search. Curry follows
-Haskell's syntax while adding its own semantics. Its only dependency is one
+Haskell's syntax and adds its own semantics. Sprite's only dependency is one
 small package, the Curry front end.
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. Here, a program is a set of rewrite
 rules, applied lazily and only as far as a result demands. For the logic side,
-you state what a desired value has to satisfy, leaving search to the runtime.
-Many programs then read as their own specification, which keeps them simple,
-short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
-proved sound, complete, and optimal. This means it computes all and only the
-values of any source expression, and every step it takes is one that any
-strategy must take. The strategy and its proofs are written up in a
+you state what a desired value has to satisfy and leave the search to the
+runtime. Many programs then read as their own specification, which keeps them
+simple, short, and obviously correct. Sprite's evaluation strategy, the Fair
+Scheme, is proved sound, complete, and optimal. This means it computes all and
+only the values of any source expression, and every step it takes is one that
+any strategy must take. The strategy and its proofs are written up in a
 `dissertation`_ and a shorter `paper`_.
 
 With Sprite, you don't have to write your whole project in a functional or
-logic language, and deal with the integration and distribution issues that
+logic language and deal with the integration and distribution issues that
 entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then simply import that module. The first import translates the
-module and caches the result beside the source, without a C++ compiler. For
-speed, the same code compiles to native machine code, either just in time as
-the program runs (the ``jit`` extra) or ahead of time into an object you can
+Curry module, then import that module. The first import translates the module
+and caches the result beside the source, without a C++ compiler. For speed, the
+same code compiles to native machine code, either just in time as the program
+runs (the ``jit`` extra) or ahead of time into an object you can
 :doc:`embed in an application <PythonAPI/UsingTheAPI>`.
 
 Sprite is in alpha. Install it with ``pip install --pre curry``. Try it and

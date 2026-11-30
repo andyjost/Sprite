@@ -11,24 +11,24 @@ It seamlessly integrates features of functional programming and logic
 programming into your Python project. These features include algebraic data
 types, pattern matching, strong typing, type inference, lazy evaluation,
 nondeterminism, logic variables, and search. Curry follows Haskell's syntax
-while adding its own semantics. Its only dependency is one small package, the
+and adds its own semantics. Sprite's only dependency is one small package, the
 Curry front end.
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. Here, a program is a set of rewrite
 rules, applied lazily and only as far as a result demands. For the logic side,
-you state what a desired value has to satisfy, leaving search to the runtime.
-Many programs then read as their own specification, which keeps them simple,
-short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
-proved sound, complete, and optimal. This means it computes all and only the
-values of any source expression, and every step it takes is one that any
-strategy must take.
+you state what a desired value has to satisfy and leave the search to the
+runtime. Many programs then read as their own specification, which keeps them
+simple, short, and obviously correct. Sprite's evaluation strategy, the Fair
+Scheme, is proved sound, complete, and optimal. This means it computes all and
+only the values of any source expression, and every step it takes is one that
+any strategy must take.
 
 With Sprite, you don't have to write your whole project in a functional or
-logic language, and deal with the integration and distribution issues that
+logic language and deal with the integration and distribution issues that
 entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then simply import that module. The first import translates the
-module and caches the result beside the source, without a C++ compiler.
+Curry module, then import that module. The first import translates the module
+and caches the result beside the source, without a C++ compiler.
 For speed, the same code compiles to native machine code, either just in time
 as the program runs (the `jit` extra) or ahead of time into an object you can
 [embed in an
@@ -126,9 +126,9 @@ parse :: String -> Formula
 parse (render p) = p
 ```
 
-With the addition of a functional pattern, the module is no longer valid
-Haskell. `p` is a logic variable. To match the pattern, Sprite solves for the
-formula whose rendering is the given string, and that formula is the answer:
+With a functional pattern, the module is no longer valid Haskell. `p` is a
+logic variable. To match the pattern, Sprite solves for the formula whose
+rendering is the given string, and that formula is the answer:
 
 ```python
 tree = curry.eval(L.parse('((T | F) & !F)')).one()
@@ -176,7 +176,7 @@ the rank the standard gives this conversion. The other conversions are rules of
 the same form.
 
 Because the program is a specification, it can also answer questions it was not
-written for. Given the overloads `f(long)`, `f(double)` and `f(int const*)`,
+written for. Given the overloads `f(long)`, `f(double)`, and `f(int const*)`,
 [example 21](https://github.com/andyjost/Sprite/tree/master/examples/21-cxx-types-overloads) asks which argument types make a
 call ambiguous. Sprite tries every type up to a small depth and keeps the ones
 whose call has no best candidate. Among them is `int`: `f(1)` is ambiguous,
