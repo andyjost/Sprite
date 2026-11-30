@@ -750,8 +750,10 @@ report(finite=sorted(str(x) for x in curry.eval(R.nested(128 if cytest.GC_STRESS
     # fair order keeps several lists alive, and 200000 is at the edge of the
     # address-space cap of the child (a free-threaded Python passed it), so
     # the test runs the smaller size and checks that a turn got its minimum
-    # from the depth.  The child timeout is a hang guard, not a timing
-    # assertion.
+    # from the depth and that the search ends without a value.  A fast
+    # alternative can end before a deferred tick requests a rotation, so
+    # the rotation count is diagnostic only.  The child timeout is a hang
+    # guard, not a timing assertion.
     lines = run_child(self, TIME_MODE, '''
 import cytest
 curry.reset(backend='cxx', search='fair', rotation='time:10ms', jit='hot')
@@ -761,6 +763,7 @@ rts = curryrt.RuntimeState(cytest.raw.interp(),
 try:
   values = [str(x) for x in rts.generate_values()]
   report(values=values, rotations=rts.time_rotations,
+         deferred=rts.time_rotation_deferred, bounded=rts.time_rotation_bounded,
          minimum=rts.time_turn_maximum, stack=rts.time_stack_maximum)
 finally:
   rts.close()
@@ -768,7 +771,6 @@ finally:
     (line,) = lines
     print('Retained-list sample: ' + json.dumps(line, sort_keys=True))
     self.assertEqual(line['values'], [])
-    self.assertGreater(line['rotations'], 0, line)
     # One step per 256 bytes: a minimum of 10000 steps is 2.5 MB of stack.
     self.assertGreater(line['minimum'], 10000, line)
 

@@ -1,7 +1,12 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup-dark.svg">
-    <img alt="Sprite" src="assets/logo/lockup.svg" width="440">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/logo/burst-still.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/burst-dark.webp" type="image/webp">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/burst-dark.gif" type="image/gif">
+    <source srcset="assets/logo/burst-light.webp" type="image/webp">
+    <img alt="A burst of gold dust" src="assets/logo/burst-light.gif" width="146" height="146"></picture><picture><source
+      media="(prefers-color-scheme: dark)" srcset="assets/logo/wordmark-dark.svg"><img
+      alt="Sprite" src="assets/logo/wordmark.svg" width="308" height="163">
   </picture>
 </p>
 
@@ -18,31 +23,36 @@ Sprite is an implementation of the multi-paradigm programming language
 integrates features of functional programming and logic programming into your
 Python project. These features include algebraic data types, pattern matching,
 strong typing, type inference, lazy evaluation, nondeterminism, logic
-variables, and search. Curry follows Haskell's syntax while adding its own
-semantics. Its only dependency is one small package, the Curry front end.
+variables, and search. Curry follows Haskell's syntax and adds its own
+semantics. Sprite's only dependency is one small package, the Curry front end.
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. Here, a program is a set of rewrite
 rules, applied lazily and only as far as a result demands. For the logic side,
-you state what a desired value has to satisfy, leaving search to the runtime.
-Many programs then read as their own specification, which keeps them simple,
-short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
-proved sound, complete, and optimal. This means it computes all and only the
-values of any source expression, and every step it takes is one that any
-strategy must take.
+you state what a desired value has to satisfy and leave the search to the
+runtime. Many programs then read as their own specification, which keeps them
+simple, short, and obviously correct. Sprite's evaluation strategy, the Fair
+Scheme, is proved sound, complete, and optimal. This means it computes all and
+only the values of any source expression, and every step it takes is one that
+any strategy must take.
 
 With Sprite, you don't have to write your whole project in a functional or
-logic language, and deal with the integration and distribution issues that
+logic language and deal with the integration and distribution issues that
 entails. Write the part that is naturally a search or a set of rules as a small
 Curry module, then simply import that module. The first import translates the
 module and caches the result beside the source, without a C++ compiler.
 For speed, the same code compiles to native machine code, either just in time
 as the program runs (the `jit` extra) or ahead of time into an object you can
 [embed in an
-application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html).
+application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html#metadata-and-session-control).
 
-Sprite is in alpha. Install it with `pip install --pre curry`. Try it and [tell
-us what breaks](https://github.com/andyjost/Sprite/issues).
+Install it with pip:
+
+```sh
+pip install --pre curry
+```
+
+Try it and [tell us what breaks](https://github.com/andyjost/Sprite/issues).
 
 ## Getting started
 
@@ -72,12 +82,13 @@ from curry.lib import Logic as L   # compiles and imports ./Logic.curry
 
 formula = L.And(L.Or(L.T, L.F), L.Not(L.F))
 goal = L.render(formula)
-curry.eval(goal).one()             # the one value: '((T | F) & !F)'
+print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 ```
 
 The constructors of `Formula` and the `render` function appear as Python
 objects. `L.render(formula)` builds an expression without running it;
 `curry.eval` evaluates it, and Sprite converts the result to a Python string.
+The Python examples below continue this one.
 
 ## Nondeterminism
 
@@ -92,7 +103,12 @@ x ? _ = x
 _ ? y = y
 ```
 
-Both rules apply, so `1 ? 2` has two values, `1` and `2`.
+Both rules apply, so `1 ? 2` has two values, `1` and `2`. `curry.parse` builds
+an expression from Curry text:
+
+```python
+print(sorted(curry.eval(curry.parse('1 ? 2'))))   # [1, 2]
+```
 
 Another logic feature is the *functional pattern*, a pattern that contains a
 function call. It matches every argument the call could produce, so a single
@@ -155,8 +171,8 @@ is an [executable specification](https://www.michaelhanus.de/papers/PADL12.pdf).
 This approach has several benefits:
 
 - **Easy to check:** each rule can be read against the text it came from.
-- **Free of mechanical detail:** Sprite does the search, so there are no loops,
-  no backtracking, and no bookkeeping.
+- **Free of mechanical detail:** Sprite does the search, so the program has no
+  loops, no backtracking, and no bookkeeping.
 - **Quick to write:** each rule of the source becomes a rule of the program.
 - **Short:** an agent spends fewer tokens writing it, and a person spends less
   time reviewing it.
@@ -183,7 +199,7 @@ the rank the standard gives this conversion. The other conversions are rules of
 the same form.
 
 Because the program is a specification, it can also answer questions it was not
-written for. Given the overloads `f(long)`, `f(double)` and `f(int const*)`,
+written for. Given the overloads `f(long)`, `f(double)`, and `f(int const*)`,
 [example 21](examples/21-cxx-types-overloads) asks which argument types make a
 call ambiguous. Sprite tries every type up to a small depth and keeps the ones
 whose call has no best candidate. Among them is `int`: `f(1)` is ambiguous,
@@ -205,19 +221,33 @@ Other [examples](https://andyjost.github.io/Sprite/Examples.html) include a
 pip install --pre curry
 ```
 
-The `--pre` flag is needed while Sprite is in alpha. For faster code, add the
-`jit` extra (it needs a platform that llvmlite supports):
+Sprite runs on Python 3.11.4 through 3.15. The `--pre` flag is needed while
+Sprite is in alpha. The package installs three commands: `sprite` opens the
+Curry REPL, `sprite-exec` runs a Curry program, and `sprite-make` compiles one.
+For faster code, add the `jit` extra (it needs a platform that llvmlite
+supports):
 
 ```sh
 pip install --pre "curry[jit]"
 ```
 
-To install without touching your own Python, use the installer script. It brings
-its own Python and installs Sprite under your home directory:
+To install without touching your own Python on Linux or macOS, use the
+installer script. It brings its own Python and installs Sprite under your home
+directory:
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/andyjost/Sprite/master/getsprite | sh
 ```
+
+The script puts the three commands in `~/.local/bin`. Add that directory to
+your `PATH`, in this shell and in your shell's startup file:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Its Python is private, so `import curry` in your own Python still needs the pip
+command.
 
 ## Documentation
 

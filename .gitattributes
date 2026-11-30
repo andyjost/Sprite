@@ -8,6 +8,8 @@
 *.gz -text
 *.z -text
 *.png -text
+*.gif -text
+*.webp -text
 *.ico -text
 *.whl -text
 *.so -text

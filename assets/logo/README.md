@@ -22,9 +22,19 @@ outlines, so no font needs to be installed to render them.
 
 - `lockup.svg`: the burst beside the wordmark, forest letters, for white
   and mint grounds; `lockup-dark.svg`: white letters and a light-wood
-  twig, for forest and other dark grounds. The README of the
-  distribution shows the first and, to a viewer in dark mode, the second.
-- `wordmark.svg`, `wordmark-dark.svg`: the name with the wand alone.
+  twig, for forest and other dark grounds. The header of the docs shows
+  the second.
+- `wordmark.svg`, `wordmark-dark.svg`: the name with the wand alone. The
+  README of the distribution sets the animated burst beside the first
+  and, for a viewer in dark mode, beside the second.
+- `burst-light.webp`, `burst-dark.webp`: the animated burst, 240 by 240
+  pixels on a transparent ground, a loop of 9.2 seconds in 182 frames.
+  The two files hold the same bytes; a page names the one of its theme.
+  `burst-light.gif`, `burst-dark.gif`: the same animation for a client
+  that does not animate WebP. A GIF has no partial transparency, so the
+  first is matted on white and the second on `#0D1117`, the dark ground
+  of GitHub. `burst-still.png`: one frame with the dust at full
+  strength, for a viewer who asks for reduced motion.
 - `mark.svg`: the burst in gold, for white and dark grounds;
   `mark-white.svg`: in white, for the mint ground; `mark-forest.svg`: in
   forest, for one-color uses. `wand.svg`: the twig wand of the wordmark,
@@ -49,10 +59,24 @@ side. Do not add a dot or a star to the wand's tip.
 No lime or yellow-green anywhere near the mark: the project shares its
 name with a soft drink.
 
+## The animated lockup
+
+The README composes its lockup on one line from two images with no
+space between them: the animated burst at 146 by 146 pixels and the
+wordmark in a box of 308 by 163 pixels. The box is taller than the
+drawing of the wordmark, and a browser centers the drawing in it. With
+these sizes the burst at full strength has the size and the place
+beside the letters that it has in `lockup.svg` at a width of 440
+pixels, to within two pixels. A `picture` element chooses the file of
+the burst: the still for reduced motion, then WebP, then a GIF, each in
+the variant of the viewer's theme. Show a GIF at its size or smaller;
+its edge is matted for that size.
+
 ## Regenerating
 
 `make_logo.py` draws every SVG from the geometry above and the Nunito
-font. Fetch the variable font once, then run the script with
+font. It does not draw the animated burst. Fetch the variable font
+once, then run the script with
 [fontTools](https://github.com/fonttools/fonttools) on the path; PNGs
 come from `rsvg-convert`, and `favicon.ico` wraps the 16, 32 and 48 px
 PNGs:
