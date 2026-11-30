@@ -14,22 +14,21 @@ small package, the Curry front end.
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. Here, a program is a set of rewrite
-rules, applied lazily and only as far as a result demands. For the logic side,
-you state what a desired value has to satisfy and leave the search to the
-runtime. Many programs then read as their own specification, which keeps them
-simple, short, and obviously correct. Sprite's evaluation strategy, the Fair
-Scheme, is proved sound, complete, and optimal. This means it computes all and
-only the values of any source expression, and every step it takes is one that
-any strategy must take. The strategy and its proofs are written up in a
+rules, applied lazily and only as far as a result demands. The logic side rests
+on nondeterminism, which lets an expression have more than one value. Here, you
+state what a desired value has to satisfy and leave the search to the runtime.
+Many programs then read as their own specification, which keeps them simple,
+short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
+proved sound, complete, and optimal. This means it computes all and only the
+values of any source expression, and every step it takes is one that any
+strategy must take. The strategy and its proofs are written up in a
 `dissertation`_ and a shorter `paper`_.
 
-With Sprite, you don't have to write your whole project in a functional or
-logic language and deal with the integration and distribution issues that
-entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then simply import that module. The first import translates the
-module and caches the result beside the source, without a C++ compiler. For
-speed, the same code compiles to native machine code, either just in time as
-the program runs (the ``jit`` extra) or ahead of time into an object you can
+Write the part of your project that is naturally a search or a set of rules as
+a small Curry module, then import it. The first import translates the module
+and caches the result beside the source, without a C++ compiler. For speed, the
+same code compiles to native machine code, either just in time as the program
+runs (the ``jit`` extra) or ahead of time into an object you can
 :ref:`embed in an application <session-control>`.
 
 Install it with ``pip install --pre curry``. Try it and tell us what breaks on
@@ -67,8 +66,10 @@ render it as a string:
    goal = L.render(formula)
    print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 
-The constructors of ``Formula`` and the ``render`` function appear as Python
-objects. ``L.render(formula)`` builds an expression without running it;
+``curry.lib`` is a virtual package. It holds no modules of its own; an import
+from it finds the Curry module of that name on ``curry.path`` and loads it into
+Python. The constructors of ``Formula`` and the ``render`` function appear as
+Python objects. ``L.render(formula)`` builds an expression without running it;
 ``curry.eval`` evaluates it, and Sprite converts the result to a Python string.
 
 Where to go next
