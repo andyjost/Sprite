@@ -61,19 +61,22 @@ name with a soft drink.
 
 ## The animated lockup
 
-The README composes its lockup on one line from two images: the
-animated burst at 146 by 146 pixels and the wordmark in a box of 308 by
-169 pixels. The box is taller than the drawing of the wordmark, which
-a browser centers in it, so the burst sits beside the letters where
-`lockup.svg` has it. A `picture` element chooses the file of the burst:
-the still for reduced motion, then WebP, then a GIF, each in the
-variant of the viewer's theme. Show a GIF at its size or smaller; its
-edge is matted for that size.
+The README composes its lockup on one line from two images with no
+space between them: the animated burst at 146 by 146 pixels and the
+wordmark in a box of 308 by 163 pixels. The box is taller than the
+drawing of the wordmark, and a browser centers the drawing in it. With
+these sizes the burst at full strength has the size and the place
+beside the letters that it has in `lockup.svg` at a width of 440
+pixels, to within two pixels. A `picture` element chooses the file of
+the burst: the still for reduced motion, then WebP, then a GIF, each in
+the variant of the viewer's theme. Show a GIF at its size or smaller;
+its edge is matted for that size.
 
 ## Regenerating
 
 `make_logo.py` draws every SVG from the geometry above and the Nunito
-font. It does not draw the animated burst. Fetch the variable font once, then run the script with
+font. It does not draw the animated burst. Fetch the variable font
+once, then run the script with
 [fontTools](https://github.com/fonttools/fonttools) on the path; PNGs
 come from `rsvg-convert`, and `favicon.ico` wraps the 16, 32 and 48 px
 PNGs:

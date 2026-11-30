@@ -4,11 +4,9 @@
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/burst-dark.webp" type="image/webp">
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo/burst-dark.gif" type="image/gif">
     <source srcset="assets/logo/burst-light.webp" type="image/webp">
-    <img alt="A burst of gold dust" src="assets/logo/burst-light.gif" width="146" height="146">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/wordmark-dark.svg">
-    <img alt="Sprite" src="assets/logo/wordmark.svg" width="308" height="169">
+    <img alt="A burst of gold dust" src="assets/logo/burst-light.gif" width="146" height="146"></picture><picture><source
+      media="(prefers-color-scheme: dark)" srcset="assets/logo/wordmark-dark.svg"><img
+      alt="Sprite" src="assets/logo/wordmark.svg" width="308" height="163">
   </picture>
 </p>
 
