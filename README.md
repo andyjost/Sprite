@@ -28,22 +28,20 @@ semantics. Sprite's only dependency is one small package, the Curry front end.
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. Here, a program is a set of rewrite
-rules, applied lazily and only as far as a result demands. For the logic side,
-you state what a desired value has to satisfy and leave the search to the
-runtime. Many programs then read as their own specification, which keeps them
-simple, short, and obviously correct. Sprite's evaluation strategy, the Fair
-Scheme, is proved sound, complete, and optimal. This means it computes all and
-only the values of any source expression, and every step it takes is one that
-any strategy must take.
+rules, applied lazily and only as far as a result demands. The logic side rests
+on nondeterminism, which lets an expression have more than one value. Here, you
+state what a desired value has to satisfy and leave the search to the runtime.
+Many programs then read as their own specification, which keeps them simple,
+short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
+proved sound, complete, and optimal. This means it computes all and only the
+values of any source expression, and every step it takes is one that any
+strategy must take.
 
-With Sprite, you don't have to write your whole project in a functional or
-logic language and deal with the integration and distribution issues that
-entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then simply import that module. The first import translates the
-module and caches the result beside the source, without a C++ compiler.
-For speed, the same code compiles to native machine code, either just in time
-as the program runs (the `jit` extra) or ahead of time into an object you can
-[embed in an
+Write the part of your project that is naturally a search or a set of rules as
+a small Curry module, then import it. The first import translates the module
+and caches the result beside the source, without a C++ compiler. For speed, the
+same code compiles to native machine code, either just in time as the program
+runs (the `jit` extra) or ahead of time into an object you can [embed in an
 application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html#metadata-and-session-control).
 
 Install it with pip:
@@ -85,8 +83,10 @@ goal = L.render(formula)
 print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 ```
 
-The constructors of `Formula` and the `render` function appear as Python
-objects. `L.render(formula)` builds an expression without running it;
+`curry.lib` is a virtual package. It holds no modules of its own; an import
+from it finds the Curry module of that name on `curry.path` and loads it into
+Python. The constructors of `Formula` and the `render` function appear as
+Python objects. `L.render(formula)` builds an expression without running it;
 `curry.eval` evaluates it, and Sprite converts the result to a Python string.
 The Python examples below continue this one.
 
@@ -107,20 +107,22 @@ Both rules apply, so `1 ? 2` has two values, `1` and `2`. `curry.parse` builds
 an expression from Curry text:
 
 ```python
-print(sorted(curry.eval(curry.parse('1 ? 2'))))   # [1, 2]
+values = curry.eval(curry.parse('1 ? 2'))   # nothing runs yet
+print(sorted(values))                       # [1, 2]
 ```
 
 Another logic feature is the *functional pattern*, a pattern that contains a
 function call. It matches every argument the call could produce, so a single
-rule can describe a search. Sprite finds all the solutions. Here, `split`
-generates every way to split a list in two:
+rule can describe a search. Here, `split` generates every way to split a list
+in two:
 
 ```curry
 -- Lists.curry
 split (xs ++ ys) = (xs, ys)
 ```
 
-The rule matches each `xs` and `ys` whose concatenation is the argument. To
+The rule matches each `xs` and `ys` whose concatenation is the argument. Sprite
+searches for the pairs that satisfy this condition and returns every one. To
 evaluate the function and iterate through the results in Python, write:
 
 ```python
