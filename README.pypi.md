@@ -37,10 +37,14 @@ module and caches the result beside the source, without a C++ compiler.
 For speed, the same code compiles to native machine code, either just in time
 as the program runs (the `jit` extra) or ahead of time into an object you can
 [embed in an
-application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html).
+application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html#metadata-and-session-control).
 
-Sprite is in alpha. Install it with `pip install --pre curry`. Try it and [tell
-us what breaks](https://github.com/andyjost/Sprite/issues).
+Install it with pip, try it, and [tell us what
+breaks](https://github.com/andyjost/Sprite/issues):
+
+```sh
+pip install --pre curry
+```
 
 ## Getting started
 
@@ -70,12 +74,13 @@ from curry.lib import Logic as L   # compiles and imports ./Logic.curry
 
 formula = L.And(L.Or(L.T, L.F), L.Not(L.F))
 goal = L.render(formula)
-curry.eval(goal).one()             # the one value: '((T | F) & !F)'
+print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 ```
 
 The constructors of `Formula` and the `render` function appear as Python
 objects. `L.render(formula)` builds an expression without running it;
 `curry.eval` evaluates it, and Sprite converts the result to a Python string.
+The Python examples below continue this session.
 
 ## Nondeterminism
 
@@ -90,7 +95,12 @@ x ? _ = x
 _ ? y = y
 ```
 
-Both rules apply, so `1 ? 2` has two values, `1` and `2`.
+Both rules apply, so `1 ? 2` has two values, `1` and `2`. `curry.parse` builds
+an expression from Curry text:
+
+```python
+print(list(curry.eval(curry.parse('1 ? 2'))))   # [1, 2]
+```
 
 Another logic feature is the *functional pattern*, a pattern that contains a
 function call. It matches every argument the call could produce, so a single
@@ -136,6 +146,9 @@ Haskell. `p` is a logic variable. To match the pattern, Sprite solves for the
 formula whose rendering is the given string, and that formula is the answer:
 
 ```python
+curry.reset()                          # start over: Logic.curry has changed
+from curry.lib import Logic as L
+
 tree = curry.eval(L.parse('((T | F) & !F)')).one()
 print(tree)                            # And (Or T F) (Not F)
 assert tree == formula
@@ -153,8 +166,8 @@ is an [executable specification](https://www.michaelhanus.de/papers/PADL12.pdf).
 This approach has several benefits:
 
 - **Easy to check:** each rule can be read against the text it came from.
-- **Free of mechanical detail:** Sprite does the search, so there are no loops,
-  no backtracking, and no bookkeeping.
+- **Free of mechanical detail:** Sprite does the search, so the program has no
+  loops, no backtracking, and no bookkeeping.
 - **Quick to write:** each rule of the source becomes a rule of the program.
 - **Short:** an agent spends fewer tokens writing it, and a person spends less
   time reviewing it.
@@ -203,19 +216,27 @@ Other [examples](https://andyjost.github.io/Sprite/Examples.html) include a
 pip install --pre curry
 ```
 
-The `--pre` flag is needed while Sprite is in alpha. For faster code, add the
-`jit` extra (it needs a platform that llvmlite supports):
+Sprite runs on Python 3.11.4 through 3.15. The `--pre` flag is needed while
+Sprite is in alpha. The package installs three commands: `sprite` opens the
+Curry REPL, `sprite-exec` runs a Curry program, and `sprite-make` compiles one.
+For faster code, add the `jit` extra (it needs a platform that llvmlite
+supports):
 
 ```sh
 pip install --pre "curry[jit]"
 ```
 
-To install without touching your own Python, use the installer script. It brings
-its own Python and installs Sprite under your home directory:
+To install without touching your own Python on Linux or macOS, use the
+installer script. It brings its own Python and installs Sprite under your home
+directory:
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/andyjost/Sprite/master/getsprite | sh
 ```
+
+The script puts the three commands in `~/.local/bin`; add that directory to
+your `PATH`. Its Python is private, so `import curry` in your own Python still
+needs the pip command.
 
 The source distribution builds with pip, a C++ compiler and the Python
 development headers; pip installs CMake and Ninja in its isolated build

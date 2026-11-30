@@ -32,8 +32,8 @@ speed, the same code compiles to native machine code, either just in time as
 the program runs (the ``jit`` extra) or ahead of time into an object you can
 :doc:`embed in an application <PythonAPI/UsingTheAPI>`.
 
-Sprite is in alpha. Install it with ``pip install --pre curry``. Try it and
-tell us what breaks on the `issue tracker`_.
+Install it with ``pip install --pre curry``. Try it and tell us what breaks on
+the `issue tracker`_.
 
 Getting started
 ===============
@@ -65,7 +65,7 @@ render it as a string:
 
    formula = L.And(L.Or(L.T, L.F), L.Not(L.F))
    goal = L.render(formula)
-   curry.eval(goal).one()             # the one value: '((T | F) & !F)'
+   print(curry.eval(goal).one())      # the one value: ((T | F) & !F)
 
 The constructors of ``Formula`` and the ``render`` function appear as Python
 objects. ``L.render(formula)`` builds an expression without running it;
