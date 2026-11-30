@@ -133,7 +133,10 @@ logger = logging.getLogger(__name__)
 #      can resolve to a different module than a sibling of the source.
 #   9: primitive wrappers remain opaque to optimization.
 #  10: weak rewrite observers preserve captured variables at the caller.
-ROUTE_VERSION = 10
+#  11: loading ICurry completes implicit Prelude dependencies (#298).
+#      Images and objects made with the incomplete import list are stale;
+#      the ICurry text and its compatibility format are unchanged.
+ROUTE_VERSION = 11
 
 # The options that silence the front end.  They are the ones icurry passes in
 # quiet mode.
