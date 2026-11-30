@@ -26,10 +26,10 @@ any strategy must take. The strategy and its proofs are written up in a
 With Sprite, you don't have to write your whole project in a functional or
 logic language and deal with the integration and distribution issues that
 entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then import that module. The first import translates the module
-and caches the result beside the source, without a C++ compiler. For speed, the
-same code compiles to native machine code, either just in time as the program
-runs (the ``jit`` extra) or ahead of time into an object you can
+Curry module, then simply import that module. The first import translates the
+module and caches the result beside the source, without a C++ compiler. For
+speed, the same code compiles to native machine code, either just in time as
+the program runs (the ``jit`` extra) or ahead of time into an object you can
 :doc:`embed in an application <PythonAPI/UsingTheAPI>`.
 
 Sprite is in alpha. Install it with ``pip install --pre curry``. Try it and

@@ -27,8 +27,8 @@ any strategy must take.
 With Sprite, you don't have to write your whole project in a functional or
 logic language and deal with the integration and distribution issues that
 entails. Write the part that is naturally a search or a set of rules as a small
-Curry module, then import that module. The first import translates the module
-and caches the result beside the source, without a C++ compiler.
+Curry module, then simply import that module. The first import translates the
+module and caches the result beside the source, without a C++ compiler.
 For speed, the same code compiles to native machine code, either just in time
 as the program runs (the `jit` extra) or ahead of time into an object you can
 [embed in an
@@ -126,9 +126,9 @@ parse :: String -> Formula
 parse (render p) = p
 ```
 
-With a functional pattern, the module is no longer valid Haskell. `p` is a
-logic variable. To match the pattern, Sprite solves for the formula whose
-rendering is the given string, and that formula is the answer:
+With the addition of a functional pattern, the module is no longer valid
+Haskell. `p` is a logic variable. To match the pattern, Sprite solves for the
+formula whose rendering is the given string, and that formula is the answer:
 
 ```python
 tree = curry.eval(L.parse('((T | F) & !F)')).one()

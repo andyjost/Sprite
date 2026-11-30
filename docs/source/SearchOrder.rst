@@ -10,8 +10,8 @@ order in which Sprite tries the alternatives.  An alternative is one path
 through the choices of a program.  This page shows each of the two with a
 small program.
 
-Where a program makes its choices
-=================================
+The place of a choice
+=====================
 
 A search can cost much less when the program decides a choice first and
 then computes with the chosen value than when it computes with the choice
@@ -19,7 +19,8 @@ still inside its data.  The two programs below differ only in that.
 
 In ``Shared.curry``, ``oneOf [1 .. 12]`` is a choice among twelve numbers.
 ``run`` builds a list from the chosen number and takes its length twice.
-The condition holds for no list, so ``run`` has no value:
+No list has a length both above and below zero, so the condition of ``run``
+never holds and ``run`` has no value:
 
 .. code-block:: haskell
 
@@ -43,11 +44,15 @@ The condition holds for no list, so ``run`` has no value:
    []
 
 ``run 10000`` builds lists of 10,001 numbers.  That run stopped at a limit
-of 2 GB of address space after 75 seconds.
+of 2 GB of address space after 75 seconds.  This figure and the others of
+this section are for the default order of a search; the next section
+describes the orders.
 
 ``First.curry`` is ``Shared.curry`` with ``run`` replaced by two
 definitions.  ``body`` is the computation, and ``run`` decides the choice
-before it calls ``body``:
+before it calls ``body``.  It does so with the operator ``$!``, which
+evaluates its argument before it applies the function; for an ``Int`` the
+result is the number:
 
 .. code-block:: haskell
 
@@ -58,9 +63,8 @@ before it calls ``body``:
    run :: Int -> Int
    run n = body n $! oneOf [1 .. 12]
 
-The operator ``$!`` evaluates its argument before it applies the function;
-for an ``Int`` the result is the number.  ``run 10000`` has no value here
-either, and it ends after 1.0 seconds with a peak of 145 MB.
+``run 10000`` has no value here either, and it ends after 1.0 seconds with
+a peak of 145 MB.
 
 The difference comes from pull-tabbing, the way Sprite evaluates a choice
 (:doc:`CurryPrimer/Semantics`).  When a step needs a value and finds a
@@ -134,12 +138,14 @@ Under ``fair`` the sequence depends on the schedule:
    >>> sorted(curry.eval(curry.parse('(0 ? 1) ? 2')))
    [0, 1, 2]
 
-The sequence is visible in two places: in the list that the I/O action
-``values2list`` returns for a set, and in the values that arrive before an
-error.
+Two things show the sequence and can therefore differ between the orders:
+the list that the I/O action ``values2list`` returns for a set, and the
+values that arrive before an error.
 
-``Ops.curry`` describes every list of seven operations and keeps those with
-exactly three ``A``.  It has 279,936 candidates and 21,875 values:
+For a search that ends, ``dfs`` can need much less memory than ``fair`` in
+about the same time.  ``Ops.curry`` describes every list of seven
+operations, each one of ``A`` to ``F``, and keeps the lists with exactly
+three ``A``.  It has 279,936 candidates and 21,875 values:
 
 .. code-block:: haskell
 
@@ -163,7 +169,8 @@ Order      Time  Peak memory
 ``dfs``    18 s  280 MB
 =========  ====  ===========
 
-Both orders take the same time, and ``dfs`` needs 400 MB less memory.
+Both runs took about 18 seconds, and the run under ``dfs`` used 400 MB less
+memory.
 
 ``curry.eval`` and ``curry.solve`` take the order of one evaluation as the
 keyword ``search``; without it they use the flag of the session:
@@ -183,7 +190,7 @@ For a search that is known to end, use ``dfs`` when the open alternatives
 take too much memory.  Keep the fair order when an alternative may never
 end and must not hide the values of the others.
 
-The order does not replace the rules of the first section.  Under ``dfs``,
+You still need the rules of the first section under ``dfs``, where
 ``Shared.run 10000`` still stopped at the 2 GB limit, after 19 seconds, and
 ``First.run 10000`` ended after 1.5 seconds with a peak of 150 MB.
 
