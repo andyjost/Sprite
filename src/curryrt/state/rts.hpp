@@ -162,6 +162,7 @@ namespace curryrt
     size_t                 rotation_steps;
     size_t                 rotation_next;
     uint64_t               rotation_quantum_ns;
+    bool                   tick_consumed = false;
     // Internal clock seam for native tests; read only by time_rotation_due.
     static uint64_t time_rotation_clock_ns();
     uint64_t             (*time_now_ns)() = time_rotation_clock_ns;

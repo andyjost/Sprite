@@ -143,10 +143,21 @@ namespace curryrt
     }
   }
 
+  // Return a consumed tick only while another time evaluation is active.
+  void ticker_restore()
+  {
+    if(fork_poisoned()) return;
+    if(state_ptr()->active.load(std::memory_order_relaxed) > 1)
+      g_tick.store(1, std::memory_order_relaxed);
+  }
+
+  // The last evaluation in time mode clears the byte: a tick returned to a
+  // caller that unwound without reaching a safepoint is pending for nobody.
   void ticker_leave()
   {
     if(fork_poisoned()) return;
-    state_ptr()->active.fetch_sub(1, std::memory_order_acq_rel);
+    if(state_ptr()->active.fetch_sub(1, std::memory_order_acq_rel) == 1)
+      ticker_clear();
   }
 
   TickerStatus ticker_status()

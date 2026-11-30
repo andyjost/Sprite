@@ -62,6 +62,7 @@ namespace curryrt
     TickerScope ticker_scope(
         this->rotation_steps == TIME_MODE && !this->in_recursive_call()
       , this->rotation_quantum_ns
+      , &this->tick_consumed
       );
 
     #ifdef SPRITE_SCHEDULER_COUNTERS
