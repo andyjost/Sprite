@@ -851,6 +851,26 @@ class TestAbiStamp(ToolchainTestCase):
       self.check_value(self.import_module(name), 10)
     self.assertEqual(os.stat(sofile).st_mtime_ns, before)
 
+  def test_package_stamp_installation_identity(self):
+    name = self.build(10)
+    sofile = self.cached_file(name, '.so')
+    digest = self.cpp2so.digest()
+    imports = self.import_stamp(sofile)
+    link = os.path.join(self.tmpdir, 'identity-link')
+    try:
+      os.symlink(toolchain.installation_path(), link)
+    except (OSError, NotImplementedError):
+      self.skipTest('directory symbolic links are unavailable')
+    other = os.path.join(self.tmpdir, 'other-installation')
+    os.mkdir(other)
+    missing = os.path.join(self.tmpdir, 'missing-installation')
+    with mock.patch.object(os.path, 'realpath', side_effect=os.path.abspath):
+      for path, expected in ((link, True), (other, False), (missing, False)):
+        with self.subTest(current=expected, path=os.path.basename(path)):
+          with open(self.cpp2so.stampfile(sofile), 'w') as stream:
+            stream.write('%s\n%s\n' % (digest, path) + imports)
+          self.assertEqual(self.cpp2so.stamp_is_current(sofile), expected)
+
   def test_relative_package_stamp(self):
     """A wheel keeps its objects after pip installs it at another prefix."""
     name = self.build(10)

@@ -103,14 +103,34 @@ def reject_library_shadow(modulename, filename, interp):
       % (modulename, os.path.abspath(filename), libraryfile)
     )
 
+def _under_directory(filename, directory):
+  path = os.path.realpath(filename)
+  root = os.path.realpath(directory)
+  if path == root or path.startswith(root + os.sep):
+    return True
+  try:
+    root_stat = os.stat(root)
+  except OSError:
+    return False
+  # Missing products inherit the identity of their nearest existing parent.
+  while True:
+    try:
+      if os.path.samestat(os.stat(path), root_stat):
+        return True
+    except OSError:
+      pass
+    parent = os.path.dirname(path)
+    if parent == path:
+      return False
+    path = parent
+
+
 def _installed_library_file(filename):
   if filename is None:
     return False
   # Native module identity belongs to this installation. The source path
   # used to classify build products can be a different tree.
-  root = os.path.realpath(config.installed_path('curry', 'lib'))
-  path = os.path.realpath(filename)
-  return path == root or path.startswith(root + os.sep)
+  return _under_directory(filename, config.installed_path('curry', 'lib'))
 
 # Translation and execution share loaded names for the duration of a plan.
 _translation_interp = ContextVar('translation_interp', default=None)
