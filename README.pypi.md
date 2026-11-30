@@ -39,12 +39,13 @@ as the program runs (the `jit` extra) or ahead of time into an object you can
 [embed in an
 application](https://andyjost.github.io/Sprite/PythonAPI/UsingTheAPI.html#metadata-and-session-control).
 
-Install it with pip, try it, and [tell us what
-breaks](https://github.com/andyjost/Sprite/issues):
+Install it with pip:
 
 ```sh
 pip install --pre curry
 ```
+
+Try it and [tell us what breaks](https://github.com/andyjost/Sprite/issues).
 
 ## Getting started
 
@@ -99,7 +100,7 @@ Both rules apply, so `1 ? 2` has two values, `1` and `2`. `curry.parse` builds
 an expression from Curry text:
 
 ```python
-print(list(curry.eval(curry.parse('1 ? 2'))))   # [1, 2]
+print(sorted(curry.eval(curry.parse('1 ? 2'))))   # [1, 2]
 ```
 
 Another logic feature is the *functional pattern*, a pattern that contains a
@@ -234,9 +235,15 @@ directory:
 curl -LsSf https://raw.githubusercontent.com/andyjost/Sprite/master/getsprite | sh
 ```
 
-The script puts the three commands in `~/.local/bin`; add that directory to
-your `PATH`. Its Python is private, so `import curry` in your own Python still
-needs the pip command.
+The script puts the three commands in `~/.local/bin`. Add that directory to
+your `PATH`, in this shell and in your shell's startup file:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Its Python is private, so `import curry` in your own Python still needs the pip
+command.
 
 The source distribution builds with pip, a C++ compiler and the Python
 development headers; pip installs CMake and Ninja in its isolated build

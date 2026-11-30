@@ -30,7 +30,7 @@ Curry module, then simply import that module. The first import translates the
 module and caches the result beside the source, without a C++ compiler. For
 speed, the same code compiles to native machine code, either just in time as
 the program runs (the ``jit`` extra) or ahead of time into an object you can
-:doc:`embed in an application <PythonAPI/UsingTheAPI>`.
+:ref:`embed in an application <session-control>`.
 
 Install it with ``pip install --pre curry``. Try it and tell us what breaks on
 the `issue tracker`_.
