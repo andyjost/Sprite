@@ -403,6 +403,45 @@ generatedBranches = (if x then (0,p) else (1,p)) ? (2,p)
       assert curry.eval(module.answer).one() == 1
     ''')
 
+  def test_04_installed_library_case_alias(self):
+    from curry.toolchain import _findcurry
+    root = config.installed_path('curry')
+    source = os.path.join(root, 'lib', 'Data', 'List.curry')
+    alias = os.path.join(root.swapcase(), 'lib', 'Data', 'List.curry')
+    if not os.path.exists(alias) or not os.path.samefile(source, alias):
+      self.skipTest('installation case alias is unavailable')
+    self.assertTrue(_findcurry._installed_library_file(source))
+    self.assertTrue(_findcurry._installed_library_file(alias))
+
+  def test_04_installed_library_identity(self):
+    from unittest import mock
+    from curry.toolchain import _findcurry
+    root = self.root / 'Library'
+    root.mkdir()
+    module = root / 'Module.curry'
+    module.touch()
+    alias = self.root / 'alias'
+    try:
+      alias.symlink_to(root, target_is_directory=True)
+    except (OSError, NotImplementedError):
+      self.skipTest('directory symbolic links are unavailable')
+    outside = self.root / 'outside.curry'
+    outside.touch()
+    sibling = self.root / 'library'
+    try:
+      sibling.mkdir()
+    except FileExistsError:
+      sibling = None
+    with mock.patch.object(config, 'installed_path', return_value=str(root)), \
+         mock.patch.object(os.path, 'realpath', side_effect=os.path.abspath):
+      for path in (alias, alias / module.name, alias / 'a' / 'b' / 'c' / 'M.img'):
+        with self.subTest(path=path.name):
+          self.assertTrue(_findcurry._installed_library_file(str(path)))
+      for path in (outside, self.root / 'missing' / 'M.img', sibling):
+        if path is not None:
+          with self.subTest(outside=path.name):
+            self.assertFalse(_findcurry._installed_library_file(str(path)))
+
   def test_04_importers_through_installation_alias(self):
     from unittest import mock
     from curry.toolchain import _findcurry

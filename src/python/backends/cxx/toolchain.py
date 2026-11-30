@@ -869,9 +869,9 @@ class Cpp2So(object):
   def stamp_is_current(self, sofile, currypath=None, check_source=True, registry=None):
     '''
     Tells whether the ABI stamp of ``sofile`` holds a digest this step
-    accepts and names this installation.  The paths are compared as real
-    paths, so a stamp that spells the installation through a link (the
-    prefix a package manager wrote) names it all the same. Without headers,
+    accepts and names this installation. Paths are compared by file identity
+    after resolving links, so another spelling of the same directory names
+    this installation all the same. Without headers,
     only the runtime digest comparison is skipped; import provenance stays
     mandatory, including the new stamp format.
     An explicit object load can skip source freshness while still checking
@@ -893,7 +893,15 @@ class Cpp2So(object):
     # their existing meaning; the compatibility digest is unchanged.
     if not os.path.isabs(path):
       path = os.path.join(os.path.dirname(sofile), path)
-    if os.path.realpath(path) != installation_path():
+    expected = installation_path()
+    same_installation = os.path.realpath(path) == expected
+    if not same_installation:
+      try:
+        same_installation = (os.path.isdir(path) and os.path.isdir(expected)
+                             and os.path.samefile(path, expected))
+      except OSError:
+        same_installation = False
+    if not same_installation:
       _productlock.log(logger, logging.DEBUG, 'ABI stamp %s: installation=%r expected=%r',
           sofile, path, installation_path())
       return False
