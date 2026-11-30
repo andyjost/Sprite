@@ -13,6 +13,11 @@ missed (#300). Private copying and cleanup reject public reentry while their
 directory lock is held. Copying also waits for a complete loaded-object
 record and verifies the copied products against it.
 
+Concurrent parsing, importing, and type resolution now copy the loaded-module
+registry before reading its entries. On free-threaded Python this prevents
+``RuntimeError: dictionary changed size during iteration`` when another
+thread imports a module (#302).
+
 Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
 and modules with an unimplemented external function (#298).

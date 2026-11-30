@@ -27,7 +27,8 @@ def loader_inputs(records=None, interp=None):
   token = _loader_inputs.set(dict(records or {})) if current is None or records is not None else None
   try:
     active = _loader_inputs.get()
-    for name in tuple(getattr(interp, 'modules', {})):
+    # Copy under the dict's lock; iterating the live registry can race imports.
+    for name in getattr(interp, 'modules', {}).copy():
       generation = loaded_generation(name, interp)
       if generation is not None:
         active.update(generation.inputs)
@@ -230,7 +231,7 @@ def generation_for_source(source, interp=None):
     if source.endswith(suffix):
       source = source[:-len(suffix)]
   source = os.path.realpath(_filenames.sourcefilename(source))
-  for name in tuple(getattr(interp, 'modules', {})):
+  for name in getattr(interp, 'modules', {}).copy():
     generation = loaded_generation(name, interp)
     if generation is not None and generation.source == source:
       return generation
@@ -249,7 +250,7 @@ def verify_loaded_product(filename, interp=None, identity=None):
   """Check a disk input against the generation owned by this interpreter."""
   interp = _translation_interp.get() if interp is None else interp
   path = os.path.realpath(filename if identity is None else identity)
-  for name in tuple(getattr(interp, 'modules', {})):
+  for name in getattr(interp, 'modules', {}).copy():
     generation = loaded_generation(name, interp)
     if generation is None:
       continue

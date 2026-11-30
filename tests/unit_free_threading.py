@@ -88,6 +88,62 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
 print('ok')
 ''')
 
+  def test_loader_inputs_snapshots_concurrent_module_publication(self):
+    self.child('''
+from curry.toolchain import _findcurry
+curry.reset(interpret='all', jit='off')
+interp = cytest.raw.interp()
+# Load the Prelude before installing the observed registry.
+curry.term(True)
+paused, published = threading.Event(), threading.Event()
+reader = threading.local()
+
+def publication():
+  if getattr(reader, 'active', False):
+    paused.set()
+    assert published.wait(60)
+
+class Registry(dict):
+  def __iter__(self):
+    iterator = super().__iter__()
+    yield next(iterator)
+    # Keep a real dictionary iterator alive across the insertion.
+    publication()
+    yield from iterator
+
+  def copy(self):
+    # The fixed reader copies in one built-in call before publication.
+    snapshot = super().copy()
+    publication()
+    return snapshot
+
+original = interp._modules
+registry = Registry(original)
+interp._modules = registry
+try:
+  with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as directory:
+    json_module(directory, 'RegistryLate')
+    def observe():
+      reader.active = True
+      try:
+        with _findcurry.loader_inputs(interp=interp) as inputs:
+          assert isinstance(inputs, dict)
+      finally:
+        reader.active = False
+    def publish():
+      assert paused.wait(60)
+      try:
+        module = interp.import_('RegistryLate', currypath=[directory])
+        assert registry['RegistryLate'] is module
+      finally:
+        published.set()
+    together(observe, publish)
+    assert 'RegistryLate' in registry
+finally:
+  interp._modules = original
+print('ok')
+''')
+
   def test_two_threads_translate_with_a_cold_cache(self):
     for operation in ('parse', 'import'):
       with self.subTest(operation=operation):
