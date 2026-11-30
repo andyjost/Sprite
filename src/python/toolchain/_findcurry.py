@@ -200,10 +200,16 @@ class LoadedGeneration:
     return self.digests.get(os.path.realpath(path)) if path else None
 
   def acquire_object(self, path):
+    from ..backends.cxx import tiered
     from ..backends.cxx.image import digest
-    self.object = path
-    for product in (path, os.path.splitext(path)[0] + '.cpp', path + '.abi', path + '.imports'):
-      self.digests[os.path.realpath(product)] = digest(product)
+    # Share the copier's file-only mutex, including when called under the
+    # native gate: heap -> directory, never directory -> heap. Hold it from
+    # hashing through publication so a copy sees the complete object record.
+    with tiered._state.directory_lock:
+      digests = {os.path.realpath(product): digest(product) for product in
+          (path, os.path.splitext(path)[0] + '.cpp', path + '.abi', path + '.imports')}
+      self.digests.update(digests)
+      self.object = path
 
 
 def loaded_generation(name, interp=None):

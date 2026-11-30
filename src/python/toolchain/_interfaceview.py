@@ -87,7 +87,7 @@ def _view(outdir, loaded_only, sources=False):
     yield cached[1]
     return
   # Translation can hold a product lock: allocating this file-only view
-  # must not enter the native metadata gate used by tiered._tmpdir().
+  # must not enter the native metadata gate.
   work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
   atexit.register(_remove_view, os.getpid(), work)
   library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))
