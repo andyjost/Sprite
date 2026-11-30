@@ -576,9 +576,9 @@ class TestCacheKey(PreRewriteCase):
     route alone: the version is in the key of the ICurry cache alone, the
     product cache digests the ICurry text itself.
     '''
-    # Version 10 preserves captured variables at weak rewrite calls.
-    self.assertEqual(_frontend.ROUTE_VERSION, 10)
-    self.assertEqual(cache.route_version(), 10)
+    # Version 11 completes the implicit Prelude dependency of a module (#298).
+    self.assertEqual(_frontend.ROUTE_VERSION, 11)
+    self.assertEqual(cache.route_version(), 11)
     curryfile = self.write('GuardK', guard('GuardK'))
     key = lambda: cache.icurry_cache_key(curryfile, [self.tmpdir], (), 'frontend')
     digest = cache.frontend_digest('frontend')

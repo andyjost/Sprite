@@ -5,6 +5,15 @@ Release Notes
 Unreleased
 ==========
 
+Concurrent parsing and source imports no longer raise ``ReentrancyError``
+when a translation builds its private interface view while another thread
+owns the runtime heap. The fault could occur with or without the GIL when
+the ICurry cache missed (#300).
+
+Modules with overlapping rules now import even when they use no name from
+the Prelude. This also fixes modules that define their own choice operator
+and modules with an unimplemented external function (#298).
+
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes
 its products into the installation (#230).

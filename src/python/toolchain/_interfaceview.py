@@ -1,13 +1,21 @@
 """Private library interfaces for front-end and translator commands."""
 from contextlib import contextmanager
 from pathlib import Path
+import atexit
 import hashlib
 import shutil
 import os
+import tempfile
 from .. import config
 
 
 _views = {}
+
+
+def _remove_view(owner, directory):
+  # A fork child must not remove a view still in use by its parent.
+  if os.getpid() == owner:
+    shutil.rmtree(directory, ignore_errors=True)
 
 
 def interface_view(outdir, sources=False):
@@ -29,7 +37,6 @@ def loaded_interface_view(outdir, search, sources=False):
 @contextmanager
 def _view(outdir, loaded_only, sources=False):
   outdir = Path(outdir)
-  from ..backends.cxx import tiered
   products = []
   from ._findcurry import _translation_interp, loaded_source, loaded_generation
   interp = _translation_interp.get()
@@ -79,7 +86,10 @@ def _view(outdir, loaded_only, sources=False):
   if cached and cached[0] == stamp and Path(cached[1]).is_dir():
     yield cached[1]
     return
-  work = Path(tiered._tmpdir()) / ('interfaces%d' % next(tiered._state.counter))
+  # Translation can hold a product lock: allocating this file-only view
+  # must not enter the native metadata gate used by tiered._tmpdir().
+  work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
+  atexit.register(_remove_view, os.getpid(), work)
   library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))
   library.mkdir(parents=True)
   for name, suffix, product, _, _ in products:

@@ -88,6 +88,58 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
 print('ok')
 ''')
 
+  def test_two_threads_translate_with_a_cold_cache(self):
+    for operation in ('parse', 'import'):
+      with self.subTest(operation=operation):
+        self.child('operation = %r\n' % operation + '''
+from curry import cache
+from curry.toolchain import _interfaceview
+from curry.backends.cxx.curryrtbindings import _curryrtbindings as native
+curry.reset(interpret='new')
+original_view = _interfaceview._view
+
+@contextlib.contextmanager
+def contended_view(*args, **kwds):
+  # Translation owns a product lock. Force another thread to own the heap
+  # while constructing its interface view, so a heap wait cannot slip by
+  # merely because the native metadata gate happened to be free.
+  assert getattr(_productlock._local, 'held', {})
+  entered, release = threading.Event(), threading.Event()
+  def hold_heap():
+    entered.set()
+    assert release.wait(60)
+  with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    job = pool.submit(native._metadata_call, hold_heap)
+    try:
+      assert entered.wait(60)
+      with original_view(*args, **kwds) as library:
+        release.set()
+        job.result(timeout=60)
+        yield library
+    finally:
+      release.set()
+      job.result(timeout=60)
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as directory:
+  # Each child owns an initially absent cache, regardless of the runner's.
+  os.environ['SPRITE_CACHE_FILE'] = os.path.join(directory, 'icurry.db')
+  cache.reset()
+  _interfaceview._views.clear()
+  def work(n):
+    if operation == 'parse':
+      goal = curry.parse('%d + 2' % (710000 + n))
+    else:
+      name = 'ColdThread%d' % n
+      filename = pathlib.Path(directory, name + '.curry')
+      filename.write_text('module %s where\\ngoal :: Int\\ngoal = %d\\n'
+                          % (name, 710002 + n), encoding='ascii')
+      goal = curry.import_(filename).goal
+    return curry.eval(goal).one()
+  with mock.patch.object(_interfaceview, '_view', contended_view):
+    assert together(lambda: work(0), lambda: work(1)) == [710002, 710003]
+print('ok')
+''')
+
   def test_reset_makes_another_threads_term_and_results_stale(self):
     self.child('''
 curry.reset(interpret='new')

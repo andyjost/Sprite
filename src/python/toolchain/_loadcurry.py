@@ -1,4 +1,4 @@
-from ..icurry import readcurry, types as icurry_types
+from ..icurry import readcurry, types as icurry_types, visit
 from .. import config
 from . import _filenames, _findcurry, _makecurry, _curry2icurry
 from ..utility import formatDocstring
@@ -24,7 +24,25 @@ def loadicurry(filename):
     raise ValueError('invalid ICurry text: %s' % filename) from exc
   module.filename = source
   module._source_digest = hashlib.sha256(data).hexdigest()
+  _implicit_imports(module)
   return module
+
+
+def _implicit_imports(module):
+  '''Complete runtime dependencies omitted by the ICurry import list.
+
+  IOr uses Prelude.? even when overlapping source rules mention no Prelude
+  name. An external without an implementation uses Prelude.prim_error.
+  Resolve these dependencies before any consumer imports or emits the
+  module; keep the translation text (including icurry compatibility) intact.
+  '''
+  if module.fullname == 'Prelude' or 'Prelude' in module.imports:
+    return
+  def require_prelude(node):
+    if isinstance(node, (icurry_types.IOr, icurry_types.IExternal)):
+      if 'Prelude' not in module.imports:
+        module.imports += ('Prelude',)
+  visit.visit(require_prelude, module)
 
 
 @_curry2icurry.with_completion_checks
