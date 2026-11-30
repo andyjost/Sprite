@@ -330,7 +330,7 @@ class Resolver:
     self.module = module
     self.references = {}
     self.tags = {}
-    for dep in tuple(interp.modules.values()):
+    for dep in interp.modules.copy().values():
       h = getHandle(dep)
       if not isinstance(h.icurry, icurry.IModule):
         continue

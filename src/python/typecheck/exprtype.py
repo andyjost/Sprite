@@ -273,7 +273,7 @@ class _Env:
     if self.module is not None:
       names.append(self.module)
     names.append(PRELUDE)
-    names.extend(self.interp.modules)
+    names.extend(self.interp.modules.copy())
     return list(dict.fromkeys(names))
 
   def entry(self, modulename, name):

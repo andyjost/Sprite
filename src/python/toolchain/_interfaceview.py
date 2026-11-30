@@ -27,7 +27,7 @@ def loaded_interface_view(outdir, search, sources=False):
   from ._findcurry import _translation_interp, loaded_generation
   interp = _translation_interp.get()
   if not any(loaded_generation(name) is not None
-             for name in getattr(interp, 'modules', {})):
+             for name in getattr(interp, 'modules', {}).copy()):
     yield None
     return
   with _view(outdir, loaded_only=True, sources=sources) as library:
@@ -42,7 +42,7 @@ def _view(outdir, loaded_only, sources=False):
   interp = _translation_interp.get()
   names = set() if loaded_only else set(config.syslibs())
   if interp is not None:
-    names.update(interp.modules)
+    names.update(interp.modules.copy())
   for name in sorted(names):
     parts = name.split('.')
     generation = loaded_generation(name)
@@ -87,7 +87,7 @@ def _view(outdir, loaded_only, sources=False):
     yield cached[1]
     return
   # Translation can hold a product lock: allocating this file-only view
-  # must not enter the native metadata gate used by tiered._tmpdir().
+  # must not enter the native metadata gate.
   work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
   atexit.register(_remove_view, os.getpid(), work)
   library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))

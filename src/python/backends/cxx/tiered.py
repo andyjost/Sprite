@@ -125,8 +125,8 @@ from ...objects.handle import getHandle
 from ...objects import CurryPackage
 from ...toolchain import _filenames, _str2module
 from ...utility import curryname, formatting
-from ...utility.locking import native_metadata
-from ...utility.procfork import poisoned
+from ...utility.locking import native_metadata, RLock
+from ...utility.procfork import poisoned, work as fork_work
 from ..generic import compiler as generic
 from . import curryrtbindings as curryrt
 from ... import common, config
@@ -170,6 +170,11 @@ class _State(object):
   '''The state of the process: the bindings and the logged failures.'''
   def __init__(self):
     self.tmpdir = None
+    # Order: heap, then directory lock; product lock, then directory lock.
+    # No heap wait or product acquisition under this tracked mutex. It also
+    # guards loaded-object provenance through verification and copying.
+    # Fork reset replaces the mutex with the directory.
+    self.directory_lock = RLock()
     self.bindings = set() # (registry identity, module name) for runtime tables
     self.pending = {}    # (registry identity, module name) -> the object of a compile not applied
     self.modules = {}    # (registry identity, module name) -> a weak reference to its module object
@@ -199,11 +204,12 @@ if hasattr(os, 'register_at_fork'):
   os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
-@native_metadata
+@fork_work
 def _tmpdir():
-  if _state.tmpdir is None:
-    _state.tmpdir = tempfile.mkdtemp(prefix='sprite-tiered-')
-  return _state.tmpdir
+  with _state.directory_lock:
+    if _state.tmpdir is None:
+      _state.tmpdir = tempfile.mkdtemp(prefix='sprite-tiered-')
+    return _state.tmpdir
 
 @native_metadata
 def _warn_once(key, message, *args):
@@ -253,13 +259,19 @@ def _foreign_flags(interp):
   environment.update(_flags.getflags())
   return interp.flags['inline_budget'] != environment['inline_budget']
 
-@native_metadata
+@fork_work
 def _private_copy(imodule):
   '''
   Verify the loaded generation and its imports, then copy disk inputs into
   private rebuild directory. Return the private source and dependency search
   directories. Importer rebuilds also use this copier.
   '''
+  # The input is Python provenance, not a native table. Serialize its file
+  # copy against acquire_object and cleanup without taking the heap gate.
+  with _state.directory_lock:
+    return _copy_inputs(imodule)
+
+def _copy_inputs(imodule):
   generation = getattr(imodule, '_loaded_generation', None)
   filename = os.path.abspath(generation.source_spelling
       if generation is not None and generation.source_spelling else imodule.filename)
@@ -301,7 +313,7 @@ def _private_copy(imodule):
       verify_product(item, item.object + '.abi')
       verify_product(item, item.object + '.imports')
     pending.extend(dep for _, dep in item.imports if dep is not None)
-  directory = os.path.join(_tmpdir(), 'private%d' % next(_state.counter))
+  directory = tempfile.mkdtemp(prefix='private', dir=_tmpdir())
   copy = os.path.join(directory, relpath)
   os.makedirs(os.path.dirname(copy), exist_ok=True)
   if os.path.isfile(filename):
@@ -316,11 +328,13 @@ def _private_copy(imodule):
   productdir = os.path.dirname(_filenames.icurryfilename(copy))
   os.makedirs(productdir, exist_ok=True)
   for product in products:
+    destination = os.path.join(productdir, os.path.basename(stem) + '.img'
+        if product.endswith('.img') else os.path.basename(product))
     if os.path.isfile(product):
-      destination = os.path.join(productdir, os.path.basename(stem) + '.img'
-          if product.endswith('.img') else os.path.basename(product))
       shutil.copy2(product, destination)
       os.chmod(destination, 0o644)
+    if generation is not None:
+      verify_product(generation, destination, identity=product)
   if _curry2icurry.in_system_library(filename) and \
       _curry2icurry.source_matches(filename, _filenames.icurryfilename(filename)):
     # A job snapshot is outside the installation. Give copied pins a local
@@ -369,6 +383,11 @@ def _private_copy(imodule):
           os.link(product, output + suffix)
         except OSError:
           shutil.copyfile(product, output + suffix)
+      if product:
+        # Publication can replace a file without updating this generation.
+        # Verify the bytes actually linked/copied, including a disappeared
+        # input. A later rename leaves a verified hard link on its old inode.
+        verify_product(item, output + suffix, identity=product)
     if item.source_info is not None and _curry2icurry.in_system_library(item.source_spelling):
       try:
         _curry2icurry.write_source_receipt(output + '.icy', item.source_info.digest)
@@ -891,8 +910,9 @@ def finish():
   except Exception:  # pragma: no cover
     pass
   cancel()
-  if _state.tmpdir is not None:
-    shutil.rmtree(_state.tmpdir, ignore_errors=True)
-    _state.tmpdir = None
+  with _state.directory_lock:
+    if _state.tmpdir is not None:
+      shutil.rmtree(_state.tmpdir, ignore_errors=True)
+      _state.tmpdir = None
 
 atexit.register(finish)
