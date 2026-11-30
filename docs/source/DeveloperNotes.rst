@@ -267,6 +267,21 @@ time is outside the rules.
 Import scanning shares the comment-aware header tokenizer, including comments
 between import tokens.
 
+The directory mutex guards the process's directory of private copies,
+including verification and copying of a module's dependency closure and
+the loaded generation's object record, which ``acquire_object`` publishes
+whole under it. The heap or a product lock may precede the directory mutex;
+the directory mutex may precede the configuration lock. No heap wait or
+product-lock acquisition occurs under the directory mutex. It is a tracked
+lock: a public entry on the thread holding it raises ``curry.ReentrancyError``
+without waiting. The mutex is recursive: ``_copy_inputs`` calls ``_tmpdir``
+while holding it. A fork child gets a new mutex and allocates its own
+directory on first use.
+
+A reader copies an interpreter's module registry in one call before iterating
+over it. An import on another thread can add a module during the read;
+iterating the live registry can raise on a free-threaded build.
+
 The trap hook already holds the heap and may take a product lock. These
 publication paths avoid the reverse order. Python interpreter/cache/counter mutexes are short
 metadata locks: no such mutex is held while waiting for the native heap or
