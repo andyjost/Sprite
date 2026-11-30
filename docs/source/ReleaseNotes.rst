@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+On a case-insensitive volume, a path that spells the installation in another
+case is now recognized as the installed library, so an import no longer writes
+its products into the installation (#230).
+
 A compile error now shows the front end's whole diagnostic below its first line (#285).
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
