@@ -166,7 +166,7 @@ class InstanceEnv:
     ``_super#C#S`` selectors of the loaded interfaces.  The map is built
     again when a module was loaded since the last call.
     '''
-    modules = tuple(self.interp.modules)
+    modules = tuple(self.interp.modules.copy())
     if self._super is None or self._modules != modules:
       direct = {}
       for modulename in modules:

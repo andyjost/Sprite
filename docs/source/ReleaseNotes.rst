@@ -6,9 +6,17 @@ Unreleased
 ==========
 
 Concurrent parsing and source imports no longer raise ``ReentrancyError``
-when a translation builds its private interface view while another thread
-owns the runtime heap. The fault could occur with or without the GIL when
-the ICurry cache missed (#300).
+when a translation builds its private interface view or copies a dependency
+from a read-only product directory while another thread owns the runtime
+heap. The fault could occur with or without the GIL when the ICurry cache
+missed (#300). Private copying and cleanup reject public reentry while their
+directory lock is held. Copying also waits for a complete loaded-object
+record and verifies the copied products against it.
+
+Concurrent parsing, importing, and type resolution now copy the loaded-module
+registry before reading its entries. On free-threaded Python this prevents
+``RuntimeError: dictionary changed size during iteration`` when another
+thread imports a module (#302).
 
 Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
