@@ -244,7 +244,8 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Recent jobs took 36 to 58 minutes on the shared runners (#287).
+    timeout-minutes: 90
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
