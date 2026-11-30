@@ -15,8 +15,8 @@ The repository contains these sources and generated trees:
     the version of the distribution.
 
 ``assets/``
-    The logo: the mark, the wordmark, the lockup, the palette and the
-    generator.  ``assets/logo/README.md`` describes them.
+    The logo: the mark, the wordmark, the lockup, the animated burst, the
+    palette and the generator.  ``assets/logo/README.md`` describes them.
 
 ``conda/``
     The scaffold of a conda package: a recipe for Sprite and one for the
