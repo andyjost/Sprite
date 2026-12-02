@@ -27,6 +27,9 @@ Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
 and modules with an unimplemented external function (#298).
 
+Concurrent type queries no longer leave old signatures or instances cached
+after a module reload (#315).
+
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes
 its products into the installation (#230).
