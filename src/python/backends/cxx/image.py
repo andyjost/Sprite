@@ -209,7 +209,7 @@ def _from_bom(bom, source):
   return module
 
 
-def _summaries(interp, module, currypath=None):
+def _summaries(interp, module, currypath=None, retry=False):
   '''Prepare read-only import summaries before taking a product lock.'''
   from ...utility import curryname
   _import_images(interp, module.imports, currypath)
@@ -221,7 +221,10 @@ def _summaries(interp, module, currypath=None):
     if name in seen:
       continue
     seen.add(name)
-    dep = interp.modules[name]
+    dep = interp.modules.get(name)
+    if dep is None:
+      error = _InputChanged if retry else exceptions.CompileError
+      raise error('module %r left the registry during image translation' % name)
     h = getHandle(dep)
     generation = getattr(h.icurry, '_loaded_generation', None)
     if generation is not None:
@@ -235,7 +238,17 @@ def _summaries(interp, module, currypath=None):
     if prefix not in interp.modules:
       package = icurry.IPackage(prefix)
       package.filename = os.path.dirname(module.filename or '')
-      interp._import_(package)
+      try:
+        interp._import_(package)
+      except KeyError as exc:
+        parent = prefix.rpartition('.')[0]
+        if not parent or exc.args != (parent,):
+          raise
+        # The importer rechecks this prefix under the native gate, but a
+        # reset can remove an earlier parent before that gate is acquired.
+        error = _InputChanged if retry else exceptions.CompileError
+        raise error('package %r left the registry during image translation'
+            % exc.args[0]) from None
   return summaries
 
 
@@ -531,7 +544,7 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
   imports = _import_images(interp, raw.imports, currypath)
   toolchain.mergebuiltins(raw, interp.backend)
   toolchain.validatemodule(raw)
-  summaries = _summaries(interp, raw, currypath)
+  summaries = _summaries(interp, raw, currypath, retry=True)
   imports.update(_import_images(interp,
       [getHandle(dep).fullname for dep, _ in summaries], currypath))
   from .materialize import function_primitive

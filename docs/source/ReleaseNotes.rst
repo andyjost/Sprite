@@ -46,6 +46,10 @@ A compile error now shows the front end's whole diagnostic below its first line 
 Importing a module that replaces a namespace no longer sees temporary package
 children from another thread's image optimizer (#320).
 
+Image preparation during an import or compile now retries or names a
+missing dependency or parent package when another thread resets the
+interpreter, instead of raising a bare ``KeyError`` (#322).
+
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
 The interpreter flag ``search`` selects the order of a search: ``fair``, the
