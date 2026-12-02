@@ -23,6 +23,9 @@ registry before reading its entries. On free-threaded Python this prevents
 ``RuntimeError: dictionary changed size during iteration`` when another
 thread imports a module (#302).
 
+A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
+a module that was loaded from compiled code (#308).
+
 Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
 and modules with an unimplemented external function (#298).
