@@ -840,6 +840,7 @@ class SignatureTable:
     key = id(module)
     with self._lock:
       self._purge()
+      generation = self._generation
       found = self._modules.get(key)
       entry = None if found is None or found[0]() is not module else found[1]
     if entry is None:
@@ -848,6 +849,9 @@ class SignatureTable:
         self._pending_removals.append((key, ref))
       ref = weakref.ref(module, forget)
       with self._lock:
+        # This caller may use its old view, but a clear must stay cleared.
+        if generation != self._generation:
+          return candidate
         self._purge()
         found = self._modules.setdefault(key, (ref, candidate))
         entry = found[1]

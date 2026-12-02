@@ -238,6 +238,9 @@ def _replace_module(interp, module, source, text, imports):
   parent, _, local = name.rpartition('.')
   if parent:
     setattr(interp.modules[parent], local, module)
+  # Readers can find the old interface after unlink's clear and before
+  # replacement. Retire those entries and any instance scans using them.
+  interp.sigtable.clear()
   return module
 
 
