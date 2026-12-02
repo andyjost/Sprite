@@ -15,6 +15,7 @@ loaded interfaces.  It simplifies a context the way the front end does:
 ``(Num a, Fractional a)`` is ``Fractional a``.
 '''
 
+from .. import exceptions
 from ..toolchain.flat2icurry import flatcurry as fc
 from . import terms, unify
 from .sigtable import PRELUDE, _is_tuple_name
@@ -169,8 +170,14 @@ class InstanceEnv:
     modules = tuple(self.interp.modules.copy())
     if self._super is None or self._modules != modules:
       direct = {}
+      missing = False
       for modulename in modules:
-        iface = self.table.interface(modulename)
+        try:
+          iface = self.table.interface(modulename)
+        except exceptions.ModuleLookupError:
+          # Expression cleanup can remove a name from the snapshot.
+          missing = True
+          continue
         if iface is None:
           continue
         for name in iface.function_names():
@@ -190,6 +197,8 @@ class InstanceEnv:
         return closure[cls]
       for cls in list(direct):
         close(cls)
+      if missing:
+        return closure
       self._super = closure
       self._modules = modules
     return self._super

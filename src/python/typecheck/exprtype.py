@@ -280,17 +280,26 @@ class _Env:
     '''A data type as ``(qname, arity)``, a :class:`Synonym`, or None.'''
     try:
       iface = self.table.interface(modulename)
+      if iface is None:
+        return None
+      decl = iface.type_decl(name)
+      if decl is not None and not isinstance(decl, fc.TypeSyn):
+        return ((modulename, name), len(decl.typevars))
+      return synonyms_of(self.interp, modulename).get(name)
     except exceptions.ModuleLookupError:
+      # Both interface lookups can race expression-module cleanup.
       return None
-    if iface is None:
-      return None
-    decl = iface.type_decl(name)
-    if decl is not None and not isinstance(decl, fc.TypeSyn):
-      return ((modulename, name), len(decl.typevars))
-    return synonyms_of(self.interp, modulename).get(name)
 
   def searched(self):
-    return [m for m in self.modules() if self.table.interface(m) is not None]
+    found = []
+    for module in self.modules():
+      try:
+        iface = self.table.interface(module)
+      except exceptions.ModuleLookupError:
+        continue
+      if iface is not None:
+        found.append(module)
+    return found
 
   def lookup(self, text, source):
     if '.' in text:
