@@ -322,9 +322,17 @@ def _copy_inputs(imodule):
     record_loader_input(imodule.fullname, copy, filename,
         records=generation.inputs if generation is not None else None)
   stem = _filenames.icurryfilename(filename)[:-len('.icy')]
-  products = [(generation.image if generation is not None and generation.image else stem + suffix)
-      if suffix == '.img' else stem + suffix
-      for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.img')]
+  products = [stem + suffix
+      for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source')]
+  # A writer can publish a file before acquiring it for this generation.
+  # Keep a source-side image only if its digest was recorded. The caller's
+  # directory mutex keeps this read together with acquire_image's record.
+  image = stem + '.img'
+  if generation is not None:
+    image = generation.image or (image
+        if generation.digests.get(os.path.realpath(image)) is not None else None)
+  if image is not None:
+    products.append(image)
   productdir = os.path.dirname(_filenames.icurryfilename(copy))
   os.makedirs(productdir, exist_ok=True)
   for product in products:
