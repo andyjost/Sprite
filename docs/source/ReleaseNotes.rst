@@ -30,6 +30,10 @@ and modules with an unimplemented external function (#298).
 Concurrent type queries no longer leave old signatures or instances cached
 after a module reload (#315).
 
+An explicitly compiled ``Interactive_`` module now stays registered so its
+instances remain usable by typed calls, and compiling under that name again
+raises ``ModuleExistsError``; use ``curry.reload`` to replace its code (#316).
+
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes
 its products into the installation (#230).

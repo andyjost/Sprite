@@ -48,12 +48,7 @@ def compile(interp, string, imports=None, modulename=None):
     , keep_temp_files=interp.flags['keep_temp_files']
     , postmortem=interp.flags['postmortem']
     )
-  try:
-    return moduleobj
-  finally:
-    if icur.name == config.interactive_modname() \
-        and icur.name in interp.modules:
-      del interp.modules[icur.name]
+  return moduleobj
 
 def _module_source(string, modulename, stmts):
   header = re.search(r'^\s*module\s+([\w.]+)\b', string, re.M)
