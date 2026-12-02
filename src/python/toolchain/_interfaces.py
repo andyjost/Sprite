@@ -79,8 +79,15 @@ def imports(icyfile):
   generation = generation_for_source(icyfile)
   if generation is not None:
     return [name for name, _ in generation.imports]
+  return _text_imports(icyfile)
+
+def _text_imports(icyfile):
+  '''Read import names from the current on-disk ICurry header.'''
   with open(icyfile, encoding='utf-8') as stream:
     text = stream.read()
+  return _header_imports(text, icyfile)
+
+def _header_imports(text, icyfile):
   match = _HEADER.match(text)
   if match is None:
     raise ValueError('no ICurry import list in %r' % icyfile)
@@ -124,12 +131,19 @@ def write(icyfile, currypath=(), frontend=False):
       encode(snapshot(imports(icyfile), search_path(icyfile, currypath), frontend)) + '\n')
 
 def is_current(icyfile, currypath=()):
+  from ._findcurry import generation_for_source
   recorded = read(icyfile + SUFFIX)
   if recorded is None:
     return False
   try:
-    # The import record can outlive a missing translation record.
-    if os.path.isfile(icyfile) and set(recorded) != set(imports(icyfile)):
+    # Compare the receipt with the translation imports from the same generation.
+    generation = generation_for_source(icyfile)
+    if generation is not None:
+      names = generation.text_imports
+    else:
+      # The import record can outlive a missing translation record.
+      names = _text_imports(icyfile) if os.path.isfile(icyfile) else None
+    if names is not None and set(recorded) != set(names):
       return False
   except (OSError, ValueError):
     return False
