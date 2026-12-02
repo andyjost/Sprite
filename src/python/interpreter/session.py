@@ -229,6 +229,7 @@ def _replace_module(interp, module, source, text, imports):
     raise
   # Never clear the module's mandatory metadata slots: concurrent checks
   # see an old/new complete view or a retired module, never absent fields.
+  # Readers certify field pairs by .retired, so its marker must span every store.
   module.__dict__.update(replacement)
   for key in old.keys() - replacement.keys():
     if key != '.retired':
