@@ -110,6 +110,17 @@ assert sorted(curry.eval(module.pick(1, 2))) == [1, 2]
 ''')
 
   @unittest.skipIf(not HAS_CXX, NO_CXX)
+  def test_save_only(self):
+    self.run_child(SETUP % ({}, 'Pick') + '''
+from curry import config
+module = curry.import_('Pick')
+saved = Path(directory.name, 'saved' + config.module_object_suffix())
+curry.save(module, saved)
+assert saved.is_file(), 'save did not create an object'
+assert saved.stat().st_size > 0, 'save wrote an empty object'
+''')
+
+  @unittest.skipIf(not HAS_CXX, NO_CXX)
   @cytest.skipUnlessObjectsLoad('curry.load opens a compiled object')
   def test_save(self):
     self.run_child(SETUP % ({}, 'Pick') + '''
