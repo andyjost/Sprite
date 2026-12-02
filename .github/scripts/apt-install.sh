@@ -79,6 +79,10 @@ except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        # Darwin answers EPERM when the group contains only zombies.
+        if sys.platform != 'darwin':
+            raise
     # Keep the group alive until the grace expires, even if its leader exits.
     import time
     time.sleep(float(sys.argv[2]))
@@ -86,6 +90,9 @@ except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+    except PermissionError:
+        if sys.platform != 'darwin':
+            raise
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
