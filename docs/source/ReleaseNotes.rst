@@ -50,6 +50,9 @@ Image preparation during an import or compile now retries or names a
 missing dependency or parent package when another thread resets the
 interpreter, instead of raising a bare ``KeyError`` (#322).
 
+An import now retries instead of saving conflicting versions of a dependency
+in its module image when another thread reloads that dependency (#321).
+
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
 The interpreter flag ``search`` selects the order of a search: ``fair``, the

@@ -163,12 +163,16 @@ def _check(interp, source, path, imports=None, registry=None):
   return header
 
 
-def _import_images(interp, names, currypath):
+def _import_images(interp, names, currypath, inputs=None):
   result = {}
   for name in names:
     module = interp._import_(name, currypath=currypath)
-    h = getHandle(module)
-    generation = getattr(h.icurry, '_loaded_generation', None)
+    raw = getHandle(module).icurry
+    if inputs is not None:
+      if name in inputs and inputs[name] is not raw:
+        raise _InputChanged('module %r changed during image translation' % name)
+      inputs[name] = raw
+    generation = getattr(raw, '_loaded_generation', None)
     if generation is not None:
       result[name] = generation_digest(generation)
       continue
@@ -225,15 +229,15 @@ def _summaries(interp, module, currypath=None, retry=False):
     if dep is None:
       error = _InputChanged if retry else exceptions.CompileError
       raise error('module %r left the registry during image translation' % name)
-    h = getHandle(dep)
-    generation = getattr(h.icurry, '_loaded_generation', None)
+    raw = getHandle(dep).icurry
+    generation = getattr(raw, '_loaded_generation', None)
     if generation is not None:
-      summaries.append((dep, h.icurry))
+      summaries.append((dep, raw))
       pending.extend(name for name, _ in generation.imports)
       continue
-    if h.icurry.filename:
-      summaries.append((dep, h.icurry))
-      pending.extend(h.icurry.imports)
+    if raw.filename:
+      summaries.append((dep, raw))
+      pending.extend(raw.imports)
   for prefix in list(curryname.prefixes(module.fullname))[:-1]:
     if prefix not in interp.modules:
       package = icurry.IPackage(prefix)
@@ -340,12 +344,24 @@ class Resolver:
     self.module = module
     self.references = {}
     self.tags = {}
+    self.inputs = {}
     for dep in interp.modules.copy().values():
       h = getHandle(dep)
-      if not isinstance(h.icurry, icurry.IModule):
+      raw = h.icurry
+      if not isinstance(raw, icurry.IModule):
         continue
-      for name, symbol in h.symbols.items():
-        fullname = h.fullname + '.' + name
+      # Handle.unlink sets .retired before reload stores any field, and
+      # reload removes it after the last store. Check it around the symbols
+      # and compare ICurry identities to certify this pair of fields.
+      retired_before = getattr(dep, '.retired', False)
+      symbols = h.symbols
+      retired_after = getattr(dep, '.retired', False)
+      after = h.icurry
+      self.inputs[raw.fullname] = (
+          raw if not retired_before and not retired_after and after is raw
+          else None)
+      for name, symbol in symbols.items():
+        fullname = raw.fullname + '.' + name
         self.references[fullname] = ('R', symbol.icurry.modulename, symbol.name)
         if isinstance(symbol.icurry, icurry.IConstructor):
           # Reload can replace even the copied module's metadata. Keep the
@@ -382,8 +398,10 @@ class Resolver:
 def write(interp, module, currypath=None, path=None, imports=None):
   if not module.filename:
     return None
+  inputs = {}
+  captured = _import_images(interp, module.imports, currypath, inputs=inputs)
   if imports is None:
-    imports = _import_images(interp, module.imports, currypath)
+    imports = captured
   if path is None:
     path = _path(interp, module.filename)
   path = _publication_path(interp, module.filename, path, imports)
@@ -394,6 +412,9 @@ def write(interp, module, currypath=None, path=None, imports=None):
   from .toolchain import registered_names
   registry = registered_names(module.filename)
   resolver = Resolver(interp, module)
+  for name, raw in inputs.items():
+    if resolver.inputs.get(name) is not raw:
+      raise exceptions.CompileError('module %r changed during image translation' % name)
   with _productlock.locked(path):
     try:
       _check(interp, module.filename, path, imports, registry)
@@ -541,12 +562,18 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
   from ... import toolchain
   raw = _loadcurry.loadicurry(icyfile)
   interp._import_(raw.imports, currypath=currypath)
-  imports = _import_images(interp, raw.imports, currypath)
+  inputs = {}
+  imports = _import_images(interp, raw.imports, currypath, inputs=inputs)
   toolchain.mergebuiltins(raw, interp.backend)
   toolchain.validatemodule(raw)
   summaries = _summaries(interp, raw, currypath, retry=True)
+  for _, summary in summaries:
+    name = summary.fullname
+    if name in inputs and inputs[name] is not summary:
+      raise _InputChanged('module %r changed during image translation' % name)
+    inputs[name] = summary
   imports.update(_import_images(interp,
-      [getHandle(dep).fullname for dep, _ in summaries], currypath))
+      [summary.fullname for _, summary in summaries], currypath, inputs=inputs))
   from .materialize import function_primitive
   native = curryrt.Module.find_or_create(interp._its, raw.fullname)
   builtins = {f.name for f in raw.functions.values()
@@ -557,6 +584,9 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
   from .toolchain import registered_names
   registry = registered_names(source)
   resolver = Resolver(interp, raw)
+  for name, dependency in inputs.items():
+    if resolver.inputs.get(name) is not dependency:
+      raise _InputChanged('module %r changed during image translation' % name)
   with contextlib.ExitStack() as locks:
     try:
       locks.enter_context(_productlock.locked(path))
