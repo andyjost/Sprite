@@ -5,6 +5,11 @@ Release Notes
 Unreleased
 ==========
 
+Concurrent type resolution no longer raises a missing-module error when
+expression compilation removes its temporary module, and an instance scan
+interrupted by reset no longer repopulates the cleared cache with instances
+from the previous session (#306, #307).
+
 Concurrent parsing and source imports no longer raise ``ReentrancyError``
 when a translation builds its private interface view or copies a dependency
 from a read-only product directory while another thread owns the runtime

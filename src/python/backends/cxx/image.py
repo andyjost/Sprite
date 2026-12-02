@@ -484,8 +484,7 @@ def ensure(interp, icyfile, currypath=None, importing=False):
           % _filenames.module_name(icyfile))
     generation = _findcurry.generation_for_source(icyfile, interp)
     if generation is not None and generation.image is None:
-      generation.image = result[0]
-      generation.digests[os.path.realpath(result[0])] = digest(result[0])
+      generation.acquire_image(result[0])
     return result
 
 
