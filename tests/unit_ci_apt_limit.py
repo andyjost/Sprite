@@ -36,6 +36,7 @@ this is the accepted group-signalling limitation.
 import cytest # from ./lib; must be first
 import os
 from pathlib import Path
+import re
 import select
 import shlex
 import shutil
@@ -218,9 +219,11 @@ class TestAptLimit(cytest.TestCase):
           'script did not complete successfully after admission')
     self.output.seek(0)
     reports = self.output.read()
-    self.assertRegex(reports,
+    if not re.search(
         rf'(?s){phase} attempt \d+/10 ended with status 124\n.*'
-        rf'{phase} attempt \d+/10 ended with status 0\n', reports)
+        rf'{phase} attempt \d+/10 ended with status 0\n', reports):
+      self.fail_with_reports(
+          phase + ': report check: expected status 124 followed by status 0')
 
   def test_update_limit_retries(self):
     self.check_limit('update')
