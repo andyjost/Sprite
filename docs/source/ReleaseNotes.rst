@@ -5,9 +5,6 @@ Release Notes
 Unreleased
 ==========
 
-A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
-a module that was loaded from compiled code (#308).
-
 Concurrent parsing and source imports no longer raise ``ReentrancyError``
 when a translation builds its private interface view or copies a dependency
 from a read-only product directory while another thread owns the runtime
@@ -20,6 +17,9 @@ Concurrent parsing, importing, and type resolution now copy the loaded-module
 registry before reading its entries. On free-threaded Python this prevents
 ``RuntimeError: dictionary changed size during iteration`` when another
 thread imports a module (#302).
+
+A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
+a module that was loaded from compiled code (#308).
 
 Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
