@@ -51,6 +51,10 @@ GENEROUS_SECONDS = 5.0
 # The quantum of the tests, and the seconds a parked ticker must stay quiet.
 QUANTUM_MS = 10
 IDLE_SECONDS = 2.0
+# Allow a late block and incidental wakeups, but far fewer switches than
+# waking every quantum (about 200 over IDLE_SECONDS). This is an empirical
+# allowance, not a bound on spurious condition-variable wakeups.
+IDLE_SWITCH_ALLOWANCE = 20
 
 STEP_MODE = 'steps:65536'
 TIME_MODE = 'time:%dms' % QUANTUM_MS
@@ -368,30 +372,19 @@ report(
   @cytest.linux_only('reads /proc/self/task for the ticker thread; no counterpart on macOS')
   def test_ticker_parks_when_idle(self):
     '''
-    After an evaluation the thread parks within a quantum, and a parked
-    thread has no wakeups: its ticks and its context switches do not move
-    over IDLE_SECONDS.  The count of context switches of the thread comes
-    from /proc/self/task; it is exact, where the CPU time of a thread has
-    the resolution of a clock tick.
+    After an evaluation the thread reports parked and stops ticking.
+    Its wait may block after that report or wake spuriously, so allow a
+    few context switches over IDLE_SECONDS, well below periodic waking.
+    The count of context switches comes from /proc/self/task.
     '''
     lines = run_child(self, TIME_MODE, '''
 value = next(curry.eval(M.fair))
 tid = ticker_thread()
 parked = wait_until(lambda: curryrt.ticker_status()['parked'], 1.0)
 status0 = curryrt.ticker_status()
-# The thread shows parked before its wait blocks: it releases the mutex
-# inside the wait and may be preempted on the way to the kernel.  The count
-# of its switches is taken once two reads a few milliseconds apart agree.
-def settled_switches(tid):
-  previous = context_switches(tid)
-  for _ in range(200):
-    time.sleep(0.005)
-    current = context_switches(tid)
-    if current == previous:
-      return current
-    previous = current
-  return current
-switches0 = settled_switches(tid)
+# Parked is the ticker's own state, not an inference from equal readings.
+# It can still switch when its wait blocks or wakes spuriously.
+switches0 = context_switches(tid)
 time.sleep(%(idle)r)
 status1 = curryrt.ticker_status()
 switches1 = context_switches(tid)
@@ -411,7 +404,8 @@ report(
     self.assertTrue(line['parked'], line['status0'])
     self.assertEqual(line['status0']['active'], 0)
     self.assertEqual(line['status1']['ticks'], line['status0']['ticks'])
-    self.assertEqual(line['switches1'], line['switches0'])
+    switches = sum(line['switches1'].values()) - sum(line['switches0'].values())
+    self.assertLessEqual(switches, IDLE_SWITCH_ALLOWANCE, line)
     self.assertTrue(line['status1']['parked'])
     self.assertGreaterEqual(line['ticks_after'], 3)
 
