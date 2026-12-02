@@ -60,8 +60,7 @@ jobs:
       # measurement job compiles with the plain compiler.
       - name: Install system packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends swi-prolog-nox g++ make curl time
+          sh .github/scripts/apt-install.sh swi-prolog-nox g++ make curl time
           swipl --version
       - name: Restore the Curry toolchain
         id: toolchain

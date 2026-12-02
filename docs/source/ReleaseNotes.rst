@@ -5,6 +5,11 @@ Release Notes
 Unreleased
 ==========
 
+Concurrent type resolution no longer raises a missing-module error when
+expression compilation removes its temporary module, and an instance scan
+interrupted by reset no longer repopulates the cleared cache with instances
+from the previous session (#306, #307).
+
 Concurrent parsing and source imports no longer raise ``ReentrancyError``
 when a translation builds its private interface view or copies a dependency
 from a read-only product directory while another thread owns the runtime
@@ -18,9 +23,19 @@ registry before reading its entries. On free-threaded Python this prevents
 ``RuntimeError: dictionary changed size during iteration`` when another
 thread imports a module (#302).
 
+A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
+a module that was loaded from compiled code (#308).
+
 Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
 and modules with an unimplemented external function (#298).
+
+Concurrent type queries no longer leave old signatures or instances cached
+after a module reload (#315).
+
+An explicitly compiled ``Interactive_`` module now stays registered so its
+instances remain usable by typed calls, and compiling under that name again
+raises ``ModuleExistsError``; use ``curry.reload`` to replace its code (#316).
 
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes

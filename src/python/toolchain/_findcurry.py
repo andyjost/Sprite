@@ -182,6 +182,7 @@ class LoadedGeneration:
   object: object
   digests: dict
   inputs: dict
+  text_imports: tuple | None = None # translator's imports, before loader completion
 
   def product_digest(self, kind):
     stem = os.path.splitext(_filenames.icurryfilename(self.source_spelling)
@@ -211,6 +212,19 @@ class LoadedGeneration:
           (path, os.path.splitext(path)[0] + '.cpp', path + '.abi', path + '.imports')}
       self.digests.update(digests)
       self.object = path
+
+  def acquire_image(self, path):
+    from ..backends.cxx import tiered
+    from ..backends.cxx.image import digest
+    # Share the copier's file-only mutex: heap -> directory, never the
+    # reverse. Keep its record stable through verification and copying.
+    # Publish the digest before the path for readers without this mutex.
+    with tiered._state.directory_lock:
+      # Two ensure calls may have prepared images before either published.
+      # Keep the first complete record, even if their destinations differ.
+      if self.image is None:
+        self.digests[os.path.realpath(path)] = digest(path)
+        self.image = path
 
 
 def loaded_generation(name, interp=None):
@@ -299,17 +313,31 @@ def capture_generation(module, interp):
   if provenance is None and source is not None:
     candidate = os.path.splitext(objectfile)[0] + '.img' if objectfile else image.filename(sourcefile)
     provenance = candidate if os.path.isfile(candidate) else None
-  products = [str(stem) + '.icy', str(stem) + '.img', provenance]
+  products = [str(stem) + '.img', provenance]
   diskobject = objectfile or str(stem) + config.module_object_suffix()
   products.extend((diskobject, os.path.splitext(diskobject)[0] + '.cpp', diskobject + '.abi', diskobject + '.imports'))
   digests = {os.path.realpath(path): image.digest(path) for path in products if path}
   import hashlib
+  from . import _interfaces
+  icyfile = str(stem) + '.icy'
+  try:
+    data = Path(icyfile).read_bytes()
+  except FileNotFoundError:
+    data = None
+  # Hash and capture the header from one read, as image.digest hashes bytes.
+  digests[os.path.realpath(icyfile)] = hashlib.sha256(data).hexdigest() if data is not None else None
+  text_imports = None
+  if data is not None:
+    try:
+      text_imports = tuple(_interfaces._header_imports(data.decode('utf-8'), icyfile))
+    except ValueError: # Includes UnicodeDecodeError.
+      pass
   digests.update((os.path.realpath(str(stem) + suffix), hashlib.sha256(data).hexdigest())
       for suffix, data in texts.items())
   imports = tuple((name, loaded_generation(name, interp)) for name in raw.imports)
   raw._loaded_generation = LoadedGeneration(
       info, texts, source, sourcefile, provenance, imports, raw.fullname, objectfile, digests,
-      dict(_loader_inputs.get() or {}))
+      dict(_loader_inputs.get() or {}), text_imports=text_imports)
 
 
 def module_path(name, search):
