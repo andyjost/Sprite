@@ -394,8 +394,7 @@ jobs:
           python -m pip install --find-links=.wheelhouse curry-frontend "$(ls dist/*-cp311-cp311-*.whl)[jit]"
           python -m pip list
           python scripts/wheels/smoke.py --jit --peano examples/Peano.curry
-          apt-get update
-          apt-get install -y --no-install-recommends g++
+          sh .github/scripts/apt-install.sh g++
           sprite-make --so examples/Peano.curry
           test -s examples/.curry/sprite-pakcs-3.10.0/Peano.so
           SPRITE_INTERPRETER_FLAGS=interpret:off python scripts/wheels/smoke.py --peano examples/Peano.curry
@@ -417,8 +416,7 @@ jobs:
       - name: Build from the sdist with only a compiler and the image's Python headers
         run: |
           set -eu
-          apt-get update
-          apt-get install -y --no-install-recommends g++
+          sh .github/scripts/apt-install.sh g++
           test -f /usr/local/include/python3.11/Python.h
           ! command -v cmake
           ! command -v ninja
