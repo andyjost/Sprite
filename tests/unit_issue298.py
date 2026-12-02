@@ -62,6 +62,44 @@ print(values)
 ''')
           self.assertEqual(output, '[1, 2]\n')
 
+  def test_loaded_import_receipt(self):
+    for control in (False, True):
+      with self.subTest(control=control):
+        self.run_child(SETUP % ({}, 'Pick') + '''
+from curry import toolchain
+from curry.toolchain import _findcurry, _interfaces
+if %r:
+    source.write_text(source.read_text().replace('a -> a -> a',
+                                               'Int -> Int -> Int')
+                      .replace('pick x _ = x', 'pick x _ = x + 0'))
+module = curry.import_('Pick')
+icy = Path(toolchain.icurryfilename(str(source)))
+with _findcurry.resolving(curry._interpreter_):
+    generation = _findcurry.generation_for_source(str(icy))
+    assert generation is not None
+    assert _interfaces.is_current(str(icy), curry.path), '(a) unchanged'
+    assert generation.text_imports == tuple(_interfaces._text_imports(str(icy)))
+    # Unloaded interface changes: unit_curry2icurry_stale.TestImportedInterfaces.
+    text = icy.read_text()
+    header = _interfaces._HEADER.match(text)
+    start, end = header.span(1)
+    names = header.group(1)
+    icy.write_text(text[:start] + '"ChangedImport"' +
+                   (',' if names.strip() else '') + names + text[end:])
+    # Hand-write the receipt for the added, unresolved import, as a separate
+    # translation would; the current resolver still owns the old generation.
+    receipt = Path(str(icy) + _interfaces.SUFFIX)
+    recorded = _interfaces.decode(receipt.read_text())
+    recorded['ChangedImport'] = None
+    receipt.write_text(_interfaces.encode(recorded) + '\\n')
+    assert _interfaces.is_current(str(icy), curry.path), '(c) replaced products'
+    receipt.unlink()
+    assert _interfaces.is_current(str(icy), curry.path), '(e) removed receipt'
+    icy.unlink()
+    assert _interfaces.is_current(str(icy), curry.path), '(d) removed text'
+    assert _findcurry.generation_for_source(str(icy)) is generation
+''' % control)
+
   def test_sprite_exec(self):
     output = self.run_child(SETUP % ({}, 'Pick') + '''
 import subprocess
@@ -108,6 +146,38 @@ assert result.returncode == 0, result.stdout + result.stderr
 module = curry.import_('Pick')
 assert sorted(curry.eval(module.pick(1, 2))) == [1, 2]
 ''')
+
+  @unittest.skipIf(not HAS_CXX, NO_CXX)
+  def test_save_only(self):
+    self.run_child(SETUP % ({}, 'Pick') + '''
+from curry import config
+module = curry.import_('Pick')
+saved = Path(directory.name, 'saved' + config.module_object_suffix())
+curry.save(module, saved)
+assert saved.is_file(), 'save did not create an object'
+assert saved.stat().st_size > 0, 'save wrote an empty object'
+''')
+
+  @unittest.skipIf(not HAS_CXX, NO_CXX)
+  @cytest.skipUnlessObjectsLoad('curry.load opens a compiled object')
+  def test_save_invalid_text(self):
+    for data in (b'\xff', b'not an ICurry header\n'):
+      with self.subTest(data=data):
+        self.run_child(SETUP % ({}, 'Pick') + '''
+import subprocess
+import sys
+from curry import config
+module = curry.import_('Pick')
+saved = Path(directory.name, 'saved' + config.module_object_suffix())
+curry.save(module, saved)
+data = %r
+saved.with_suffix('.icy').write_bytes(data)
+code = ("import curry; module = curry.load(%%r); "
+        "assert sorted(curry.eval(module.pick(1, 2))) == [1, 2]" %% str(saved))
+result = subprocess.run([sys.executable, '-c', code],
+    text=True, capture_output=True, timeout=100)
+assert result.returncode == 0, result.stdout + result.stderr
+''' % data)
 
   @unittest.skipIf(not HAS_CXX, NO_CXX)
   @cytest.skipUnlessObjectsLoad('curry.load opens a compiled object')
