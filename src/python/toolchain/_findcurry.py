@@ -213,6 +213,19 @@ class LoadedGeneration:
       self.digests.update(digests)
       self.object = path
 
+  def acquire_image(self, path):
+    from ..backends.cxx import tiered
+    from ..backends.cxx.image import digest
+    # Share the copier's file-only mutex: heap -> directory, never the
+    # reverse. Keep its record stable through verification and copying.
+    # Publish the digest before the path for readers without this mutex.
+    with tiered._state.directory_lock:
+      # Two ensure calls may have prepared images before either published.
+      # Keep the first complete record, even if their destinations differ.
+      if self.image is None:
+        self.digests[os.path.realpath(path)] = digest(path)
+        self.image = path
+
 
 def loaded_generation(name, interp=None):
   from ..objects.handle import getHandle
