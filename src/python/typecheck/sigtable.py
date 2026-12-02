@@ -791,6 +791,7 @@ class SignatureTable:
     self._unsupported_classes = {}
     self._pending_removals = []
     self._lock = _SpriteLock()
+    self._generation = 0
 
   def _purge(self):
     while self._pending_removals:
@@ -810,6 +811,7 @@ class SignatureTable:
       self._modules.clear()
       self._instances.clear()
       self._unsupported_classes.clear()
+      self._generation += 1
     Interface.purge()
 
   def modules(self):
@@ -838,6 +840,7 @@ class SignatureTable:
     key = id(module)
     with self._lock:
       self._purge()
+      generation = self._generation
       found = self._modules.get(key)
       entry = None if found is None or found[0]() is not module else found[1]
     if entry is None:
@@ -846,6 +849,9 @@ class SignatureTable:
         self._pending_removals.append((key, ref))
       ref = weakref.ref(module, forget)
       with self._lock:
+        # This caller may use its old view, but a clear must stay cleared.
+        if generation != self._generation:
+          return candidate
         self._purge()
         found = self._modules.setdefault(key, (ref, candidate))
         entry = found[1]
@@ -988,11 +994,18 @@ class SignatureTable:
     ``_inst#Class#Type`` functions.  Two modules that declare the same
     instance are an error.
     '''
-    entries = [(name, self._entry(module))
-        for name, module in self.interp.modules.copy().items()]
-    with self._lock:
-      self._purge()
-      return self._instance_map(entries)
+    while True:
+      with self._lock:
+        generation = self._generation
+      # Finding an interface may read files; keep it outside the table lock.
+      entries = [(name, self._entry(module))
+          for name, module in self.interp.modules.copy().items()]
+      with self._lock:
+        # Entries gathered before a clear must not enter the cache it created.
+        if generation != self._generation:
+          continue
+        self._purge()
+        return self._instance_map(entries)
 
   def _instance_map(self, entries):
     for modulename, entry in entries:
