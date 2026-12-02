@@ -206,20 +206,17 @@ def compilable_icurry(interp, cymodule, icy):
 @contextlib.contextmanager
 def _standing_in(interp, cymodule, imodule):
   '''
-  Binds ``imodule`` under the name of ``cymodule`` among the loaded modules
-  of ``interp``, and in the ICurry of its namespace package, if any, for
-  the duration of the block; the loaded module is restored on exit.
+  Binds ``imodule`` under the full name of ``cymodule`` in a private view
+  of the loaded modules for the duration of the block. Other contexts
+  keep seeing the loaded module, including if optimization raises.
   '''
   h = handle.getHandle(cymodule)
-  with binding(interp.modules, h.fullname, imodule):
-    pkg = h.package(interp)
-    # A prefix may be a module too. Only namespace packages keep child
-    # ICurry entries; module prefixes use the full-name registry above.
-    if pkg is None or not pkg.is_package:
+  with interp._private_modules():
+    # Analysis looks up full module names before traversing namespaces.
+    # The shallow registry copy still shares its package objects, so do
+    # not bind into a namespace's ICurry (issue #308).
+    with binding(interp.modules, h.fullname, imodule):
       yield
-    else:
-      with binding(pkg.icurry, h.name, imodule):
-        yield
 
 
 SAVED_IMPORTS_SUFFIX = '.imports'
