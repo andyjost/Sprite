@@ -51,8 +51,7 @@ jobs:
           PYTHON
       - name: Install system packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends swi-prolog-nox g++ make curl sqlite3 z3
+          sh .github/scripts/apt-install.sh swi-prolog-nox g++ make curl sqlite3 z3
       - name: Restore the Curry toolchain
         id: toolchain
         uses: actions/cache@v4
