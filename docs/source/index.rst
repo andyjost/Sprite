@@ -4,35 +4,22 @@
 Sprite
 ======
 
-Sprite is an implementation of the multi-paradigm programming language
-`Curry`_, embedded in Python. It seamlessly integrates features of functional
-programming and logic programming into your Python project. These features
-include algebraic data types, pattern matching, strong typing, type inference,
-lazy evaluation, nondeterminism, logic variables, and search. Curry follows
-Haskell's syntax and adds its own semantics. Sprite's only dependency is one
-small package, the Curry front end.
+Many problems are easier to state as rules than to program as steps: a
+grammar, a set of constraints, a build system. Sprite lets a Python developer
+state those rules in `Curry`_, a functional logic language, and call them from
+Python. You say what a result must satisfy, and the runtime finds every result
+that does. The program has no loops and no backtracking.
 
-The functional side rests on graph rewriting, the well-studied evaluation model
-behind lazy languages such as Haskell. Here, a program is a set of rewrite
-rules, applied lazily and only as far as a result demands. The logic side rests
-on nondeterminism, which lets an expression have more than one value. Here, you
-state what a desired value has to satisfy and leave the search to the runtime.
-Many programs then read as their own specification, which keeps them simple,
-short, and obviously correct. Sprite's evaluation strategy, the Fair Scheme, is
-proved sound, complete, and optimal. This means it computes all and only the
-values of any source expression, and every step it takes is one that any
-strategy must take. The strategy and its proofs are written up in a
-`dissertation`_ and a shorter `paper`_.
+Sprite brings Curry into an ordinary Python project. You write the rule-shaped
+part of your project as a small Curry module, then import it like any Python
+module. Curry follows Haskell's syntax and adds nondeterminism and logic
+variables. An expression can then have several values, and a rule can state a
+condition that those values must meet. Sprite compiles functions to native code
+when a C++ compiler or the ``jit`` extra is available, and it interprets them
+otherwise. Its only dependency is the Curry front end.
 
-Write the part of your project that is naturally a search or a set of rules as
-a small Curry module, then import it. The first import translates the module
-and caches the result beside the source, without a C++ compiler. For speed, the
-same code compiles to native machine code, either just in time as the program
-runs (the ``jit`` extra) or ahead of time into an object you can
-:ref:`embed in an application <session-control>`.
-
-Install it with ``pip install --pre curry``. Try it and tell us what breaks on
-the `issue tracker`_.
+Install it with ``pip install --pre curry``, try the example below, and tell us
+what breaks on the `issue tracker`_.
 
 Getting started
 ===============
@@ -138,8 +125,6 @@ runs Curry in a browser.
    Acknowledgements
 
 .. _Curry: https://www.curry-lang.org/
-.. _dissertation: https://doi.org/10.15760/etd.3564
-.. _paper: https://web.cecs.pdx.edu/~antoy/homepage/publications/lopstr13/long.pdf
 .. _Curry homepage: https://www.curry-lang.org/
 .. _live demo: https://smap.curry-lang.org/smap.cgi?new/curry
 .. _issue tracker: https://github.com/andyjost/Sprite/issues
