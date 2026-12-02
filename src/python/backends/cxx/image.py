@@ -576,7 +576,11 @@ def load(interp, icyfile, currypath=None):
   from ...toolchain import _findcurry
   generation = _findcurry.generation_for_source(icyfile, interp)
   if generation is not None:
-    return getHandle(interp.modules[generation.name]).icurry
+    module = interp.modules.get(generation.name)
+    raw = getHandle(module).icurry if module is not None else None
+    if getattr(raw, '_loaded_generation', None) is generation:
+      return raw
+    # Removal or replacement invalidates the fast path; build/load afresh.
   for _ in range(_MAX_IMAGE_ATTEMPTS):
     path, header = ensure(interp, icyfile, currypath, importing=True)
     try:
@@ -592,7 +596,10 @@ def current(interp, source, currypath=None):
   from ...toolchain import _findcurry
   generation = _findcurry.generation_for_source(source, interp)
   if generation is not None:
-    return getHandle(interp.modules[generation.name]).icurry
+    module = interp.modules.get(generation.name)
+    raw = getHandle(module).icurry if module is not None else None
+    # Retain this ICurry object, not a later lookup of its mutable module.
+    return raw if getattr(raw, '_loaded_generation', None) is generation else None
   if not source:
     return None
   path = _path(interp, source)
