@@ -337,10 +337,10 @@ class Resolver:
       for name, symbol in h.symbols.items():
         fullname = h.fullname + '.' + name
         self.references[fullname] = ('R', symbol.icurry.modulename, symbol.name)
-      for datatype in h.icurry.types.values():
-        for ctor in datatype.constructors:
-          fullname = h.fullname + '.' + ctor.name
-          self.tags[fullname] = interp._symbol(fullname).info.tag
+        if isinstance(symbol.icurry, icurry.IConstructor):
+          # Reload can replace even the copied module's metadata. Keep the
+          # reference and tag together in the captured symbol generation.
+          self.tags[fullname] = symbol.info.tag
     self.refresh()
 
   def refresh(self):
