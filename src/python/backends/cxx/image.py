@@ -249,11 +249,8 @@ def optimize(interp, module, currypath=None, summaries=None):
         (getHandle(dep).fullname, summary) for dep, summary in summaries]
     for name, summary in entries:
       stack.enter_context(binding(interp.modules, name, summary))
-      parent, _, local = name.rpartition('.')
-      package = interp.modules.get(parent)
-      package_ir = getattr(package, '.icurry', package)
-      if isinstance(package_ir, icurry.IPackage):
-        stack.enter_context(binding(package_ir, local, summary))
+    # The passes resolve full module names in this private registry. Its
+    # package objects are shared, so do not bind their ICurry children.
     interp._optimize(module)
 
 

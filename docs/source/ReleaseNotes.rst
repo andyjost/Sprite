@@ -43,6 +43,9 @@ its products into the installation (#230).
 
 A compile error now shows the front end's whole diagnostic below its first line (#285).
 
+Importing a module that replaces a namespace no longer sees temporary package
+children from another thread's image optimizer (#320).
+
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
 The interpreter flag ``search`` selects the order of a search: ``fair``, the
