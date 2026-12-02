@@ -8,15 +8,15 @@ Many problems are easier to state as rules than to program as steps: a
 grammar, a set of constraints, a build system. Sprite lets a Python developer
 state those rules in `Curry`_, a functional logic language, and call them from
 Python. You say what a result must satisfy, and the runtime finds every result
-that does. The program has no loops and no backtracking.
+that does.
 
-Sprite brings Curry into an ordinary Python project. You write the rule-shaped
-part of your project as a small Curry module, then import it like any Python
-module. Curry follows Haskell's syntax and adds nondeterminism and logic
-variables. An expression can then have several values, and a rule can state a
-condition that those values must meet. Sprite compiles functions to native code
-when a C++ compiler or the ``jit`` extra is available, and it interprets them
-otherwise. Its only dependency is the Curry front end.
+Sprite integrates Curry seamlessly with Python. Write the part of your project
+that is naturally a search or a set of rules as a small Curry module, then import
+it. Curry follows Haskell's syntax and adds nondeterminism and logic variables.
+An expression can then have several values, and a rule can state a condition that
+those values must meet. Sprite compiles functions to native code when a C++
+compiler or the ``jit`` extra is available, and it interprets them otherwise. Its
+only dependency is the Curry front end.
 
 Install it with ``pip install --pre curry``, try the example below, and tell us
 what breaks on the `issue tracker`_.

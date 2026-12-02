@@ -1,29 +1,10 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-still.png">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-dark.webp" type="image/webp">
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-dark.gif" type="image/gif">
-    <source srcset="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-light.webp" type="image/webp">
-    <img alt="A burst of gold dust" src="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-light.gif" width="146" height="146"></picture><picture><source
-      media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/wordmark-dark.svg"><img
-      alt="Sprite" src="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/wordmark.svg" width="308" height="163">
-  </picture>
-</p>
+<p align="center"><img alt="A burst of gold dust" src="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/burst-light.gif" width="146" height="146"><img alt="Sprite" src="https://raw.githubusercontent.com/andyjost/Sprite/master/assets/logo/wordmark.svg" width="308" height="163"></p>
 
-Sprite, the `curry` package on PyPI, lets a Python developer state rules in
-[Curry](https://www.curry-lang.org/), a functional logic language, and call them
-from Python. Many problems are easier to state as rules than to program as steps:
-a grammar, a set of constraints, a build system. You say what a result must
-satisfy, and the runtime finds every result that does. The program has no loops
-and no backtracking.
-
-Sprite brings Curry into an ordinary Python project. You write the rule-shaped
-part of your project as a small Curry module, then import it like any Python
-module. Curry follows Haskell's syntax and adds nondeterminism and logic
-variables. An expression can then have several values, and a rule can state a
-condition that those values must meet. Sprite compiles functions to native code
-when a C++ compiler or the `jit` extra is available, and it interprets them
-otherwise. Its only dependency is the Curry front end.
+Many problems are easier to state as rules than to program as steps: a grammar,
+a set of constraints, a build system. Sprite, the `curry` package on PyPI, lets
+a Python developer state those rules in [Curry](https://www.curry-lang.org/), a
+functional logic language, and call them from Python. You say what a result must
+satisfy, and the runtime finds every result that does.
 
 Install it with pip, try the example below, and [tell us what
 breaks](https://github.com/andyjost/Sprite/issues):
@@ -31,6 +12,14 @@ breaks](https://github.com/andyjost/Sprite/issues):
 ```sh
 pip install --pre curry
 ```
+
+Sprite integrates Curry seamlessly with Python. Write the part of your project
+that is naturally a search or a set of rules as a small Curry module, then import
+it. Curry follows Haskell's syntax and adds nondeterminism and logic variables.
+An expression can then have several values, and a rule can state a condition that
+those values must meet. Sprite compiles functions to native code when a C++
+compiler or the `jit` extra is available, and it interprets them otherwise. Its
+only dependency is the Curry front end.
 
 ## Getting started
 
@@ -95,8 +84,7 @@ exactly one value. It raises an error when there is no value or more than one.
 Use `next` to take the first of several.
 
 A functional pattern uses this idea inside a rule. It is a pattern that contains
-a function call, and it matches every argument that the call can produce. The
-rule states a condition, and Sprite finds the arguments that meet it. Here,
+a function call, and it matches every argument that the call can produce. Here,
 `split` puts `++` in a pattern to generate every way to split a list in two:
 
 ```haskell
@@ -104,9 +92,8 @@ rule states a condition, and Sprite finds the arguments that meet it. Here,
 split (xs ++ ys) = (xs, ys)
 ```
 
-The rule matches each `xs` and `ys` whose concatenation is the argument. Sprite
-searches for the pairs that satisfy this condition and returns every one. To
-evaluate the function and iterate through the results in Python, write:
+Sprite searches for the pairs that satisfy this condition and returns every one.
+To evaluate the function and iterate through the results in Python, write:
 
 ```python
 from curry.lib import Lists
@@ -124,10 +111,9 @@ run.
 
 ## Running a function backwards
 
-Functional patterns lead back to `Logic.curry`. `render` is a function, so a
-rule can put a call to `render` in a pattern, as `split` put a call to `++`.
-Write it that way and leave the formula unknown. The result is a parser, and it
-is one more rule in `Logic.curry`:
+Returning to Logic.curry, `render` is a function, so a rule can put a call to it
+in a pattern, as `split` puts `++` in one. Leave the formula unknown, and the
+result is a parser:
 
 ```haskell
 -- Logic.curry, continued
@@ -150,20 +136,21 @@ grammar to keep in step, so the parser cannot disagree with the printer.
 
 ## Executable specifications
 
-A parser is a small problem, so consider a larger one: C++ overload resolution.
-When a call matches several functions with the same name, the standard says
-which one the compiler calls. It does so through many interacting rules about
+The parser above is a toy, so consider a larger problem: C++ overload resolution.
+When a call matches several functions with the same name, the standard says which
+one the compiler calls. It does so through many interacting rules about
 conversions, ranks, and special cases. Implementing those rules by hand takes
 data structures, a search, and a long run of mechanical detail, and any part of
 it can be wrong.
 
-Sprite lets you translate the standard directly: each of its rules becomes a
-rule of the program, and no separate implementation is needed.
+Sprite lets you translate the standard directly: each of its rules becomes a rule
+of the program, and no separate implementation is needed.
 [CxxOverload.curry](https://github.com/andyjost/Sprite/blob/master/examples/cxx/CxxOverload.curry) is about 340 lines long and
-translates the standard's conversion sequences, viable candidates, and best
-viable function. Here is one of its rules, for a null pointer conversion. The
-comment paraphrases the standard. The rule beneath it states the same condition,
-with no implementation detail:
+translates the standard's conversion sequences, viable candidates, and best viable
+function. Here is one of its rules, for a null pointer conversion. The rule gives
+the rank of a conversion from an argument type, `a`, to a parameter type, `p`.
+The comment paraphrases the standard, and the rule beneath it states the same
+condition, with no implementation detail:
 
 ```haskell
 -- A null pointer conversion ([conv.ptr]/1): std::nullptr_t to any pointer
@@ -177,10 +164,10 @@ You don't need to read the Curry to follow this. The rule contains no algorithm.
 It states the conversion, as the standard does.
 
 The result is a working program that is just a list of rules.
-[Example 21](https://github.com/andyjost/Sprite/tree/master/examples/21-cxx-types-overloads) runs the same rules backwards, to
-ask which argument types make a call ambiguous. One answer is `int`. With only
-`f(long)` and `f(double)`, a call with an `int` argument is ambiguous, because
-`int` converts to both at the same rank.
+[Example 21](https://github.com/andyjost/Sprite/tree/master/examples/21-cxx-types-overloads) uses these rules to pick the
+overload a call selects, and to find the argument types that would make a call
+ambiguous. One answer is `int`: with only `f(long)` and `f(double)`, a call with
+an `int` argument is ambiguous, because `int` converts to both at the same rank.
 
 Translating a standard into rules has several benefits:
 
@@ -188,32 +175,37 @@ Translating a standard into rules has several benefits:
 - **Free of mechanical detail:** Sprite does the search, so the program has no
   loops and no backtracking.
 - **Quick to write:** each rule of the source becomes a rule of the program.
-- **Short:** an agent spends fewer tokens writing it.
+- **Short:** an agent may spend fewer tokens writing it.
 - **Runnable as written:** it serves as a prototype, or as an oracle for testing
   a later implementation.
 
 Other [examples](https://andyjost.github.io/Sprite/Examples.html) show other
-uses. A [build system](https://github.com/andyjost/Sprite/tree/master/examples/24-build-system) states its rules once and
-answers questions in every direction. A
-[package dependency solver](https://github.com/andyjost/Sprite/tree/master/examples/15-dependency-solver) has no loop over
-candidates, no backtracking code, and no search state.
+uses. A [build system](https://github.com/andyjost/Sprite/tree/master/examples/24-build-system) writes the makefile's rules in
+Curry, and Curry works out which targets are stale and which are ready to build.
+Python reads the file times, runs the ready recipes (in parallel with `-j`), and
+reports errors. The rules stay in one module, and Python handles the processes.
+A [package dependency solver](https://github.com/andyjost/Sprite/tree/master/examples/15-dependency-solver) works on the
+constraints directly, with no loop over candidates, no backtracking code, and no
+search state.
 
 ## How it works
 
-Curry is a multi-paradigm language. It has algebraic data types, pattern
-matching, strong typing, type inference, lazy evaluation, nondeterminism, logic
-variables, and search. Besides Sprite, its implementations include PAKCS, KiCS2,
-and Curry2Go.
+Curry is a multi-paradigm language. It has algebraic data types, pattern matching,
+strong typing, type inference, lazy evaluation, nondeterminism, logic variables,
+and search. Besides Sprite, its implementations include
+[PAKCS](https://www.curry-lang.org/pakcs/),
+[KiCS2](https://www.curry-lang.org/kics2/),
+[Curry2Go](https://www.curry-lang.org/curry2go/), and
+[KMCC](https://www.curry-lang.org/kmcc/).
 
 The functional side rests on graph rewriting, the well-studied evaluation model
 behind lazy languages such as Haskell. A program is a set of rewrite rules,
 applied lazily and only as far as a result demands. The logic side rests on
-nondeterminism, which lets an expression have more than one value. You state the
-conditions a desired value must satisfy and leave the search to the runtime.
+nondeterminism, which lets an expression have more than one value.
 
-Sprite's evaluation strategy, the Fair Scheme, is proved sound, complete, and
-optimal. This means it computes all and only the values of any source
-expression, and every step it takes is one that any strategy must take.
+Sprite's evaluation strategy, the [Fair Scheme](https://doi.org/10.15760/etd.3564),
+is proved sound, complete, and optimal. It computes all and only the values of any
+source expression, and every step it takes is one that any strategy must take.
 
 ## Installation
 
@@ -263,8 +255,7 @@ Python programmers, the [Python API](https://andyjost.github.io/Sprite/PythonAPI
 the [REPL](https://andyjost.github.io/Sprite/REPL.html), and a
 [Status](https://andyjost.github.io/Sprite/Status.html) page that says what works
 today. Each of the twenty-six [examples](https://andyjost.github.io/Sprite/Examples.html)
-has a README, a run script, and recorded output. The Fair Scheme and its proofs
-are written up in a [dissertation](https://doi.org/10.15760/etd.3564).
+has a README, a run script, and recorded output.
 
 ## Contributing
 
@@ -283,7 +274,7 @@ of PAKCS and carries its license and a notice of its origin.
 
 ## About the name
 
-The name `curry` was held from 2009 by Malthe Borch for his package of partial
-application; he agreed to its transfer, for which we thank him. Version
-0.9.0a1 was published as `currylang` on 2026-10-24; from 0.9.0a2 the
-distribution is `curry`.
+The name `curry` was held on PyPI by an earlier package from 2009, for partial
+application. Its author agreed to the transfer, and we thank them. Version
+0.9.0a1 was published as `currylang` on 2026-10-24; from 0.9.0a2 the distribution
+is `curry`.
