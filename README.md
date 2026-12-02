@@ -116,7 +116,8 @@ To evaluate the function and iterate through the results in Python, write:
 ```python
 from curry.lib import Lists
 
-for xs, ys in sorted(curry.eval(Lists.split([1, 2, 3]))):
+results = curry.eval(Lists.split([1, 2, 3]))
+for xs, ys in sorted(results):
     print(xs, ys)
 # [] [1, 2, 3]
 # [1] [2, 3]
@@ -124,12 +125,9 @@ for xs, ys in sorted(curry.eval(Lists.split([1, 2, 3]))):
 # [1, 2, 3] []
 ```
 
-`sorted` puts the results in a fixed order, so the output is the same on every
-run.
-
 ## Running a function backwards
 
-Returning to Logic.curry, `render` is a function, so a rule can put a call to it
+Returning to `Logic.curry`, `render` is a function, so a rule can put a call to it
 in a pattern, as `split` puts `++` in one. Leave the formula unknown, and the
 result is a parser:
 
@@ -139,9 +137,9 @@ parse :: String -> Formula
 parse (render p) = p
 ```
 
-With the addition of a functional pattern, the module is no longer valid
-Haskell. `p` is a logic variable. To match the pattern, Sprite solves for the
-formula whose rendering is the given string, and that formula is the answer:
+`p` is a logic variable, and with the functional pattern around it, the module
+is no longer valid Haskell. To match the pattern, Sprite solves for the formula
+whose rendering is the given string, and that formula is the answer:
 
 ```python
 tree = curry.eval(L.parse('((T | F) & !F)')).one()
@@ -178,14 +176,22 @@ standard _ a p
   = Conversion
 ```
 
-You don't need to read the Curry to follow this. The rule contains no algorithm.
-It states the conversion, as the standard does.
+You don't need to read the Curry to follow this. The point is that the rule
+contains no algorithm. It states the conversion, as the standard does.
 
 The result is a working program that is just a list of rules.
 [Example 21](examples/21-cxx-types-overloads) uses these rules to pick the
 overload a call selects, and to find the argument types that would make a call
-ambiguous. One answer is `int`: with only `f(long)` and `f(double)`, a call with
-an `int` argument is ambiguous, because `int` converts to both at the same rank.
+ambiguous. Given the overloads `f(long)`, `f(double)`, and `f(int const*)`, one
+answer is `int`: `f(1)` is ambiguous, because `int` converts to both `long` and
+`double` at the same rank. `float` is not an answer, because it promotes to
+`double`.
+
+A similar query asks which argument types pick `f(int const*)`. The answers
+include `int*`, as expected, but also `int[3]` and `std::nullptr_t`. The array
+decays to a pointer and gains `const`, which still counts as an exact match.
+`std::nullptr_t` converts to any pointer, but to neither `long` nor `double`.
+These are the corners that a hand-rolled implementation might get wrong.
 
 Translating a standard into rules has several benefits:
 
@@ -194,15 +200,13 @@ Translating a standard into rules has several benefits:
   loops and no backtracking.
 - **Quick to write:** each rule of the source becomes a rule of the program.
 - **Short:** an agent may spend fewer tokens writing it.
-- **Runnable as written:** it serves as a prototype, or as an oracle for testing
-  a later implementation.
+- **Runnable:** it works as written, or as an oracle for testing a later
+  implementation.
 
 Other [examples](https://andyjost.github.io/Sprite/Examples.html) show other
-uses. A [build system](examples/24-build-system) writes the makefile's rules in
-Curry, and Curry works out which targets are stale and which are ready to build.
-Python reads the file times, runs the ready recipes (in parallel with `-j`), and
-reports errors. The rules stay in one module, and Python handles the processes.
-A [package dependency solver](examples/15-dependency-solver) works on the
+uses. In a [build system](examples/24-build-system), Curry solves for what to
+build, and Python checks timestamps and manages subprocesses. A
+[package dependency solver](examples/15-dependency-solver) works on the
 constraints directly, with no loop over candidates, no backtracking code, and no
 search state.
 
