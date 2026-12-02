@@ -791,6 +791,7 @@ class SignatureTable:
     self._unsupported_classes = {}
     self._pending_removals = []
     self._lock = _SpriteLock()
+    self._generation = 0
 
   def _purge(self):
     while self._pending_removals:
@@ -810,6 +811,7 @@ class SignatureTable:
       self._modules.clear()
       self._instances.clear()
       self._unsupported_classes.clear()
+      self._generation += 1
     Interface.purge()
 
   def modules(self):
@@ -988,11 +990,18 @@ class SignatureTable:
     ``_inst#Class#Type`` functions.  Two modules that declare the same
     instance are an error.
     '''
-    entries = [(name, self._entry(module))
-        for name, module in self.interp.modules.copy().items()]
-    with self._lock:
-      self._purge()
-      return self._instance_map(entries)
+    while True:
+      with self._lock:
+        generation = self._generation
+      # Finding an interface may read files; keep it outside the table lock.
+      entries = [(name, self._entry(module))
+          for name, module in self.interp.modules.copy().items()]
+      with self._lock:
+        # Entries gathered before a clear must not enter the cache it created.
+        if generation != self._generation:
+          continue
+        self._purge()
+        return self._instance_map(entries)
 
   def _instance_map(self, entries):
     for modulename, entry in entries:
