@@ -110,6 +110,7 @@ assert sorted(curry.eval(module.pick(1, 2))) == [1, 2]
 ''')
 
   @unittest.skipIf(not HAS_CXX, NO_CXX)
+  @cytest.skipUnlessObjectsLoad('curry.load opens a compiled object')
   def test_save(self):
     self.run_child(SETUP % ({}, 'Pick') + '''
 import subprocess

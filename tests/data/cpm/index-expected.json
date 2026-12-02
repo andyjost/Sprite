@@ -960,7 +960,9 @@
       "failure_class": "front-end error",
       "failure_set": [
         "install: class: front-end error",
-        "install: diagnostic: ERROR: AbstractCurryComments.curry:<location> Error: Interface for module Char not found",
+        "install: diagnostic: AbstractCurryComments.curry:<location> Error: Interface for module Directory not found | <location> | import Directory(doesFileExist) | <location>",
+        "install: diagnostic: AbstractCurryComments.curry:<location> Error: Interface for module List not found | <location> | import List(isSuffixOf) | <location>",
+        "install: diagnostic: ERROR: AbstractCurryComments.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location>",
         "test: class: front-end error",
         "test: diagnostic: AbstractCurryComments.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location>",
         "test: diagnostic: AbstractCurryComments.curry:<location> Error: Interface for module Directory not found | <location> | import Directory(doesFileExist) | <location>",
