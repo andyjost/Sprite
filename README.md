@@ -225,6 +225,8 @@ Sprite's evaluation strategy, the [Fair Scheme](https://doi.org/10.15760/etd.356
 is proved sound, complete, and optimal. It computes all and only the values of any
 source expression, and every step it takes is one that any strategy must take.
 
+Other evaluation strategies, such as depth-first search, are also available.
+
 ## Installation
 
 ```sh
