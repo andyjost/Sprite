@@ -11,6 +11,7 @@ from ..refusals import DIAGNOSTIC_VERSION
 from ... import cache, exceptions, icurry
 from ...objects.handle import getHandle
 from ...utility.binding import binding
+from ...utility.locking import native_metadata
 from ...utility.strings import int_text
 from ...utility.procfork import work as fork_work
 from ...toolchain import _filenames, _loadcurry, _productlock, _destination
@@ -27,6 +28,59 @@ class _InputChanged(Exception):
   def __init__(self, message, icyfile=None):
     super().__init__(message)
     self.icyfile = icyfile
+
+
+class _AttachmentChanged(exceptions.CompileError):
+  pass
+
+
+class _ImageHeader(dict):
+  """The file header plus the dependency identities used to prepare it.
+
+  The witness is deliberately outside the mapping: it is not image data.
+  Existing writers can still unpack ensure's (path, header) result.
+  """
+  def __init__(self, header, inputs):
+    super().__init__(header)
+    self.inputs = dict(inputs)
+
+
+def _witness(interp, inputs):
+  """Complete a reuse witness from the registry, retaining captured roots."""
+  inputs = dict(inputs)
+  pending = list(inputs)
+  seen = set()
+  while pending:
+    name = pending.pop()
+    if name in seen:
+      continue
+    seen.add(name)
+    raw = inputs[name]
+    generation = getattr(raw, '_loaded_generation', None)
+    names = (name for name, _ in generation.imports) if generation else getattr(raw, 'imports', ())
+    for name in names:
+      if name not in inputs:
+        module = interp.modules.get(name)
+        if module is None:
+          raise _InputChanged('module %r left the registry during image preparation' % name)
+        inputs[name] = getHandle(module).icurry
+      if name not in seen:
+        pending.append(name)
+  return inputs
+
+
+@native_metadata
+def _bind(interp, path, header):
+  # Reload/reset hold this same reentrant heap gate. No import, product lock,
+  # compilation wait or JIT work is allowed between this check and the bind.
+  for name, raw in header.inputs.items():
+    module = interp.modules.get(name)
+    if module is None or getHandle(module).icurry is not raw:
+      raise _AttachmentChanged('module %r changed before image attachment' % name)
+  owner = curryrt.Module.find_or_create(interp._its, header['name'], runtime_tables=True)
+  bom = curryrt.load_image(owner, path,
+      json.dumps(header, sort_keys=True, separators=(',', ':')), state=interp._its)
+  return owner, bom
 
 
 def digest(filename):
@@ -503,16 +557,18 @@ def _publication_path(interp, source, path, imports, importing=False):
 def ensure(interp, icyfile, currypath=None, importing=False):
   from ...toolchain import _findcurry
   with _findcurry.loader_inputs(), _findcurry.resolving(interp):
+    changed = None
     for _ in range(_MAX_IMAGE_ATTEMPTS):
       try:
         result = _ensure(interp, icyfile, currypath, importing)
         break
       except _InputChanged as exc:
+        changed = exc
         if exc.icyfile is not None:
           icyfile = exc.icyfile
     else:
-      raise exceptions.CompileError('cannot translate module %r: its input kept changing'
-          % _filenames.module_name(icyfile))
+      raise exceptions.CompileError('cannot translate module %r: its input kept changing: %s'
+          % (_filenames.module_name(icyfile), changed))
     generation = _findcurry.generation_for_source(icyfile, interp)
     if generation is not None and generation.image is None:
       generation.acquire_image(result[0])
@@ -530,7 +586,22 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
       _findcurry.verify_product(generation, path)
       imports = {name: generation_digest(dep) if dep is not None else None
           for name, dep in generation.imports}
-      return path, dict(_facts(interp, source, imports), name=generation.name)
+      module = interp.modules.get(generation.name)
+      raw = getHandle(module).icurry if module is not None else None
+      if getattr(raw, '_loaded_generation', None) is not generation:
+        raise _InputChanged('module %r changed during image preparation' % generation.name)
+      inputs = getattr(raw, '_image_inputs', None)
+      if inputs is None:
+        inputs = {}
+        for name, dependency in generation.imports:
+          module = interp.modules.get(name)
+          captured = getHandle(module).icurry if module is not None else None
+          if captured is None or getattr(captured, '_loaded_generation', None) is not dependency:
+            raise _InputChanged('module %r changed during image preparation' % name)
+          inputs[name] = captured
+        inputs = _witness(interp, inputs)
+      return path, _ImageHeader(
+          dict(_facts(interp, source, imports), name=generation.name), inputs)
   if generation is None:
     # Explicit ICurry inputs enter at this writer too. Resolve imports before
     # testing the translation receipt, just as the normal build plan does.
@@ -550,12 +621,14 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
       path = filename(source)
   try:
     header = _check(interp, source, path)
-    imports = _import_images(interp, header['imports'], currypath)
+    inputs = {}
+    imports = _import_images(interp, header['imports'], currypath, inputs=inputs)
+    inputs = _witness(interp, inputs)
     search = _findcurry.import_path(interp, currypath)
     if not _interfaces.is_current(icyfile, interp.path if search is None else search):
       raise ValueError('stale ICurry imports')
     path = _publication_path(interp, source, path, imports, importing)
-    return path, _check(interp, source, path, imports)
+    return path, _ImageHeader(_check(interp, source, path, imports), inputs)
   except (OSError, ValueError, KeyError, exceptions.CurryError) as exc:
     log = logger.warning if os.path.isfile(path) and str(exc) != 'stale module image' else logger.info
     log('module image %s: %s: %s; translating again', path, type(exc).__name__, exc)
@@ -600,15 +673,15 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
       raise _InputChanged('ICurry changed after parsing')
     try:
       header = _check(interp, source, path, registry=registry)
-      return path, _check(interp, source, path,
-          {name: imports[name] for name in header['imports']}, registry)
+      return path, _ImageHeader(_check(interp, source, path,
+          {name: imports[name] for name in header['imports']}, registry), inputs)
     except (OSError, ValueError, KeyError, exceptions.CurryError):
       pass
     optimize(interp, raw, currypath, summaries=summaries)
     resolver.refresh()
     imports = {name: imports[name] for name in raw.imports}
     path = _write(interp, raw, path, imports, builtins, registry, resolver)
-    return path, _check(interp, source, path, imports, registry)
+    return path, _ImageHeader(_check(interp, source, path, imports, registry), inputs)
 
 
 @fork_work
@@ -621,15 +694,20 @@ def load(interp, icyfile, currypath=None):
     if getattr(raw, '_loaded_generation', None) is generation:
       return raw
     # Removal or replacement invalidates the fast path; build/load afresh.
+  changed = None
   for _ in range(_MAX_IMAGE_ATTEMPTS):
     path, header = ensure(interp, icyfile, currypath, importing=True)
+    _require_witness(header)
     try:
       return attach(interp, _filenames.sourcefilename(icyfile), path, header)
+    except _AttachmentChanged as exc:
+      changed = exc
     except ValueError as exc:
       if 'image changed before attachment' not in str(exc):
         raise
-  raise exceptions.CompileError('cannot load module %r: its input kept changing'
-      % _filenames.module_name(icyfile))
+      changed = exc
+  raise exceptions.CompileError('cannot load module %r: its input kept changing: %s'
+      % (_filenames.module_name(icyfile), changed))
 
 
 def current(interp, source, currypath=None):
@@ -645,28 +723,63 @@ def current(interp, source, currypath=None):
   path = _path(interp, source)
   try:
     header = _check(interp, source, path)
-    imports = _import_images(interp, header['imports'], currypath)
+    inputs = {}
+    imports = _import_images(interp, header['imports'], currypath, inputs=inputs)
+    inputs = _witness(interp, inputs)
     if any(header[k] != v for k, v in _facts(interp, source, imports).items()):
       return None
-  except (OSError, ValueError, KeyError, exceptions.CurryError):
+  except (OSError, ValueError, KeyError, exceptions.CurryError, _InputChanged):
     return None
   try:
-    return attach(interp, _filenames.sourcefilename(source), path, header)
+    return attach(interp, _filenames.sourcefilename(source), path, _ImageHeader(header, inputs))
+  except _AttachmentChanged:
+    return None
   except ValueError as exc:
     if 'image changed before attachment' not in str(exc):
       raise
     return None
 
 
+def _require_witness(header):
+  if not isinstance(header, _ImageHeader) or not isinstance(
+      getattr(header, 'inputs', None), dict):
+    raise exceptions.CompileError('module %r has no image dependency witness' % header['name'])
+
+
 def attach(interp, source, path, header):
-  owner = curryrt.Module.find_or_create(interp._its, header['name'], runtime_tables=True)
-  bom = curryrt.load_image(owner, path,
-      json.dumps(header, sort_keys=True, separators=(',', ':')), state=interp._its)
+  if not isinstance(header, _ImageHeader):
+    # Low-level clients can supply a header read from a standalone image.
+    # Import paths require a retained witness; a bare header is never proof
+    # of a previous capture. Make its use visible and validate it afresh.
+    logger.warning('module %r has no image dependency witness; '
+        'checking its loaded dependencies again', header['name'])
+    inputs = {}
+    try:
+      imports = _import_images(interp, header['imports'], None, inputs=inputs)
+      inputs = _witness(interp, inputs)
+    except _InputChanged as exc:
+      raise _AttachmentChanged(str(exc)) from None
+    for name, expected in header['imports'].items():
+      if imports[name] != expected:
+        raise _AttachmentChanged('module %r changed before image attachment' % name)
+    if header != _check(interp, source, path, imports):
+      raise ValueError('image changed before attachment')
+    header = _ImageHeader(header, inputs)
+  _require_witness(header)
+  if 'body' not in header:
+    # ensure's loaded-generation shortcut deliberately avoids reopening its
+    # image. An explicit attachment needs the complete native byte receipt.
+    complete = read(path)
+    if any(complete.get(key) != value for key, value in header.items()):
+      raise ValueError('image changed before attachment')
+    header = _ImageHeader(complete, header.inputs)
+  owner, bom = _bind(interp, path, header)
   module = _from_bom(bom, source)
   # Material tables live in the runtime module, whose lifetime must cover
   # symbol construction and publication by the importer.
   module._image_owner = owner
   module._attached_image = path
+  module._image_inputs = header.inputs
   from .jit import backend
   jit = interp.flags.get('jit', 'off')
   if (jit != 'off' and interp.flags.get('interpret') != 'off'

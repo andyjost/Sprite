@@ -334,7 +334,9 @@ def capture_generation(module, interp):
       pass
   digests.update((os.path.realpath(str(stem) + suffix), hashlib.sha256(data).hexdigest())
       for suffix, data in texts.items())
-  imports = tuple((name, loaded_generation(name, interp)) for name in raw.imports)
+  witness = getattr(raw, '_image_inputs', {})
+  imports = tuple((name, getattr(witness[name], '_loaded_generation', None)
+      if name in witness else loaded_generation(name, interp)) for name in raw.imports)
   raw._loaded_generation = LoadedGeneration(
       info, texts, source, sourcefile, provenance, imports, raw.fullname, objectfile, digests,
       dict(_loader_inputs.get() or {}), text_imports=text_imports)
