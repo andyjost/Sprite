@@ -88,10 +88,14 @@ class TestRouteRefresh(cytest.TestCase):
         '''.replace('OFFSET', str(offset)))
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+  # Windows keeps the first object of a name mapped for the life of the
+  # process; a recompiled object loads in the next process (#333).
+  @cytest.posix_only('a recompiled object replaces the mapped one in this process')
   def test_old_library_and_old_user_products(self):
     self.build(0)
     self.build(1)
 
+  @cytest.posix_only('a recompiled object replaces the mapped one in this process')
   def test_current_library_and_old_user_products(self):
     self.build(-1)
     self.reset_library()
