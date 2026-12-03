@@ -28,6 +28,10 @@ between the creation of its parent packages now raises ``StaleError``,
 which asks the caller to import again, instead of a bare ``KeyError``
 (#324).
 
+After an upgrade, a serial ``sprite-make`` batch now refreshes stale
+products without rejecting a library object that the same batch replaced
+as having changed since it was loaded (#332).
+
 A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
 a module that was loaded from compiled code (#308).
 

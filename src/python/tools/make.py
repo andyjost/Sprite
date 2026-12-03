@@ -385,6 +385,14 @@ def _reset_changed_imports(interp, target, published=None):
   if target.endswith('.curry'):
     names = imports_of(target, interp)
     generation = _findcurry.generation_for_source(target, interp)
+    if generation is None and _findcurry.loaded_generation(
+        _filenames.module_name(target), interp) is not None:
+      # Planning can import an installed module into a private copy before
+      # its explicit job runs. That job still names the installed source,
+      # but publication can select the loaded copy and replace its object.
+      # Start a fresh compiler session before selecting that destination.
+      interp.reset()
+      return
     if generation is not None:
       names.append(generation.name)
   else:
