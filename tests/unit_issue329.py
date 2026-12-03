@@ -1,5 +1,6 @@
 '''Issue #329: optimized code records its indirect symbol dependencies.'''
 import cytest # from ./lib; must be first
+from curry import config
 import json
 import pathlib
 import tempfile
@@ -104,6 +105,13 @@ image._write = checked_write
 
 
 class TestIssue329(cytest.TestCase):
+  def check_prelude_before(self, imports):
+    # Front end 2.0.0 keeps Prelude in these fixtures' source imports.
+    if config.frontend_version() == '2.0.0':
+      self.assertIn('Prelude', imports)
+    else:
+      self.assertNotIn('Prelude', imports)
+
   def fixture(self, root, mid=MID, top=TOP):
     for name, text in [('Dep329', FIRST), ('Mid329', mid), ('Top329', top)]:
       (root / (name + '.curry')).write_text(text, encoding='ascii')
@@ -242,7 +250,7 @@ print(json.dumps(dict(before=list(before.imports), after=list(raw.imports),
                      header=list(header['imports']), constants=constants)))
 ''')
       result = json.loads(output)
-      self.assertNotIn('Prelude', result['before'])
+      self.check_prelude_before(result['before'])
       self.assertIn(['R', 'Prelude', '?'], result['constants'])
       self.assertIn('Prelude', result['after'])
       self.assertIn('Prelude', result['header'])
@@ -279,7 +287,7 @@ print(json.dumps(dict(before=list(before.imports), after=list(raw.imports),
                      header=list(header['imports']), constants=constants)))
 ''')
       result = json.loads(output)
-      self.assertNotIn('Prelude', result['before'])
+      self.check_prelude_before(result['before'])
       self.assertIn(['S', 'static'], result['constants'])
       self.assertIn('Prelude', result['after'])
       self.assertIn('Prelude', result['header'])
