@@ -136,7 +136,11 @@ logger = logging.getLogger(__name__)
 #  11: loading ICurry completes implicit Prelude dependencies (#298).
 #      Images and objects made with the incomplete import list are stale;
 #      the ICurry text and its compatibility format are unchanged.
-ROUTE_VERSION = 11
+#  12: optimization records dependencies introduced by copied code,
+#      including constructors in case patterns (#329).
+#      Images and objects with incomplete imports are stale; pinned
+#      ICurry text and its compatibility format are unchanged.
+ROUTE_VERSION = 12
 
 # The options that silence the front end.  They are the ones icurry passes in
 # quiet mode.

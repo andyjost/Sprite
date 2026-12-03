@@ -7,7 +7,7 @@ backend generates code.  A module loaded from its compiled form carries the
 keys of the passes that ran on it in its metadata and is not optimized again.
 '''
 from ..icurry import analysis, types, visit
-from ..icurry.analysis.inlining import constant_dictionary, _shape_calls
+from ..icurry.analysis.inlining import constant_dictionary
 from ..icurry.analysis.literals import literal_switches
 from .. import common, inspect, utility
 from ..utility.trampoline import trampoline
@@ -99,6 +99,34 @@ def optimize(interp, imodule, optimizers=default_optimizers):
         if hasattr(imodule, '_literal_bodies'):
           del imodule._literal_bodies
           del imodule._literal_fallbacks
+    join_imports(imodule, referenced_symbols(imodule), interp.modules)
+
+def referenced_symbols(iobj):
+  '''
+  The symbols referenced by code, including constructors in case patterns.
+
+  Unlike the inliner's function-reachability walk, this includes saturated
+  and partial constructor calls. A case also refers to its constructor's
+  data type, which belongs to the same module. Literal wrappers refer to
+  Prelude; ICurry has no separate type expression in executable bodies.
+  Visit the code, not the recorded optimization summaries in metadata.
+  '''
+  found = set()
+  def visitor(obj):
+    if isinstance(obj, types.ILit):
+      obj = obj.lit
+    if isinstance(obj, (types.ICall, types.IConsBranch)):
+      found.add(obj.symbolname)
+    elif isinstance(obj, types.IString):
+      found.add('Prelude._biString')
+    elif isinstance(obj, (types.IInt, types.IChar, types.IFloat)):
+      found.add(obj.fullname)
+    elif isinstance(obj, types.IOr):
+      found.add('Prelude.?')
+    elif isinstance(obj, types.IExternal):
+      found.add('Prelude.prim_error')
+  visit.visit(visitor, iobj)
+  return found
 
 def replace_static_strings(ifun):
   '''
@@ -216,6 +244,9 @@ def join_imports(imodule, symbolnames, modules):
   for symbolname in sorted(symbolnames):
     symbol = analysis.lookup_symbol(symbolname, modules)
     modulename = None if symbol is None else symbol.modulename
+    if symbolname == 'Prelude._biString':
+      # Static strings use a runtime table without an ICurry declaration.
+      modulename = 'Prelude'
     if modulename is not None and modulename != imodule.fullname \
         and modulename not in imports:
       imports.add(modulename)
@@ -305,7 +336,7 @@ def inline_calls(interp, ifun, imodule, modules=None, budget=None):
                              'all.dictionary_specialization': True})
       cache[key] = name
       imodule.functions[stem] = clone
-      join_imports(imodule, _shape_calls(shape), modules)
+      join_imports(imodule, referenced_symbols(body), modules)
     return types.IFCall(name, call.exprs)
   inliner = analysis.Inliner(modules, budget, specialize=specialize)
   if analysis.alias_target_of_body(ifun) is None:
