@@ -23,6 +23,11 @@ registry before reading its entries. On free-threaded Python this prevents
 ``RuntimeError: dictionary changed size during iteration`` when another
 thread imports a module (#302).
 
+An import of a nested module that another thread's reset interrupts
+between the creation of its parent packages now raises ``StaleError``,
+which asks the caller to import again, instead of a bare ``KeyError``
+(#324).
+
 A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
 a module that was loaded from compiled code (#308).
 

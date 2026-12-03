@@ -114,6 +114,7 @@ class ImportEx(object):
   source file has.
   '''
   def __init__(self, interp, currypath, _saved_payload=False):
+    self._namespace_session = interp._session
     self._saved_payload = _saved_payload
     self.plan = plans.makeplan(interp, plans.MAKE_ALL)
     self.currypath = curryname.makeCurryPath(
@@ -163,7 +164,8 @@ class ImportEx(object):
         if os.path.isdir(directory):
           package = icurry.IPackage(modulename)
           package.filename = directory
-          return self(package, tail)
+          pkgobj = native_metadata(self._finish_package)(package, self._namespace_session)
+          return self(tail, rv=pkgobj)
     if is_sourcefile:
       self.currypath = _findcurry.program_path(
           modulename, self.currypath, is_sourcefile=True
@@ -173,6 +175,9 @@ class ImportEx(object):
     icontainer = toolchain.loadcurry(
         self.plan, modulename, self.currypath, is_sourcefile=is_sourcefile
       )
+    if isinstance(icontainer, icurry.IPackage):
+      pkgobj = native_metadata(self._finish_package)(icontainer, self._namespace_session)
+      return self(tail, rv=pkgobj)
     moduleobj = self(icontainer, tail)
     return moduleobj
 
@@ -185,7 +190,9 @@ class ImportEx(object):
     pkgobj = native_metadata(self._finish_package)(ipkg)
     return self(tail, rv=pkgobj)
 
-  def _finish_package(self, ipkg):
+  def _finish_package(self, ipkg, session=None):
+    if session is not None and session is not self.interp._session:
+      raise StaleError('the interpreter was reset during an import; import again')
     existing = self.interp.modules.get(ipkg.fullname)
     if existing is not None:
       return existing
@@ -205,7 +212,7 @@ class ImportEx(object):
         directory = os.path.dirname(directory)
       package = icurry.IPackage(name)
       package.filename = directory
-      native_metadata(self._finish_package)(package)
+      native_metadata(self._finish_package)(package, session)
     # Imports can compile or wait for a heap: finish them before entering
     # the native metadata transaction. No partial module is published.
     existing = self.interp.modules.get(imodule.fullname)
