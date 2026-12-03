@@ -55,6 +55,12 @@ Image preparation during an import or compile now retries or names a
 missing dependency or parent package when another thread resets the
 interpreter, instead of raising a bare ``KeyError`` (#322).
 
+Module images now track indirectly imported constructors, preventing wrong
+results when an image written after a dependency reload is reused in a later
+process; existing module images and ordinary compiled module objects are
+rebuilt once, when needed, after upgrading. In a source checkout, run
+``make stage`` after updating, before preparing or testing modules (#329).
+
 An import now retries instead of saving conflicting versions of a dependency
 in its module image when another thread reloads that dependency (#321).
 
