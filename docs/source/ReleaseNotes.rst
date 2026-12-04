@@ -72,9 +72,27 @@ in its module image when another thread reloads that dependency (#321).
 
 An import now retries, or reports a compile error, when another thread
 reloads a dependency before the module's image is attached, instead of using
-incompatible constructor tables that could return a wrong value. The case of
-two threads importing the same module during such a reload is still open
-(#323, #328).
+incompatible constructor tables that could return a wrong value (#323).
+
+Competing imports now bind and publish a module's image in one transaction.
+They no longer combine code from an unpublished attachment with dependencies
+from a later reload, which could return a wrong value (#328).
+
+A reload during another thread's import no longer discards that module's
+queued eager LLVM compilation. Its functions are compiled before the first
+evaluation, including when the reloaded module is unrelated (#327). The case
+of a third thread evaluating during the import is still open (#334).
+
+An import whose completed image preparation predates a reset now raises
+``StaleError``, asking the caller to import again, instead of publishing
+native symbols from the old session in a module of the new session (#325).
+
+The bootstrap used by ``curry.compile`` with ``interpret:off`` now protects
+its dependency view and temporary native module through rendering. A reset
+or reload waits for that module's retirement before entering the native
+gate; a stale view raises ``StaleError`` before binding (#331). An import or
+compilation whose plan fails after the interpreter was reset raises
+``StaleError``, and the caller repeats the import or compilation.
 
 The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 

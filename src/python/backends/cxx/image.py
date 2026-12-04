@@ -40,9 +40,10 @@ class _ImageHeader(dict):
   The witness is deliberately outside the mapping: it is not image data.
   Existing writers can still unpack ensure's (path, header) result.
   """
-  def __init__(self, header, inputs):
+  def __init__(self, header, inputs, session=None):
     super().__init__(header)
     self.inputs = dict(inputs)
+    self.session = session
 
 
 def _witness(interp, inputs):
@@ -70,17 +71,41 @@ def _witness(interp, inputs):
 
 
 @native_metadata
-def _bind(interp, path, header):
+def _bind(interp, path, header, attachment=None):
   # Reload/reset hold this same reentrant heap gate. No import, product lock,
   # compilation wait or JIT work is allowed between this check and the bind.
+  if header.session is not interp._session:
+    raise exceptions.StaleError('the interpreter was reset during an import; import again')
+  native = curryrt.Module.getall(interp._its)
   for name, raw in header.inputs.items():
     module = interp.modules.get(name)
     if module is None or getHandle(module).icurry is not raw:
       raise _AttachmentChanged('module %r changed before image attachment' % name)
-  owner = curryrt.Module.find_or_create(interp._its, header['name'], runtime_tables=True)
-  bom = curryrt.load_image(owner, path,
-      json.dumps(header, sort_keys=True, separators=(',', ':')), state=interp._its)
-  return owner, bom
+    if (getattr(module, '.session', None) is not interp._session
+        or getattr(module, '.retired', False)
+        or getHandle(module).backend_handle is not native.get(name)):
+      raise exceptions.StaleError(
+          'module %r does not belong to the current native session; import again' % name)
+  owner = bom = None
+  try:
+    owner = curryrt.Module.find_or_create(interp._its, header['name'], runtime_tables=True)
+    if attachment is not None:
+      # Transfer ownership before native reading, not through its return tuple.
+      attachment.owner = owner
+    bom = curryrt.load_image(owner, path,
+        json.dumps(header, sort_keys=True, separators=(',', ':')), state=interp._its)
+    if attachment is not None:
+      attachment.bom = bom
+    return owner, bom
+  except BaseException:
+    if attachment is None or attachment.owner is None:
+      # Also cover an interrupt at the return of find_or_create. This gate
+      # excludes a competing attachment of the same name.
+      if owner is None:
+        owner = curryrt.Module.getall(interp._its).get(header['name'])
+      if owner is not None:
+        discard(interp, owner, bom)
+    raise
 
 
 def digest(filename):
@@ -560,7 +585,11 @@ def ensure(interp, icyfile, currypath=None, importing=False):
     changed = None
     for _ in range(_MAX_IMAGE_ATTEMPTS):
       try:
+        session = interp._session
         result = _ensure(interp, icyfile, currypath, importing)
+        if session is not interp._session:
+          raise _InputChanged('the interpreter was reset during image preparation')
+        result[1].session = session
         break
       except _InputChanged as exc:
         changed = exc
@@ -711,6 +740,7 @@ def load(interp, icyfile, currypath=None):
 
 
 def current(interp, source, currypath=None):
+  session = interp._session
   from ...toolchain import _findcurry
   generation = _findcurry.generation_for_source(source, interp)
   if generation is not None:
@@ -731,7 +761,8 @@ def current(interp, source, currypath=None):
   except (OSError, ValueError, KeyError, exceptions.CurryError, _InputChanged):
     return None
   try:
-    return attach(interp, _filenames.sourcefilename(source), path, _ImageHeader(header, inputs))
+    return attach(interp, _filenames.sourcefilename(source), path,
+        _ImageHeader(header, inputs, session))
   except _AttachmentChanged:
     return None
   except ValueError as exc:
@@ -747,12 +778,14 @@ def _require_witness(header):
 
 
 def attach(interp, source, path, header):
+  """Finish preparation only; the importer owns attachment and publication."""
   if not isinstance(header, _ImageHeader):
     # Low-level clients can supply a header read from a standalone image.
     # Import paths require a retained witness; a bare header is never proof
     # of a previous capture. Make its use visible and validate it afresh.
     logger.warning('module %r has no image dependency witness; '
         'checking its loaded dependencies again', header['name'])
+    session = interp._session
     inputs = {}
     try:
       imports = _import_images(interp, header['imports'], None, inputs=inputs)
@@ -764,7 +797,7 @@ def attach(interp, source, path, header):
         raise _AttachmentChanged('module %r changed before image attachment' % name)
     if header != _check(interp, source, path, imports):
       raise ValueError('image changed before attachment')
-    header = _ImageHeader(header, inputs)
+    header = _ImageHeader(header, inputs, session)
   _require_witness(header)
   if 'body' not in header:
     # ensure's loaded-generation shortcut deliberately avoids reopening its
@@ -772,14 +805,23 @@ def attach(interp, source, path, header):
     complete = read(path)
     if any(complete.get(key) != value for key, value in header.items()):
       raise ValueError('image changed before attachment')
-    header = _ImageHeader(complete, header.inputs)
-  owner, bom = _bind(interp, path, header)
-  module = _from_bom(bom, source)
-  # Material tables live in the runtime module, whose lifetime must cover
-  # symbol construction and publication by the importer.
+    header = _ImageHeader(complete, header.inputs, header.session)
+  return _loadcurry.ImagePreparation(source, path, header)
+
+
+def materialize(preparation, owner, bom):
+  module = _from_bom(bom, preparation.filename)
   module._image_owner = owner
-  module._attached_image = path
-  module._image_inputs = header.inputs
+  module._attached_image = preparation.path
+  module._image_inputs = preparation.header.inputs
+  module._image_header = preparation.header
+  module._image_bom = bom
+  return module
+
+
+def register_jit(interp, module):
+  """Register bound tables once, immediately before module_loaded flushes."""
+  path, header, bom = module._attached_image, module._image_header, module._image_bom
   from .jit import backend
   jit = interp.flags.get('jit', 'off')
   if (jit != 'off' and interp.flags.get('interpret') != 'off'
@@ -800,4 +842,40 @@ def attach(interp, source, path, header):
         materialize._JIT_WARNED = True
         materialize.logger.warning(
             'The JIT is unavailable; the functions stay interpreted: %s', exc)
-  return module
+
+
+def discard(interp, owner, bom):
+  """Retire a failed unpublished attachment while the importer owns the gate."""
+  owner.retire(interp._its)
+  from . import llvmjit, tiered
+  if bom is None:
+    return
+  key = (interp._its.registry_id, bom.fullname)
+  record = tiered._state.records.get(key)
+  module = record.module() if record is not None else None
+  if module is not None and getHandle(module).backend_handle is owner:
+    tiered._state.records.pop(key, None)
+    for entries in (tiered._state.pending, tiered._state.modules,
+        getattr(tiered._state, 'inherited', {})):
+      entries.pop(key, None)
+  # The binding set records retained runtime tables, not a live attachment.
+  # Native armed/posted C++ jobs require per-module cancellation (#339).
+  addresses = {curryrt.icurry_address(info) for _, _, info in bom.functions}
+  with llvmjit._lock:
+    jit = llvmjit._jit
+    if jit is not None:
+      jit.pending = [(ticket, name) for ticket, name in jit.pending
+          if curryrt.icurry_address(ticket.info) not in addresses]
+      for address in addresses:
+        context = jit.modules.pop(address, None)
+        jit.names.pop(address, None)
+        if context is not None:
+          # A retry with the same tables/key must reopen the cache instead
+          # of inheriting an index whose descriptor we are about to close.
+          jit.object_generations.pop(context.runtime_key, None)
+          if jit.module_keys.get(context.slot) in (None, context.runtime_key):
+            jit.module_keys.pop(context.slot, None)
+          # Linked generations retain executable lifetimes. They are keyed
+          # by both table addresses and image key, not an active attachment.
+          if context.index is not None:
+            context.index.close()

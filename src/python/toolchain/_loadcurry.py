@@ -8,6 +8,20 @@ __all__ = ['loadcurry', 'loadicurry']
 logger = logging.getLogger(__name__)
 
 
+class ImagePreparation:
+  """An image receipt awaiting the importer's native publication transaction."""
+  def __init__(self, source, path, header):
+    self.filename = source
+    self.path = path
+    # Low-level readers use this path attribute; it carries no native owner.
+    self._attached_image = path
+    self.header = header
+    self.session = header.session
+    self.fullname = header['name']
+    self.imports = tuple(header['imports'])
+    self._image_inputs = header.inputs
+
+
 def loadicurry(filename):
   """Read the translation record into the Python ICurry model."""
   filename = _filenames.icurryfilename(filename)
@@ -49,7 +63,7 @@ def _implicit_imports(module):
 @_findcurry.with_resolution
 @formatDocstring(config.python_package_name())
 def loadcurry(plan, name, currypath=None, **kwds):
-  """Build and load a module, attaching interpreted code from its image."""
+  """Prepare an image for the importer, or load a package/compiled module."""
   from ..backends.cxx import image
   search = currypath or plan.interp.path
   imagepath = _findcurry.import_path(plan.interp, _findcurry.imports_path(
@@ -65,16 +79,26 @@ def loadcurry(plan, name, currypath=None, **kwds):
         return module
       if not image.writable(icyfile):
         return image.load(plan.interp, icyfile, imagepath)
-  filename = _makecurry.makecurry(plan, name, currypath,
-      **dict(kwds, image_importing=True))
-  logger.debug('Found module %s at %s', name, filename)
-  if os.path.isdir(filename):
-    package = icurry_types.IPackage(name)
-    package.filename = filename
-    return package
-  if filename.endswith(('.img', '.icy', '.cpp')):
-    translation = (filename.original_icyfile
-        if isinstance(filename, _filenames.ImageProduct)
-        else _filenames.icurryfilename(filename))
-    return image.load(plan.interp, translation, imagepath)
-  return plan.interp._load(filename, from_plan=True)
+  session = plan.interp._session
+  try:
+    filename = _makecurry.makecurry(plan, name, currypath,
+        **dict(kwds, image_importing=True))
+    logger.debug('Found module %s at %s', name, filename)
+    if os.path.isdir(filename):
+      package = icurry_types.IPackage(name)
+      package.filename = filename
+      return package
+    if filename.endswith(('.img', '.icy', '.cpp')):
+      translation = (filename.original_icyfile
+          if isinstance(filename, _filenames.ImageProduct)
+          else _filenames.icurryfilename(filename))
+      return image.load(plan.interp, translation, imagepath)
+    return plan.interp._load(filename, from_plan=True)
+  except Exception:
+    # Reset can remove a compiled plan's dependencies after protected source
+    # emission. Report that stale request, not a missing provenance/key. A
+    # plan that successfully prepares again in the new session still succeeds.
+    if session is not plan.interp._session:
+      from ..exceptions import StaleError
+      raise StaleError('the interpreter was reset during an import; import again')
+    raise
