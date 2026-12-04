@@ -3,7 +3,7 @@
 from ... import config, icurry, objects, toolchain, utility
 from . import load
 from ...objects.handle import getHandle
-from ...toolchain import plans, _filenames, _findcurry
+from ...toolchain import plans, _filenames, _findcurry, _loadcurry
 from ...utility.binding import binding
 from ...utility import curryname, formatDocstring, visitation
 import collections.abc, contextlib, logging, os, warnings
@@ -92,10 +92,47 @@ def import_(interp, ipkg, currypath=None, **kwds):
   return importEx(ipkg)
 
 # Import an ICurry module.
-@import_.when(icurry.IModule)
+@import_.when((icurry.IModule, _loadcurry.ImagePreparation))
 def import_(interp, imodule, currypath=None, **kwds):
   importEx = ImportEx(interp, currypath, **kwds)
   return importEx(imodule)
+
+
+class _ImportTransaction:
+  """Own an attachment and every publication store until one commit point."""
+  def __init__(self, interp, enclosing=None):
+    self.interp = interp
+    self.enclosing = enclosing
+    self.owner = self.bom = None
+    self.publications = []
+    self.undos = []
+    self.committed = False
+
+  def __enter__(self):
+    return self
+
+  def publish(self, mapping, key, value):
+    publication = binding(mapping, key, value)
+    # Record the undo before the store, including a store that raises.
+    self.publications.append(publication)
+    self.undos.append(publication)
+    if self.enclosing is not None:
+      # Keep provisional undo records until the enclosing commit. Normal
+      # unpublication can itself be interrupted and must be finished there.
+      self.enclosing.undos.append(publication)
+    publication.__enter__()
+
+  def __exit__(self, *exc):
+    if not self.committed:
+      # A per-binding commit is not a transaction commit. Even an interrupt
+      # between those commits must restore all the bindings.
+      for publication in reversed(self.undos):
+        if hasattr(publication, 'prev'):
+          publication.committed = False
+          publication.__exit__(*exc)
+      if self.owner is not None:
+        from ...backends.cxx import image
+        image.discard(self.interp, self.owner, self.bom)
 
 
 class ImportEx(object):
@@ -201,7 +238,42 @@ class ImportEx(object):
 
   @__call__.when(icurry.IModule)
   def __call__(self, imodule, tail=[]):
-    session = self.interp._session
+    # A loader fast path can return an already bound descriptor. Keep the
+    # attachment's session even if reset ran before this dispatch.
+    session = getattr(getattr(imodule, '_image_header', None),
+        'session', getattr(imodule, '_import_session', self.interp._session))
+    self._prepare_module(imodule, session)
+    moduleobj = native_metadata(self._finish_module)(imodule, session)
+    return self(tail, rv=moduleobj)
+
+  @__call__.when(_loadcurry.ImagePreparation)
+  def __call__(self, preparation, tail=[]):
+    from ...backends.cxx import image
+    changed = None
+    for _ in range(image._MAX_IMAGE_ATTEMPTS):
+      self._prepare_module(preparation, preparation.session)
+      try:
+        moduleobj = native_metadata(self._finish_image)(preparation)
+        return self(tail, rv=moduleobj)
+      except image._AttachmentChanged as exc:
+        changed = exc
+      except ValueError as exc:
+        if 'image changed before attachment' not in str(exc):
+          raise
+        changed = exc
+      if _ + 1 < image._MAX_IMAGE_ATTEMPTS:
+        prepared = image.load(self.interp,
+            _filenames.icurryfilename(preparation.filename), self.import_path)
+        if not isinstance(prepared, _loadcurry.ImagePreparation):
+          return self(prepared, tail)
+        preparation = prepared
+    from ...exceptions import CompileError
+    raise CompileError('cannot load module %r: its input kept changing: %s'
+        % (preparation.fullname, changed))
+
+  def _prepare_module(self, imodule, session):
+    if session is not self.interp._session:
+      raise StaleError('the interpreter was reset during an import; import again')
     if imodule.filename and not self._saved_payload:
       _findcurry.reject_library_shadow(
           imodule.fullname, imodule.filename, self.interp)
@@ -219,22 +291,49 @@ class ImportEx(object):
     if existing is None or isinstance(existing, objects.CurryPackage):
       for modulename in imodule.imports:
         self.interp._import_(modulename, currypath=self.import_path)
-    moduleobj = native_metadata(self._finish_module)(imodule, session)
-    return self(tail, rv=moduleobj)
 
-  def _finish_module(self, imodule, session):
+  def _finish_image(self, preparation):
+    from ...backends.cxx import image
+    if preparation.session is not self.interp._session:
+      raise StaleError('the interpreter was reset during an import; import again')
+    existing = self.interp.modules.get(preparation.fullname)
+    if existing is not None and not isinstance(existing, objects.CurryPackage):
+      return existing
+    with _ImportTransaction(self.interp) as transaction:
+      owner, bom = image._bind(self.interp, preparation.path,
+          preparation.header, attachment=transaction)
+      imodule = image.materialize(preparation, owner, bom)
+      return self._finish_module(imodule, preparation.session, transaction)
+
+  def _finish_module(self, imodule, session, transaction=None):
     if session is not self.interp._session:
       raise StaleError('the interpreter was reset during an import; import again')
     existing = self.interp.modules.get(imodule.fullname)
+    if transaction is None:
+      # A retained loaded descriptor is not a new attachment. A failed
+      # reload can remove it without changing the interpreter's session.
+      owner = getattr(imodule, '_import_owner', getattr(imodule, '_image_owner', None))
+      if owner is not None:
+        from ...backends.cxx import curryrtbindings as curryrt
+        if (existing is None or getHandle(existing).icurry is not imodule
+            or getattr(existing, '.retired', False)
+            or getHandle(existing).backend_handle is not owner
+            or curryrt.Module.getall(self.interp._its).get(imodule.fullname) is not owner):
+          raise StaleError('module %r is no longer current; import again' % imodule.fullname)
+      with _ImportTransaction(self.interp) as transaction:
+        return self._finish_module(imodule, session, transaction)
     if existing is not None and not isinstance(existing, objects.CurryPackage):
       return existing
     toolchain.mergebuiltins(imodule, self.interp.backend)
     toolchain.validatemodule(imodule)
     # The provisional registry is local to this context, including symbol
-    # resolution by the materializer. Other threads only see complete modules.
+    # resolution by the materializer. Shared parent attributes still have
+    # the provisional-child visibility limitation tracked in #335.
     registry = self.interp.modules
     with self.interp._private_modules():
-      with _provisionalModule(self.interp, imodule) as moduleobj:
+      with _provisionalModule(self.interp, imodule, commit=False, enclosing=transaction) as moduleobj:
+        imodule._import_owner = getHandle(moduleobj).backend_handle
+        imodule._import_session = session
         # A namespace may have been needed by the imports of this module.
         # Its children stay reachable when the module takes its name.
         if isinstance(existing, objects.CurryPackage):
@@ -253,17 +352,30 @@ class ImportEx(object):
         imports = self.import_path
         if imports is None:
           imports = curryname.makeCurryPath(self.interp.path)
+        if hasattr(imodule, '_image_bom'):
+          from ...backends.cxx import image
+          image.register_jit(self.interp, imodule)
         self.interp.backend.module_loaded(self.interp, moduleobj, imports)
+        if hasattr(imodule, '_image_bom'):
+          # A retained raw descriptor can be imported again (for example by
+          # save). Its completed attachment must not register eager work twice.
+          del imodule._image_bom
     # Native phase and publication share heap ownership with reset. No
     # Python lock is held while acquiring it, and evaluation is never here.
     with self.interp._state_lock:
+      publish = transaction.publish
       parent, _, local = imodule.fullname.rpartition('.')
       if parent:
-        setattr(registry[parent], local, moduleobj)
+        publish(vars(registry[parent]), local, moduleobj)
         if isinstance(registry[parent], objects.CurryPackage):
-          getattr(registry[parent], '.icurry')[local] = imodule
-      registry[imodule.fullname] = moduleobj
-      self.interp._conversion_symbols = None
+          publish(getattr(registry[parent], '.icurry'), local, imodule)
+      publish(registry, imodule.fullname, moduleobj)
+      publish(vars(self.interp), '_conversion_symbols', None)
+      for publication in transaction.publications:
+        publication.commit()
+      # The native lock release dispatches signals. From here, an interrupt
+      # leaves the complete publication current; it must not retire its owner.
+      transaction.committed = True
     return moduleobj
 
 
@@ -358,7 +470,7 @@ def warn_other_file(moduleobj, filename):
 
 @contextlib.contextmanager
 @utility.formatDocstring(config.python_package_name())
-def _provisionalModule(interp, imodule):
+def _provisionalModule(interp, imodule, commit=True, enclosing=None):
   '''
   Context manager that creates a provisional :class:`CurryModule
   <{0}.objects.CurryModule>`.
@@ -368,19 +480,14 @@ def _provisionalModule(interp, imodule):
   rolled back.
   '''
   obj = objects.create_module_or_package(interp, imodule)
-  with binding(interp.modules, imodule.fullname, obj) as bind1:
+  with _ImportTransaction(interp, enclosing) as transaction:
+    transaction.publish(interp.modules, imodule.fullname, obj)
     packagename, _, modulename = imodule.fullname.rpartition('.')
     if packagename:
       packageobj = interp.modules[packagename]
       packageicur = getattr(packageobj, '.icurry')
-      with binding(packageobj.__dict__, modulename, obj) as bind2:
-        if isinstance(packageicur, icurry.IPackage):
-          with binding(packageicur, modulename, imodule) as bind3:
-            yield obj
-            bind3.commit()
-        else:
-          yield obj
-        bind2.commit()
-    else:
-      yield obj
-    bind1.commit()
+      transaction.publish(vars(packageobj), modulename, obj)
+      if isinstance(packageicur, icurry.IPackage):
+        transaction.publish(packageicur, modulename, imodule)
+    yield obj
+    transaction.committed = commit

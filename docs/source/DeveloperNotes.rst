@@ -783,6 +783,104 @@ for it. Header timestamps remain a conservative rebuild and cleanup hint.
 If precompilation is disabled or fails, a forced textual standard header
 precedes runtime includes so GCC cannot fall back to an implicit stale PCH.
 
+Attachment and publication
+--------------------------
+
+The importer owns an image attachment from binding through publication.
+``loadcurry`` returns an image preparation: its path, header, dependency
+witness, source and session, without native material. The importer uses the
+header's name and imports to prepare parent packages and dependencies before
+taking ``native_metadata``, the reentrant gate also used by reload and reset.
+
+Inside one hold, the importer checks the session and returns an already
+published module of the same name without attaching again. Otherwise it checks
+the witnessed ICurry objects and their native owners, binds the image, builds
+the ICurry and Python modules, loads symbols, classes and aliases, registers
+JIT work, calls ``module_loaded``, and publishes. A changed witness or image
+restarts preparation within the existing attempt limit; exhaustion raises
+``CompileError``. A retry releases only its own hold: an inner import of a
+reload, or the compiled loader's fallback, retains the outer hold. Ordinary
+image preparation and dependency imports precede the finish. As before,
+``module_loaded`` can acquire product locks, write files and wait for a C++
+compilation inside the finish. The lock orders remain heap before directory,
+and product before directory.
+
+The importer registers eager LLVM work once from the bound tables, just
+before ``module_loaded`` flushes it. A reload of either a dependency or an
+unrelated module cannot enter between that registration and publication. A
+second importer returns the published module without queuing its work again.
+A third thread evaluating during the import can still take that work from
+the shared queue before publication; a later reload can drop it (#334).
+
+Before the transaction commits, a failure rolls back every publication store
+and retires the attachment; after it commits, an interrupt leaves the complete
+module and its native owner current. The rollback record exists before the
+binding and receives its owner before the native reader runs. It covers the
+registry, parent attribute, namespace ICurry and conversion cache, including
+interrupts between stores or individual binding commits. The single commit
+point precedes the release of ``_state_lock``: a signal dispatched by that
+release finds a complete publication and does not retire it. Provisional undo
+records stay in the enclosing transaction until that commit, even after normal
+unpublication: if a single interrupt stops that unpublication, the enclosing
+rollback finishes it before retiring the owner. If rollback itself raises,
+that exception replaces the original, which remains its context. Restoration
+then stops before retirement; if retirement or later bookkeeping cleanup
+raises, native retirement or the remaining bookkeeping can be incomplete.
+
+Retirement removes the native registration and keeps the tables for their
+existing lifetime rules; a later import takes them back without steps.
+``image.discard`` removes pending LLVM work, address associations, the cache
+index and its object-generation and slot records for contexts found by
+function-table address. A functionless attachment can leave an empty-slot
+marker: it holds no function, code or open index, and a later attachment
+replaces it. Linked code retains its executable lifetime. Cleanup also removes
+the failed attachment's Python C++ tier records; cancellation of native armed
+or posted C++ work still needs an operation scoped to one module (#339).
+Removal by name need not rediscover actionable LLVM attachment records that
+``discard`` has already removed.
+
+A completed preparation from an earlier session raises ``StaleError``, asking
+the caller to import again. An image preparation that restarts after reset
+captures the new session and can succeed. A retained loaded descriptor is
+checked again under the gate against the Python module, its retirement state
+and its native owner; removal without a new session also raises ``StaleError``.
+At image binding, a private registry retained across reset cannot certify
+current native ownership.
+
+The generic emitter captures its request session under the gate before
+importing dependencies. It snapshots the registry and prepares a receipt
+covering only the translation's dependencies: the closure of its imports,
+following the loaded descriptors. It certifies their symbols before the hold,
+so a concurrent reload can finish during that preparation. Under the gate it
+captures and validates its private view, then checks the receipt. One hold
+covers raw materialization, image writing, rendering and target source
+publication. A reset before this hold raises
+``StaleError``; a retained private view must agree with the current session
+and native owners. A reset, reload or competing native import arriving during
+rendering waits until the temporary owner has been retired and its parent
+bindings restored. An already published module is rendered without retiring
+its owner. Rendering and its file writes now extend the heap hold; C++
+compilation after emission remains outside this added hold. In five local
+measurements on a synthetic module with Prelude's function count, the hold
+lasted 1.488 to 2.443 seconds. This is a measurement, not a bound: the emitter
+can wait there for a product lock held by another process, with no timeout.
+Evaluations, imports, resets and reloads wait behind the process-wide gate,
+including those of another interpreter in the process. There is no
+temporary native owner left for a later image import to reuse (#331). If the
+remaining build plan fails after a reset, ``loadcurry`` reports ``StaleError``
+and keeps the original exception as its context. This includes missing-key or
+prerequisite errors from dependency reads. A plan that successfully prepares
+again in the new session can still finish; the request's first session alone
+does not reject that new preparation.
+
+Reload's inner import nests under the same gate and publishes into its private
+view; the outer reload publishes the replacement to other threads. The
+compiled loader already holds this gate from native opening or tiered adoption
+through its nested import and publication. Its image fallback uses the same
+preparation hand-off. Provisional children can still be read through a shared
+parent before publication (#335). These rules do not rebuild already published
+consumers of a reloaded dependency.
+
 Persistent LLVM objects
 =======================
 

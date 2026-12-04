@@ -1,7 +1,9 @@
 from ...toolchain import _filenames, _findcurry, _loadcurry, _system, _productlock
-from ... import cache
+from ... import cache, exceptions, icurry as icurry_types
 from ...objects import CurryPackage
-from ...utility import binding, filesys
+from ...utility import binding, filesys, curryname
+from ...utility.locking import native_metadata
+from ...objects.handle import getHandle
 
 class ICurry2TargetSource(object):
   manages_product_lock = True
@@ -14,6 +16,8 @@ class ICurry2TargetSource(object):
   @_system.updateCheck
   def __call__(self, file_in, currypath, **ignored):
     from ...toolchain import _destination
+    # Capture before imports: completed work cannot be relabeled after reset.
+    session = native_metadata(lambda: self.interp._session)()
     file_in = _destination.canonical(file_in)
     icurry = _loadcurry.loadicurry(file_in)
     _findcurry.reject_library_shadow(icurry.fullname, icurry.filename, self.interp)
@@ -27,8 +31,80 @@ class ICurry2TargetSource(object):
     if selected != file_in:
       file_in = selected
       icurry = _loadcurry.loadicurry(file_in)
+    # Capture the emitter's dependency symbols before raw materialization.
+    # Resolver certifies each descriptor/symbol pair against reload. The
+    # protected phase checks these identities again before it can bind.
+    from ..cxx import image
+    def capture():
+      # Expression modules can leave the registry under the state lock alone.
+      # Snapshot before reading descriptors; unrelated modules are not inputs.
+      modules = self.interp.modules.copy()
+      inputs = {}
+      pending = list(icurry.imports)
+      while pending:
+        name = pending.pop()
+        if name in inputs:
+          continue
+        module = modules.get(name)
+        raw = (getHandle(module).icurry if module is not None
+            and not isinstance(module, CurryPackage) else None)
+        inputs[name] = raw
+        if raw is not None:
+          pending.extend(raw.imports)
+      return inputs
+    inputs = native_metadata(capture)()
+    resolved = image.Resolver(self.interp, icurry).inputs
+    inputs = {name: raw if resolved.get(name) is raw else None
+        for name, raw in inputs.items()}
+    return self._bootstrap(file_in, currypath, icurry, session, inputs, **ignored)
+
+  @native_metadata
+  def _bootstrap(self, file_in, currypath, icurry, session, inputs, **ignored):
+    from ...interpreter.import_ import _ImportTransaction
+    from ..cxx import curryrtbindings as rt
+    if session is not self.interp._session:
+      raise exceptions.StaleError(
+          'the interpreter was reset during an import; import again')
+    # Capture the view under the same hold as validation, raw materialization,
+    # rendering and retirement. This also rejects an enclosing stale view.
     with self.interp._private_modules():
-      return self._generate(file_in, currypath, icurry, **ignored)
+      native = rt.Module.getall(self.interp._its)
+      for name, module in self.interp.modules.items():
+        if isinstance(module, CurryPackage):
+          continue
+        if (getattr(module, '.session', None) is not session
+            or getattr(module, '.retired', False)
+            or getHandle(module).backend_handle is not native.get(name)):
+          raise exceptions.StaleError(
+              'module %r does not belong to the current native session; import again' % name)
+      for name, raw in inputs.items():
+        module = self.interp.modules.get(name)
+        if module is None or getHandle(module).icurry is not raw:
+          raise exceptions.CompileError(
+              'module %r changed during image translation' % name)
+      existing = self.interp.modules.get(icurry.fullname)
+      if existing is not None and not isinstance(existing, CurryPackage):
+        return self._generate(file_in, currypath, icurry, **ignored)
+      with _ImportTransaction(self.interp) as temporary:
+        # A shallow private view shares existing parents. Restore the bindings
+        # made by the raw import before retiring its temporary native owner.
+        for prefix in list(curryname.prefixes(icurry.fullname))[1:]:
+          parent, _, local = prefix.rpartition('.')
+          package = self.interp.modules.get(parent)
+          if package is not None:
+            mappings = [vars(package)]
+            raw = getHandle(package).icurry
+            if isinstance(raw, icurry_types.IPackage):
+              mappings.append(raw)
+            for mapping in mappings:
+              temporary.publish(mapping, local, mapping.get(local, binding.del_))
+        try:
+          temporary.owner = rt.Module.find_or_create(
+              self.interp._its, icurry.fullname, runtime_tables=True)
+        except BaseException:
+          temporary.owner = rt.Module.getall(self.interp._its).get(icurry.fullname)
+          raise
+        return self._generate(file_in, currypath, icurry, **ignored)
 
   def _generate(self, file_in, currypath, icurry, **ignored):
     # The importer creates parent namespaces without loading their modules:
@@ -69,7 +145,7 @@ class ICurry2TargetSource(object):
         file_out = _filenames.replacesuffix(file_in, self.SUFFIX)
         _system.makeOutputDir(file_out)
         text = self.interp._save(module, None, module_main=False)
-    # Rendering/importing can enter the heap. Only publication holds the lock.
+    # The bootstrap holds the native gate; this lock only publishes the file.
     with _productlock.locked(file_out):
       try:
         with open(file_out, encoding='utf-8') as stream:

@@ -84,22 +84,16 @@ with tempfile.TemporaryDirectory() as directory:
       attempts.append(header)
       requests[index].set()
       assert replies[index].wait(60), 'reload did not finish'
-    elif route == 'inside_gate':
+    elif route in ('inside_gate', 'after_binding'):
       assert ready.wait(60), 'replacement did not finish preflight'
       result = attach(owner, filename, path, header)
-      assert changed.wait(60), 'replacement did not finish after binding'
-      return result
-    elif route == 'after_binding':
-      result = attach(owner, filename, path, header)
-      assert 'Reader323' not in interp.modules
-      pause()
       return result
     else:
       pause()
     return attach(owner, filename, path, header)
 
   def loading(owner, path, header, **kwds):
-    if json.loads(header)['name'] == 'Reader323' and route == 'inside_gate':
+    if json.loads(header)['name'] == 'Reader323' and route in ('inside_gate', 'after_binding'):
       # This hook is after the witness check and before native binding.
       order.append('check')
       waits = native._test_heap_waits()
@@ -121,7 +115,7 @@ with tempfile.TemporaryDirectory() as directory:
 
   def replacement_gate(action):
     wrapped = metadata_decorator(action)
-    if action is not replacing or route != 'inside_gate':
+    if action is not replacing or route not in ('inside_gate', 'after_binding'):
       return wrapped
     def acquiring(*args, **kwds):
       # session.reload calls this only after preflight and its initial wait.
@@ -132,7 +126,7 @@ with tempfile.TemporaryDirectory() as directory:
     return acquiring
 
   def replacing(*args, **kwds):
-    if route == 'inside_gate':
+    if route in ('inside_gate', 'after_binding'):
       assert bound.is_set(), 'replacement entered before binding'
       order.append('replacement')
     return replace_module(*args, **kwds)
@@ -141,6 +135,7 @@ with tempfile.TemporaryDirectory() as directory:
     if route in ('load', 'reuse', 'indirect_build', 'indirect_reuse', 'exhausted'):
       try:
         raw = image.load(interp, icyfile, [directory])
+        module = interp._import_(raw, currypath=[directory])
       except curry.CompileError as exc:
         assert route == 'exhausted', str(exc)
         assert 'Dep323' in str(exc), str(exc)
@@ -148,9 +143,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert 'Reader323' not in interp.modules
         return
       assert route != 'exhausted', 'load accepted a changed dependency'
-      module = interp._import_(raw, currypath=[directory])
     else:
       module = curry.import_(source)
+    if route in ('inside_gate', 'after_binding'):
+      assert changed.wait(60), 'replacement did not finish after publication'
     if route == 'after_publication':
       pause()
     if route in ('indirect_build', 'indirect_reuse'):
@@ -199,7 +195,7 @@ with tempfile.TemporaryDirectory() as directory:
         finally:
           replies[index].set()
       return
-    if route != 'inside_gate':
+    if route not in ('inside_gate', 'after_binding'):
       assert paused.wait(60), 'consumer did not reach attachment'
     try:
       curry.reload(dep, text='module Dep323 where\ndata Color = Blue | Red\n')
@@ -230,7 +226,7 @@ with tempfile.TemporaryDirectory() as directory:
   finally:
     if route == 'readonly':
       productdir.chmod(original_mode)
-if route == 'inside_gate':
+if route in ('inside_gate', 'after_binding'):
   assert ready.is_set() and entered.is_set() and started.is_set() and bound.is_set() and changed.is_set()
 elif route == 'exhausted':
   assert all(event.is_set() for event in requests + replies)
