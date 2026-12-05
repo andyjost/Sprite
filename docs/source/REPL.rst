@@ -116,8 +116,13 @@ strings.
 ``:reload``
     Loaded modules are served from memory until reload or reset.
     Calls ``curry.reload`` on the current module, replacing its code in
-    place. An unsuccessful reload reports its error and keeps the module
-    usable with its previous code. Under ``interpret:off`` the runtime can refuse replacement; ``:set interpret new`` resets the session
+    place. A reload that the front end refuses reports its error and keeps
+    the module usable with its previous code. If reload fails after retirement
+    but before complete publication and its reset succeeds, it reports the
+    reset and returns the prompt to Prelude with no added modules; load the
+    file again with ``:load``.
+    Under ``interpret:off`` the runtime can refuse replacement;
+    ``:set interpret new`` resets the session
     in a mode that permits reload.
 
 ``:eval EXPR``

@@ -881,6 +881,33 @@ preparation hand-off. Provisional children can still be read through a shared
 parent before publication (#335). These rules do not rebuild already published
 consumers of a reloaded dependency.
 
+A reload refused before unlink keeps the old module usable. For a failure or
+interrupt from unlink through complete publication, recovery restores the
+caller's context and resets the session. It does not repair state left by a
+helper's own interrupted exit, such as a product lock, which an interrupted
+plain import leaves in the same way (#345). Recovery attempts to reset the
+interpreter using the public reset's session steps, with its current flags and
+a new Prelude, inside the replacement's existing hold of ``native_metadata``.
+The replacement runs in a copy of the caller's context; recovery runs in the
+caller's own context, including any enclosing private view. The shared reset
+records its completed session before returning, so an interrupt after its
+return still receives cleanup and a reset note. Code can be held outside
+module-owner records, so recovery uses the same session invalidation as public
+reset; process-owned compiled registrations and stored products retain their
+existing lifetimes. Recovery can wait without a bound for a Prelude product
+lock inside the hold, as public reset and reload's own import can.
+After releasing the hold, reload runs the public reset's Python import-hook
+cleanup; another thread can enter the new session during this cleanup, as
+with public reset.
+``LoadError`` names the module, says its previous code was already retired and
+the interpreter was reset, and asks for every module to be imported or
+compiled again; the original exception is its cause. A ``BaseException``
+outside ``Exception``, such as ``KeyboardInterrupt``, is raised again with a
+reset note. If reset itself fails, its failure propagates with the reload
+failure as context; a later public reset retries the cleanup. The final
+signature-table clear follows complete publication: a failure there propagates
+with both registries holding the new module, without resetting the session.
+
 Persistent LLVM objects
 =======================
 

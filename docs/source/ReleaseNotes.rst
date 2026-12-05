@@ -5,6 +5,14 @@ Release Notes
 Unreleased
 ==========
 
+A reload that fails after retirement but before complete publication now
+attempts to reset the interpreter. On success, held modules, terms and
+searches become stale, and ``LoadError`` says to import or compile every
+module again; an interrupt in that interval is re-raised with a reset note.
+If reset itself fails, that failure propagates. A front-end refusal keeps
+the previous code usable. After successful recovery, the REPL returns to
+Prelude with no added modules (#330).
+
 Concurrent type resolution no longer raises a missing-module error when
 expression compilation removes its temporary module, and an instance scan
 interrupted by reset no longer repopulates the cleared cache with instances

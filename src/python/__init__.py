@@ -249,6 +249,8 @@ def reload(module, *, text=None):
 
   Still-loaded interpreted functions become hot again after the threshold's
   count of calls. A module belonging to another interpreter is refused.
+  A failure during replacement after retirement attempts a session reset;
+  on success it raises LoadError or re-raises an interrupt with a reset note.
   """
   return _session.reload(_interpreter_, module, text=text)
 
