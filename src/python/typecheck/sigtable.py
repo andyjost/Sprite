@@ -171,7 +171,7 @@ class Instance:
         The scheme of the instance function.  Its context is the instance
         context; its type is ``() -> _Dict#Class head``.
   '''
-  __slots__ = ('classname', 'typename', 'modulename', 'name', 'scheme')
+  __slots__ = ('classname', 'typename', 'modulename', 'name', 'scheme', 'version')
 
   def __init__(self, classname, typename, modulename, name, scheme):
     self.classname = classname
@@ -179,6 +179,7 @@ class Instance:
     self.modulename = modulename
     self.name = name
     self.scheme = scheme
+    self.version = None
 
   @property
   def fullname(self):
@@ -659,9 +660,10 @@ def find_interface(filename, modulename):
 # =========
 class _ModuleEntry:
   '''What the table knows about one loaded module.'''
-  __slots__ = ('interface', 'schemes', 'instances')
+  __slots__ = ('interface', 'schemes', 'instances', 'version')
 
-  def __init__(self, interface):
+  def __init__(self, interface, version=None):
+    self.version = version
     self.interface = interface
     self.schemes = {}
     self.instances = None
@@ -844,7 +846,11 @@ class SignatureTable:
       found = self._modules.get(key)
       entry = None if found is None or found[0]() is not module else found[1]
     if entry is None:
-      candidate = _ModuleEntry(self._find(module))
+      # Readers may finish across reload or reset. Capture before finding
+      # the interface: dictionary selection must never accept an old view
+      # under a newer token, even when this caller keeps its uncached view.
+      version = getattr(module, '.version', None)
+      candidate = _ModuleEntry(self._find(module), version)
       def forget(ref):
         self._pending_removals.append((key, ref))
       ref = weakref.ref(module, forget)
@@ -1022,6 +1028,7 @@ class SignatureTable:
           typename = _type_name(types[0])
           scheme = scheme_of_function(iface.function(name))
           inst = Instance(classname, typename, modulename, name, scheme)
+          inst.version = entry.version
           prev = self._instances.get((classname, typename))
           if prev is not None and prev.modulename != modulename:
             raise InterfaceError(
