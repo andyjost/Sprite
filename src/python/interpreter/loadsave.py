@@ -272,19 +272,42 @@ def record_saved_imports(interp, module, filename):
   cache.write_file(filename + SAVED_IMPORTS_SUFFIX, json.dumps(record, sort_keys=True) + '\n')
 
 
+def _import_witness(interp, names):
+  """Retain the loaded dependencies whose receipts a compiled load checks."""
+  witness = {}
+  pending = list(names)
+  while pending:
+    name = pending.pop()
+    if name in witness:
+      continue
+    module = interp.modules.get(name)
+    version = getattr(module, '.version', None)
+    generation = _findcurry.loaded_generation(name, interp)
+    witness[name] = (module, version, generation, getattr(module, '.session', None))
+    if module is not None:
+      imports = (name for name, _ in generation.imports) if generation else \
+          handle.getHandle(module).icurry.imports
+      pending.extend(imports)
+  return witness
+
+
 def verify_saved_imports(interp, filename):
-  """Refuse incompatible saved code before its initializers can run."""
+  """Refuse incompatible saved code and return its pre-check witness."""
   try:
     record = _saved_record(filename)
     if record is None:
       # Ordinary build products carry an ABI/input/import stamp instead.
       # Saved objects have no such stamp and must ship their side record.
       from ..backends.cxx.toolchain import Cpp2So
+      names = Cpp2So._read_stamp_records(filename)[2] or ()
+      witness = _import_witness(interp, names)
       if Cpp2So(interp).stamp_is_current(filename, check_source=False):
-        return
+        return witness
       raise exceptions.LoadError('missing saved dependency record')
+    witness = _import_witness(interp, record['imports'])
     if record['imports'] != _saved_snapshot(interp, record['imports']):
       raise exceptions.LoadError('saved object dependencies changed; save it again')
+    return witness
   except exceptions.LoadError as error:
     error.saved_dependencies_changed = True
     raise
