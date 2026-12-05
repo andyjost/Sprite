@@ -56,7 +56,7 @@ to read compiled code.
 04: Session
 -----------
 
-`examples/04-static-compile <https://github.com/andyjost/Sprite/tree/master/examples/04-static-compile>`_ — Compile, reload, recognize stale terms,
+`examples/04-static-compile <https://github.com/andyjost/Sprite/tree/master/examples/04-static-compile>`_ — Compile, reset, recognize stale terms,
 reset, save, load and wait for background compilation. It also runs a
 saved program.
 

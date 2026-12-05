@@ -70,7 +70,7 @@ class TestREPLReload(cytest.TestCase):
     self.assertEqual(len(self.ask('grandchild "p1"')), 9)
     old_module, old_added = self.repl.module, list(self.repl.added)
     old_term = curry.parse('grandchild "p1"', imports=commands.imports(self.repl))
-    with mock.patch.object(curry, 'reload', wraps=curry.reload) as reload:
+    with mock.patch.object(curry, 'reload', create=True) as reload:
       self.write('Facts', facts(True))
       self.command(':r')
     self.assertEqual(len(self.ask('grandchild "p1"')), 8)

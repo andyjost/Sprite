@@ -5,111 +5,6 @@ import unittest
 from unit_issue323 import run_scenario
 
 
-COMPETING_SCENARIO = r'''
-from curry.backends.cxx import image, curryrtbindings as rt
-curry.reset(interpret='all', jit='off')
-interp = cytest.raw.interp()
-prepared, first_prepared, reloaded, published = [threading.Event() for _ in range(4)]
-local = threading.local()
-attach, bind = image.attach, image._bind
-preparations = []
-attempts, attached, rejected = [], [], []
-results, measured = {}, {}
-with tempfile.TemporaryDirectory() as directory:
-  root = pathlib.Path(directory)
-  dep_source, source = sources323(root)
-  curry.path.insert(0, directory)
-  dep = curry.import_(dep_source)
-  old = getHandle(dep).icurry
-  old_red = rt.icurry_address(getHandle(dep).symbols['Red'].info)
-  plan = plans.makeplan(interp, flags=plans.MAKE_ICURRY)
-  icy = curry.toolchain.makecurry(plan, str(source), [directory], is_sourcefile=True)
-  image.ensure(interp, icy, [directory], importing=True)
-
-  def attaching(owner, filename, path, header):
-    if header['name'] != 'Reader323':
-      return attach(owner, filename, path, header)
-    who = local.who
-    if who == 'A':
-      if early:
-        assert prepared.wait(60), 'C did not prepare before reload'
-    else:
-      if not prepared.is_set():
-        assert (header.inputs['Dep323'] is old) == early
-        prepared.set()
-      assert reloaded.wait(60), 'B did not reload'
-      assert first_prepared.is_set() and not published.is_set()
-    preparations.append(who)
-    raw = attach(owner, filename, path, header)
-    if who == 'A':
-      assert 'Reader323' not in interp.modules
-      first_prepared.set()
-      assert published.wait(60), 'C did not publish'
-    else:
-      assert 'Reader323' not in interp.modules
-    return raw
-
-  def binding(owner, path, header, **kwds):
-    if header['name'] != 'Reader323':
-      return bind(owner, path, header, **kwds)
-    who = local.who
-    attempts.append(who)
-    try:
-      result = bind(owner, path, header, **kwds)
-    except image._AttachmentChanged:
-      rejected.append(who)
-      raise
-    attached.append(who)
-    return result
-
-  def importing(who):
-    local.who = who
-    if who == 'C' and not early:
-      assert reloaded.wait(60), 'B did not reload before C started'
-    module = curry.import_(source)
-    results[who] = module
-    if who == 'C':
-      assert interp.modules['Reader323'] is module
-      assert 'A' not in results, 'A published first'
-      raw = getHandle(module).icurry
-      recorded = dict(raw._loaded_generation.imports)['Dep323']
-      new = getHandle(dep).icurry
-      make = rt.icurry_bytecode(raw.functions['make'].metadata['cxx.material'])
-      old_constants = make['consts'] == [old_red]
-      new_constants = make['consts'] == [rt.icurry_address(getHandle(dep).symbols['Red'].info)]
-      assert old_constants != new_constants, 'cannot identify bound generation'
-      bound_generation = old._loaded_generation if old_constants else new._loaded_generation
-      # Evaluate on C, after its import returned, before A can proceed.
-      value = curry.eval(module.choose(dep.Red)).one()
-      measured.update(recorded_new=recorded is new._loaded_generation,
-          bound_old=old_constants, generations_match=recorded is bound_generation,
-          choose_new_red=value, value_matches_record=(value is (recorded is new._loaded_generation)),
-          publisher=who)
-      published.set()
-
-  def replacing():
-    assert first_prepared.wait(60), 'A did not prepare'
-    assert prepared.is_set() == early
-    curry.reload(dep, text='module Dep323 where\ndata Color = Blue | Red\n')
-    assert getHandle(dep).icurry is not old
-    reloaded.set()
-
-  # A can now pause only before the gate: no native material exists yet.
-  with mock.patch.object(image, 'attach', attaching), \
-       mock.patch.object(image, '_bind', binding):
-    together(lambda: importing('A'), replacing, lambda: importing('C'))
-  assert results['A'] is results['C'] is interp.modules['Reader323']
-  assert all(event.is_set() for event in (prepared, first_prepared, reloaded, published))
-  assert attached == ['C'], attached
-  assert attempts == (['C', 'C'] if early else ['C']), attempts
-  assert rejected == (['C'] if early else []), rejected
-  measured.update(attempts=attempts, attachments=attached, rejected=rejected,
-      events_complete=True, same_module=True)
-  print(json.dumps(measured, sort_keys=True))
-print('ok')
-'''
-
-
 FAILURE_SCENARIO = r'''
 from curry.backends.cxx import image, curryrtbindings as rt
 from curry.interpreter.import_ import load
@@ -154,7 +49,14 @@ with tempfile.TemporaryDirectory() as directory:
   assert retained, 'failure did not retain the native owner'
   assert 'Reader323' not in interp.modules
   assert 'Reader323' not in rt.Module.getall(interp._its), 'failed attachment is registered'
-  curry.reload(dep, text='module Dep323 where\ndata Color = Blue | Red\n')
+  before = dep_source.stat().st_mtime_ns
+  dep_source.write_text('module Dep323 where\ndata Color = Blue | Red\n', encoding='ascii')
+  stamp = dep_source.stat()
+  if stamp.st_mtime_ns <= before:
+    os.utime(dep_source, ns=(stamp.st_atime_ns, before + 1))
+  curry.reset(interpret='all', jit='off')
+  dep = curry.import_(dep_source)
+  assert [str(ctor) for ctor in curry.info(dep).types['Color'].constructors] == ['Blue', 'Red']
   module = curry.import_(source)
   raw = getHandle(module).icurry
   assert dict(raw._loaded_generation.imports)['Dep323'] is getHandle(dep).icurry._loaded_generation
@@ -165,38 +67,10 @@ print('ok')
 
 
 class TestIssue328(cytest.TestCase):
-  def setUp(self):
-    if self._testMethodName == 'test_failed_attachment_is_retired':
-      return
-    # Fixture errors must not be swallowed by expectedFailure.
-    early = self._testMethodName == 'test_second_import_prepared_before_reload'
-    lines = run_scenario(self, 'early = %r\n' % early + COMPETING_SCENARIO)
-    self.assertEqual(lines[-1:], ['ok'])
-    self.state = json.loads(lines[0])
-    self.assertEqual(self.state['publisher'], 'C')
-    self.assertEqual(self.state['attachments'], ['C'])
-    self.assertTrue(self.state['events_complete'])
-    self.assertTrue(self.state['same_module'])
-    print(json.dumps(self.state, sort_keys=True))
-
   def test_failed_attachment_is_retired(self):
     for phase in ('reader', 'validation', 'symbols'):
       with self.subTest(phase=phase):
         self.assertEqual(run_scenario(self, 'phase = %r\n' % phase + FAILURE_SCENARIO), ['ok'])
-
-  def check_provenance(self):
-    # Compare both properties together so both measured failures are visible.
-    self.assertEqual((self.state['generations_match'], self.state['value_matches_record']),
-        (True, True), self.state)
-    self.assertTrue(self.state['recorded_new'])
-    self.assertFalse(self.state['bound_old'])
-    self.assertIs(self.state['choose_new_red'], True)
-
-  def test_second_import_prepared_before_reload(self):
-    self.check_provenance()
-
-  def test_second_import_starts_after_reload(self):
-    self.check_provenance()
 
 
 INTERRUPT_SCENARIO = r'''

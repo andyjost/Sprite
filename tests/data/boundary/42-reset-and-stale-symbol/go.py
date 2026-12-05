@@ -1,8 +1,8 @@
 '''
-A module of the same name after reset or reload, and stale objects (#114).
+A module of the same name after reset, and stale objects (#114).
 
-A reset stales the old module. Reload replaces its code in place and stales
-its earlier terms. Each incarnation runs its own code.
+A reset stales the old module and its earlier terms. Compile again under
+the same name in the new session to run the new code.
 '''
 import curry
 
@@ -29,21 +29,22 @@ try:
 except curry.StaleError as error:
   print('first.f after the reset !!', type(error).__name__)
 
-# Reload replaces this module in place and refuses its earlier term.
+# Reset replaces the session and refuses its earlier term.
 old = second.f
-third = curry.reload(second, text='f :: Int\nf = 3')
-print('reload is second ->', third is second)
-print('sorted(curry.modules) after reload ->', sorted(curry.modules))
+curry.reset()
+third = curry.compile('f :: Int\nf = 3', name='Same')
+print('replacement is second ->', third is second)
+print('sorted(curry.modules) after replacement ->', sorted(curry.modules))
 print('third.f ->', vals(third.f))
 print("curry.import_('Same') is third ->", curry.import_('Same') is third)
 try:
   vals(old)
 except curry.StaleError as error:
-  print('old term after reload !!', type(error).__name__)
+  print('old term after replacement !!', type(error).__name__)
 
 # The two old modules again: both are stale.
-for label, module in [('first', first)]:
+for label, module in [('first', first), ('second', second)]:
   try:
     module.f
   except curry.StaleError as error:
-    print(label + '.f after the reload !!', type(error).__name__)
+    print(label + '.f after the replacement !!', type(error).__name__)

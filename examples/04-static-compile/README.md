@@ -2,8 +2,8 @@
 
 The script evaluates Hello from lesson 01 and waits for its background
 compilation with curry.wait(Hello).  It then compiles a small text module,
-holds answer, reloads with new text, catches StaleError from the held term,
-and evaluates the rebuilt answer.  reload updates the module in place.
+holds answer, resets and compiles new text, catches StaleError from the held
+term, and evaluates the rebuilt answer.  reset starts a new session.
 
 save(M, path) writes a module object; reset starts a fresh session, retains
 the search path and leaves Prelude registered; load registers the saved
@@ -20,10 +20,10 @@ A matching Sprite installation and Python remain required. On Windows a
 parent process owns the lesson's temporary directory and removes it after
 the evaluating child exits, when the saved module is no longer mapped.
 
-Text modules can be reloaded with text=.  For a file module, omit text to
-read its source again; C++ with interpret off requires a fresh
-process, or reset(interpret='new') before importing it.  This lesson uses a
-text module for reload so it works under the normal interpret:new setting.
+Text modules are compiled again after curry.reset().  For a file module,
+reset and run the import lines again to read its source.  Held modules,
+terms and values belong to the previous session and become stale.  This
+lesson compiles the text again under the same name in the new session.
 
 Run "make stage" at the repository root, then "./run" here.  expected.out
 records the output, including the stale-term message and the saved

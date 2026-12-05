@@ -58,10 +58,6 @@ with tempfile.TemporaryDirectory() as directory:
       if change == 'reset':
         curry.reset(interpret='all', jit='off')
         assert 'Reader318' not in interp.modules
-      else:
-        curry.reload(module, text='module Reader318 where\nvalue = False\n')
-        assert interp.modules['Reader318'] is module
-        assert getHandle(module).icurry._loaded_generation is not original_generation
     finally:
       changed.set()
   with mock.patch.object(_findcurry, 'generation_for_source', generation), \
@@ -81,11 +77,7 @@ print('ok')
   def test_load_during_reset(self):
     self.check_registry_change('load', 'reset')
 
-  def test_current_during_reload(self):
-    self.check_registry_change('current', 'reload')
 
-  def test_load_during_reload(self):
-    self.check_registry_change('load', 'reload')
 
 
 if __name__ == '__main__':

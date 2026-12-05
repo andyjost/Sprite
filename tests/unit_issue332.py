@@ -124,7 +124,7 @@ class TestRouteRefresh(cytest.TestCase):
             image.ensure(curry._interpreter_, generation.source, curry.path)
         except ValueError as exc:
             assert str(exc) == ('the products of module Dependency332 '
-                               'changed since it was loaded; reload it'), str(exc)
+                               'changed since it was loaded; reset the interpreter and import again'), str(exc)
             print(str(exc))
         else:
             raise AssertionError('outside replacement was accepted')

@@ -15,7 +15,7 @@ __all__ = ['compile', 'expression_scheme']
 COMPILED_NAME = 'compiled_expression'
 
 # Numbers anonymous module and expression compilations. The counter belongs
-# to the process, not to the interpreter, so a name never repeats after reset() or reload().  The C++
+# to the process, not to the interpreter, so a name never repeats after reset().  The C++
 # backend resolves a module's symbols against the same-named module loaded
 # first, so a reused name could resolve to stale code.  See
 # config.expression_modname.
@@ -39,8 +39,8 @@ def compile(interp, string, imports=None, modulename=None):
       modulename = config.interactive_modname() + str(_next_module())
   if modulename in interp.modules:
     raise exceptions.ModuleExistsError(
-        "module %r is loaded; curry.reload(curry.modules[%r], text=...) replaces its code"
-        % (modulename, modulename))
+        "module %r is loaded; call curry.reset() and compile again, or omit name= for a fresh module"
+        % modulename)
   string = _module_source(string, modulename, stmts)
   moduleobj, icur = toolchain.str2module(
       interp, string, currypath

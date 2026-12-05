@@ -2,7 +2,7 @@
 The public Python surface of Sprite.
 
 This installed stub records the names and signatures that have landed.
-Session operations load, compile, reload, save and reset modules; wait
+Session operations load, compile, save and reset modules; wait
 observes background compilation. Constructor classes build values and terms,
 and expose positional and record patterns through Python match.
 Module metadata lives under the dotted slot returned by info(module).
@@ -30,7 +30,6 @@ __all__ = [
   , 'program_name'
   , 'import_'
   , 'compile'
-  , 'reload'
   , 'reset'
   , 'save'
   , 'load'
@@ -189,11 +188,6 @@ def import_(name: str | PathLike[str], *, path: Sequence[str | PathLike[str]] | 
 def compile(source: str, *, name: str | None = None, imports: Iterable[Module | str] = ()) -> Module:
   """Compile and register text under name, its header or Interactive_N."""
 
-def reload(module: Module, *, text: str | None = None) -> Module:
-  """Replace code and rebuild loaded direct and indirect importers in import
-  order, taking their rebuild time, keeping module objects, and staling
-  earlier terms; a text target requires text.
-  """
 
 def reset(**flags: object) -> None:
   """Start a new session, retaining path; invalid flags raise FlagError."""
@@ -748,7 +742,7 @@ class ModuleLookupError(CurryError, ModuleNotFoundError):
   """No module of that name on ``curry.path``, or no such file; ``from curry.lib import X`` raises it as an ``ImportError``."""
 
 class ModuleExistsError(CurryError, ValueError):
-  """``compile`` was given the name of a loaded module: ``module 'Same' is loaded; curry.reload(curry.modules['Same'], text=...) replaces its code``."""
+  """``compile`` was given the name of a loaded module: ``module 'Same' is loaded; call curry.reset() and compile again, or omit name= for a fresh module``."""
 
 class SymbolLookupError(CurryError, AttributeError):
   """The module has no symbol of that name: ``module 'Tools' has no symbol 'nosuch'``; for a type, ``'Item' is a type: Items.types['Item']``."""
@@ -758,8 +752,8 @@ class TypeLookupError(CurryError, AttributeError):
 
 class StaleError(CurryError, RuntimeError):
   """
-  A term, variable or module of an earlier session (before ``reset``) or
-  of an earlier version of its module (before ``reload``) was used; the
+  A term, variable or module of an earlier session (before ``reset``)
+  was used; the
   message names the module, the event and the spelling that follows
   (``build it again from Coin``).
   """
@@ -768,7 +762,7 @@ class ForkError(CurryError, RuntimeError):
   """Sprite was busy when this child process was forked."""
 
 class LoadError(CurryError, OSError):
-  """``save``, ``load`` or ``reload`` could not write, read or replace the object; the message names the file, the backend and the way out."""
+  """``save`` or ``load`` could not write or read the object; the message names the file, the backend and the way out."""
 
 class PrerequisiteError(CurryError, OSError):
   """A tool or a file the operation needs is missing (the C++ compiler, the object of the other backend) (A20)."""

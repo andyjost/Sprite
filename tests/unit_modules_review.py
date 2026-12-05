@@ -337,20 +337,6 @@ generatedBranches = (if x then (0,p) else (1,p)) ? (2,p)
       assert result.returncode == 0, result.stdout + result.stderr
     ''')
 
-  def test_08_reload_loaded_dependency(self):
-    self.source('first', 'Leaf', 'f :: Int -> Int\nf x = x')
-    self.source('second', 'Leaf', 'f :: Bool -> Bool\nf x = x')
-    self.source('project', 'Main', 'import Leaf\nanswer :: Int\nanswer = f 1')
-    self.child('''
-      import curry, os
-      curry.reset(interpret='new', jit='off')
-      curry.path[:0] = [os.path.join(root, d) for d in ('first', 'project')]
-      curry.import_('Leaf')
-      module = curry.import_('Main')
-      curry.path.insert(0, os.path.join(root, 'second'))
-      curry.reload(module)
-      assert str(curry.eval(module.answer).one()) == '1'
-    ''')
 
   def test_10_reserved_copy_requires_provenance(self):
     with tempfile.TemporaryDirectory(prefix='sprite-tiered-') as work:

@@ -47,10 +47,6 @@ def replace():
     if change == 'reset':
       curry.reset(interpret='all', jit='off')
       assert 'Reader317' not in interp.modules
-    else:
-      curry.reload(module, text='module Reader317 where\ndata Color = Blue | Red\n')
-      assert interp.modules['Reader317'] is module
-      assert getHandle(module).symbols['Red'].info.tag != expected['Red']
   finally:
     changed.set()
 
@@ -83,8 +79,6 @@ print('ok')
   def test_reset_after_registry_copy(self):
     self.check_registry_change('reset')
 
-  def test_reload_after_registry_copy(self):
-    self.check_registry_change('reload')
 
 
 if __name__ == '__main__':

@@ -334,7 +334,7 @@ actions = [lambda: curry.eval(term).one(), lambda: next(results),
            lambda: results.close(), lambda: results.__exit__(),
            lambda: next(stream), lambda: stream.close(),
            lambda: Interpreter({'backend': 'cxx', 'jit': 'off'})]
-for name in ('import_', 'compile', 'reload', 'reset', 'save', 'load', 'wait',
+for name in ('import_', 'compile', 'reset', 'save', 'load', 'wait',
              'cpm_path', 'stats', 'term', 'parse', 'free', 'choice', 'let',
              'ref', 'symbol', 'type', 'eval', 'solve', 'stream', 'typeof',
              'show', 'info'):

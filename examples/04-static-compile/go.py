@@ -20,7 +20,8 @@ print('background compilation finished')
 M = curry.compile('answer :: Int\nanswer = 41', name='Session')
 old = M.answer
 print(curry.eval(old).one())
-curry.reload(M, text='answer :: Int\nanswer = 42')
+curry.reset()
+M = curry.compile('answer :: Int\nanswer = 42', name='Session')
 try:
   curry.eval(old).one()
 except curry.StaleError as error:

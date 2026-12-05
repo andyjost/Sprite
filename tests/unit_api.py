@@ -30,7 +30,7 @@ class ICurryTestCase(cytest.TestCase):
       self.assertEqual(curry.info(module).file, str(source))
       self.assertIs(curry.import_(source), module)
 
-  def test_reload(self):
+  def test_reset(self):
     curry.reset()
     curry.path.insert(0, 'data/curry/kiel')
     self.assertIn('data/curry/kiel', curry.path)

@@ -20,13 +20,6 @@ class TestIssue114(cytest.TestCase):
     third = curry.compile('f :: Int\nf = 3', name='SameB')
     self.assertEqual(curry.eval(third.f).one(), 3)
 
-  def test_reload_replaces_code_and_refuses_old_symbol(self):
-    module = curry.compile('f :: Int\nf = 1', name='SameReload')
-    old = module.f
-    curry.reload(module, text='f :: Int\nf = 2')
-    self.assertEqual(curry.eval(module.f).one(), 2)
-    with self.assertRaises(curry.StaleError):
-      curry.eval(old).one()
 
 
 if __name__ == '__main__':
