@@ -846,13 +846,11 @@ class SignatureTable:
       found = self._modules.get(key)
       entry = None if found is None or found[0]() is not module else found[1]
     if entry is None:
-      from ..objects import CurryModule
-      from ..objects.terms import _read_generation
-      if isinstance(module, CurryModule):
-        candidate = _read_generation(module,
-            lambda version: _ModuleEntry(self._find(module), version))
-      else:
-        candidate = _ModuleEntry(self._find(module))
+      # Readers may finish across reload or reset. Capture before finding
+      # the interface: dictionary selection must never accept an old view
+      # under a newer token, even when this caller keeps its uncached view.
+      version = getattr(module, '.version', None)
+      candidate = _ModuleEntry(self._find(module), version)
       def forget(ref):
         self._pending_removals.append((key, ref))
       ref = weakref.ref(module, forget)

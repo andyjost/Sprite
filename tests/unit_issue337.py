@@ -45,6 +45,108 @@ class TestImplicitOwners(cytest.TestCase):
     with self.assertRaisesRegex(curry.StaleError, 'List337.*reload'):
       curry.eval(fresh).one()
 
+  def test_table_read_across_reload_keeps_stamp_and_recovers(self):
+    from unit_free_threading import CHILD
+    code = r'''
+curry.reset(interpret='all', jit='off')
+base = curry.compile(class_source, name='Class337')
+owner = curry.compile(instance_source, name='Instance337', imports=[base])
+table = cytest.raw.interp().sigtable
+version = getattr(owner, '.version')
+table.clear()
+captured, cleared, read_done, reload_done = (
+    threading.Event() for _ in range(4))
+local = threading.local()
+real_find, real_clear = table._find, table.clear
+read_version = []
+
+def find(module):
+  if module is owner and getattr(local, 'reader', False):
+    if schedule == 'new_interface':
+      captured.set()
+      assert reload_done.wait(60), 'reload did not finish'
+    result = real_find(module)
+    captured.set()
+    if schedule == 'old_interface':
+      assert reload_done.wait(60), 'reload did not finish'
+    return result
+  return real_find(module)
+
+def clear():
+  real_clear()
+  if not cleared.is_set():
+    cleared.set()
+    if schedule == 'between_clears':
+      assert read_done.wait(60), 'reader did not publish'
+      with table._lock:
+        assert table._modules[id(owner)][1].version is read_version[0]
+
+def read():
+  if schedule == 'between_clears':
+    assert cleared.wait(60), 'reload did not clear'
+  local.reader = True
+  try:
+    read_version.append(getattr(owner, '.version'))
+    return table._entry(owner)
+  finally:
+    local.reader = False
+    read_done.set()
+
+def reload():
+  if schedule != 'between_clears':
+    assert captured.wait(60), 'reader did not start'
+  try:
+    curry.reload(owner, text=instance_source.replace('7', '8'))
+  finally:
+    reload_done.set()
+
+with mock.patch.object(table, '_find', find), \
+     mock.patch.object(table, 'clear', clear):
+  prior, _ = together(read, reload)
+assert prior.interface is not None
+assert prior.version is read_version[0]
+assert prior.version is not getattr(owner, '.version')
+assert getattr(owner, '.version') is not version
+with table._lock:
+  assert id(owner) not in table._modules, 'old stamp survived reload'
+assert curry.eval(base.score(base.Token)).one() == 8
+current = table._entry(owner)
+assert current is not prior
+assert current.version is getattr(owner, '.version')
+instance = table.instance('Class337.Score', 'Class337.Token')
+assert instance.version is current.version
+print('ok')
+'''
+    for schedule in ('old_interface', 'between_clears', 'new_interface'):
+      with self.subTest(schedule=schedule):
+        proc = cytest.run_in_subprocess(CHILD +
+            'class_source = %r\ninstance_source = %r\nschedule = %r\n'
+            % (CLASS, INSTANCE, schedule) + code, 180, address_space=2 << 30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ['ok'])
+
+  def test_selection_from_entry_with_older_stamp_is_rejected(self):
+    from curry.typecheck.builder import TypedBuilder
+    base, owner = self.fixture()
+    table = cytest.raw.interp().sigtable
+    prior = table._entry(owner)
+    curry.reload(owner, text=INSTANCE.replace('7', '8'))
+    # An in-flight reader can keep its old entry after the final clear.
+    # Decode that view without publishing it into the current table.
+    with table._lock:
+      instances = table._instance_map([(owner.__name__, prior)]).copy()
+    instance = instances['Class337.Score', 'Class337.Token']
+    self.assertIs(instance.version, prior.version)
+    self.assertIsNot(instance.version, getattr(owner, '.version'))
+    b = TypedBuilder(cytest.raw.interp())
+    with self.assertRaisesRegex(curry.StaleError,
+        'dictionary selection of module Instance337.*reload'):
+      b.dictionary_symbol(instance)
+    # _instance_map above deliberately decoded a detached entry. Forget its
+    # private test selection before checking a normal, current typed call.
+    table.clear()
+    self.assertEqual(curry.eval(base.score(base.Token)).one(), 8)
+
   def test_deferred_defaulting_keeps_concrete_instance(self):
     base, owner = self.fixture()
     prelude = curry.import_('Prelude')
