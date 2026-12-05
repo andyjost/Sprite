@@ -630,23 +630,27 @@ interpreter, including reserved importers and Prelude under ``interpret=all``.
 Lookup checks the interpreter's selected modules before the process registry.
 Reset retires that interpreter's runtime tables and preserves loaded objects.
 The loader keeps two process-lifetime records under the native metadata gate.
-``_objects[name]`` records the file and disk digest after each successful
-load, including adoption. ``_ordinary_objects[realpath]`` records the digest
-of the first ordinary open of that path and is never overwritten; adoption
-does not write it. After validating dependency witnesses, the loader hashes
-the object once. If the file matches the name record but differs from the
-ordinary-open record for its real path, it is treated as changed: an ordinary
-open would return other bytes from the retained mapping. All other decisions
-remain as on master, including the selection flags, file switching, unnamed
-objects, adoption and the mapped-name refusal with its image fallback.
-A return to bytes that the path mapped first goes through adoption like any
-changed object when the name record holds a later revision. Rebuilt objects
-must be published by replacement, not written in place over a mapped inode.
+``_objects[name]`` is the last-load record: the file and disk digest, updated
+after native opening and the filename check, before Python publication, for
+an ordinary open and for an adoption. ``_ordinary_objects[realpath]`` retains
+the disk digest read before the first successful ordinary open of that path;
+it is never overwritten, adoption does not write it, and it does not verify
+the bytes of a mapping that existed before. After validating dependency
+witnesses, the loader hashes the object once. If the file matches the
+last-load record but differs from the ordinary-open record for its real path,
+it is treated as changed: an ordinary open would return other bytes from the
+retained mapping. All other decisions are unchanged, including the selection
+flags, file switching, unnamed objects, adoption and the mapped-name refusal
+with its image fallback. A return to bytes that the path mapped first goes
+through adoption like any changed object when the last-load record holds a
+later revision. Rebuilt objects must be published by replacement, not written
+in place over a mapped inode.
 
-Three cases remain open: an unchanged consumer keeps its first binding to a
+Four cases remain open: an unchanged consumer keeps its first binding to a
 rebuilt dependency (#359), a load with neither selection flag takes the
-ordinary open for a rebuilt object (#360), and another process publishes
-between hashing and opening (#361).
+ordinary open for a rebuilt object (#360), another process publishes
+between hashing and opening (#361), and a path first mapped by an adoption
+has no ordinary-open record (#362).
 
 Reload drops that interpreter's queued and posted LLVM hot work, refreshes
 the attachment generation of still-loaded interpreted functions, and resets
@@ -989,7 +993,7 @@ lock; native rearming runs after that lock is released. Cancellation,
 invalidation and refresh follow the first retirement inside recovery.
 Fresh translations attach as bytecode and follow the selected JIT backend's
 normal eligibility rules. Process-owned compiled registrations still survive
-reset; a changed object on disk takes the adoption route on import.
+reset. Later imports apply the changed-object check described above.
 
 Successful reload costs translation and attachment for the target and its
 loaded importers, plus a scan of the registry and imports. Even without

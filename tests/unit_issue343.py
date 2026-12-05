@@ -349,6 +349,8 @@ class TestReviewedOldObject(cytest.TestCase):
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
+  @cytest.posix_only('the third load adopts a path that this process maps; '
+      'the runtime refuses that on Windows')
   def test_saved_a_b_a_runs_each_file(self):
     self.scenario(SAVED_ABA)
 
