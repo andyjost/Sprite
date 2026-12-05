@@ -828,21 +828,24 @@ import io
 with fixture() as data:
   interp, source, consumers, dep, before, terms, state, flags = data
   repl = REPL([])
-  repl.module, repl.added = dep, [before]
-  repl.loaded, repl.loaded_name = str(source), 'Dep330'
+  commands.load(repl, str(source))
+  repl.args = [before.__name__]
+  commands.cmdAdd(repl)
   repl.command, repl.args = ':reload', []
-  # cmdReload uses the file path, so fail its first post-unlink clear.
+  # Interrupt/fail reset after it invalidates the old session, before clear.
   error = (KeyboardInterrupt if interrupt else RuntimeError)('REPL reload failed')
   output = io.StringIO()
-  with at_line('interp.sigtable.clear()', error), contextlib.redirect_stderr(output):
+  with at_line('self._sigtable.clear()', error, function=type(interp)._reset_state), contextlib.redirect_stderr(output):
     trap()(commands.cmdReload)(repl)
-  assert 'interpreter was reset' in output.getvalue(), output.getvalue()
+  assert ('REPL reload failed' in output.getvalue()) is not interrupt, output.getvalue()
   assert repl.module is curry.modules['Prelude']
   assert repl.added == []
+  assert repl.loaded_name == 'Dep330'
+  assert repl.added_names == [before.__name__]
   assert commands.imports(repl) == [repl.module]
-  repl.command, repl.args = ':load', [str(source)]
-  commands.cmdLoad(repl)
+  commands.cmdReload(repl)
   assert curry.eval(repl.module.revision).one() == 2
+  assert [m.__name__ for m in repl.added] == [before.__name__]
 print('ok')
 ''')
 

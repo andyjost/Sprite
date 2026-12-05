@@ -251,14 +251,24 @@ both x = Reader326.choose x && Mid326.choose x
     commands.cmdAdd(prompt)
     reader, = prompt.added
     scope = commands.imports(prompt)
+    path = self.root / 'Dep326.curry'
+    before = path.stat().st_mtime_ns
     self.write('Dep326', NEW)
+    stat = path.stat()
+    if stat.st_mtime_ns <= before:
+      os.utime(path, ns=(stat.st_atime_ns, before + 1))
     prompt.args = []
     commands.cmdReload(prompt)
-    self.assertIs(prompt.module, self.dep)
-    self.assertEqual(commands.imports(prompt), scope)
-    self.assertIs(prompt.added[0], reader)
-    self.assertIs(self.value(reader.choose(self.dep.Red)), True)
-    self.assertEqual(curry.show(self.value(curry.parse('colors', imports=scope))), '[Blue]')
+    self.assertIsNot(prompt.module, self.dep)
+    self.assertIsNot(prompt.added[0], reader)
+    self.assertEqual([m.__name__ for m in commands.imports(prompt)],
+        [m.__name__ for m in scope])
+    with self.assertRaises(curry.StaleError):
+      self.value(reader.choose(self.dep.Red))
+    reader = prompt.added[0]
+    self.assertIs(self.value(reader.choose(prompt.module.Red)), True)
+    self.assertEqual(curry.show(self.value(curry.parse('colors',
+        imports=commands.imports(prompt)))), '[Blue]')
 
   def test_unrelated_expression_and_module_stay_live(self):
     reader = self.reader()

@@ -5,6 +5,11 @@ Release Notes
 Unreleased
 ==========
 
+The REPL's ``:reload`` starts a new session and loads the program again,
+reading every edited module of the program, including imported modules.
+After a compile error the prompt is at Prelude, the old program does not
+answer, and the next ``:reload`` tries again (decided 2026-12-05).
+
 After a compiled module that was loaded from its object is rebuilt and
 reloaded, an import after a reset now runs the object on disk from compiled
 code, where it previously ran the first object loaded (#343).

@@ -34,10 +34,13 @@ def load(repl, arg):
       curry.path.insert(0, dirname)
   repl.module = curry.import_(target)
   repl.added = []
+  repl.added_names = []
+  repl.reload_pending = False
   curry.program_name = curry.info(repl.module).name
   repl.loaded = arg
   repl.loaded_name = repl.module.__name__
   filename = curry.info(repl.module).file
+  repl.loaded_source = filename
   if filename is not None:
     dirname = os.path.dirname(os.path.abspath(filename))
     if dirname not in curry.path:
@@ -45,43 +48,27 @@ def load(repl, arg):
 
 
 def cmdReload(repl):
-  """Read the current module's source again, in place."""
+  """Start a new session and load the remembered program and :add scope again."""
   if repl.args:
     raise ValueError("':reload' takes no arguments")
-  if repl.module is None:
-    raise ValueError('No module loaded')
-  from ...objects.terms import check_module
-  try:
-    curry.reload(repl.module)
-  except BaseException:
-    try:
-      check_module(repl.module)
-    except curry.StaleError:
-      # Reset invalidated the whole expression scope. Keep the prompt usable
-      # even when reset itself failed before loading a new Prelude.
-      repl.module = None
-      repl.added = []
-      repl.loaded = repl.loaded_name = None
-      if 'Prelude' in curry.modules:
-        prelude = curry.modules['Prelude']
-        try:
-          check_module(prelude)
-        except curry.StaleError:
-          pass
-        else:
-          repl.module = prelude
-          repl.loaded = repl.loaded_name = 'Prelude'
-          curry.program_name = 'Prelude'
-    raise
+  if repl.loaded is None or (repl.loaded_name == 'Prelude' and not repl.added_names):
+    raise curry.exceptions.LoadError('No program loaded')
+  if curry.flags['interpret'] == 'off':
+    raise curry.exceptions.LoadError(
+        "cannot reload under interpret:off; use :set interpret new")
+  repl.set_flags()
 
 
 def cmdAdd(repl):
   """Add a module to the expression scope, retaining the loaded program."""
   if len(repl.args) != 1:
     raise ValueError(':add expects one module')
+  if repl.reload_pending:
+    raise ValueError('Reload is incomplete; use :reload before :add')
   module = curry.import_(repl.args[0])
   if module not in repl.added:
     repl.added.append(module)
+    repl.added_names.append(module.__name__)
 
 
 def imports(repl):
@@ -204,6 +191,8 @@ def cmdSave(repl):
   """Save an executable named after the loaded module in the current directory."""
   if repl.loaded is None:
     raise ValueError('No module loaded')
+  if repl.reload_pending:
+    raise ValueError('Reload is incomplete; use :reload before :save')
   expression = ' '.join(repl.args) if repl.args else 'main'
   module = repl.module
   goal = expression
