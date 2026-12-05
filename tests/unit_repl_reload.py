@@ -1,6 +1,6 @@
 '''The prompt restarts its session when the program is reloaded.'''
 import cytest # from ./lib; must be first
-import contextlib, io, os, pathlib, subprocess, sys, tempfile, unittest
+import contextlib, io, os, pathlib, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 import curry
 from curry import config
@@ -46,13 +46,24 @@ class TestREPLReload(cytest.TestCase):
 
   def write(self, name, text):
     path = self.root / (name + '.curry')
-    before = path.stat().st_mtime_ns if path.exists() else 0
-    path.write_text(text, encoding='ascii')
-    stat = path.stat()
-    # Ensure that even an edit in one filesystem tick changes the receipt.
-    if before:
-      os.utime(path, ns=(stat.st_atime_ns, max(stat.st_mtime_ns, before + 1)))
+    self.write_file(path, text)
     return path
+
+  def write_file(self, path, text):
+    before = path.stat().st_mtime_ns if path.exists() else None
+    path.write_text(text, encoding='ascii')
+    # Wait for a real filesystem tick on coarse filesystems. Future source
+    # times would make newly translated products immediately stale.
+    while before is not None and path.stat().st_mtime_ns <= before:
+      time.sleep(0.01)
+      path.write_text(text, encoding='ascii')
+
+  def remove_products(self, name):
+    from curry.toolchain import _filenames
+    products = pathlib.Path(_filenames.icurryfilename(
+        str(self.root / (name + '.curry')))).parent
+    for path in products.glob(name + '.*'):
+      path.unlink()
 
   def command(self, name, *args):
     self.repl.command, self.repl.args = name, list(args)
@@ -67,13 +78,15 @@ class TestREPLReload(cytest.TestCase):
     return [module.__name__ for module in commands.imports(self.repl)]
 
   def test_edited_import(self):
-    self.assertEqual(len(self.ask('grandchild "p1"')), 9)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(13, 22)])
     old_module, old_added = self.repl.module, list(self.repl.added)
     old_term = curry.parse('grandchild "p1"', imports=commands.imports(self.repl))
     with mock.patch.object(curry, 'reload', wraps=curry.reload) as reload:
       self.write('Facts', facts(True))
       self.command(':r')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 8)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
     reload.assert_not_called()
     self.assertIsNot(self.repl.module, old_module)
     self.assertTrue(all(new is not old for new, old in zip(self.repl.added, old_added)))
@@ -87,15 +100,17 @@ class TestREPLReload(cytest.TestCase):
     self.write('Rules', RULES.replace('import Facts', 'import Bridge')
         .replace('parent (parent c)', 'bridge (bridge c)'))
     self.command(':reload')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 9)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(13, 22)])
     self.write('Facts', facts(True))
     self.command(':reload')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 8)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
 
   def test_edited_prompt_module(self):
     self.write('Rules', RULES.replace('parent (parent c)', 'parent c'))
     self.command(':reload')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 3)
+    self.assertCountEqual(self.ask('grandchild "p1"'), ['"p4"', '"p5"', '"p6"'])
 
   def test_edited_add_module(self):
     self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
@@ -107,7 +122,8 @@ class TestREPLReload(cytest.TestCase):
     self.write('NewFacts', facts(True).replace('module Facts', 'module NewFacts'))
     self.write('Rules', RULES.replace('import Facts', 'import NewFacts'))
     self.command(':reload')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 8)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
     self.assertIn('NewFacts', curry.modules)
     self.assertNotIn('Facts', curry.modules)
     self.write('Rules', 'module Rules where\nvalue :: Int\nvalue = 9\n')
@@ -175,7 +191,8 @@ class TestREPLReload(cytest.TestCase):
       self.command(':type', 'grandchild "p1"')
     self.write('Facts', facts(True))
     self.command(':reload')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 8)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
     self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
     self.assertEqual(curry.program_arguments, ['kept'])
 
@@ -191,6 +208,7 @@ class TestREPLReload(cytest.TestCase):
   def test_missing_file_and_load_exception(self):
     path = self.root / 'Rules.curry'
     path.unlink()
+    self.remove_products('Rules')
     with self.assertRaises(curry.ModuleLookupError):
       self.command(':reload')
     self.assert_pending()
@@ -207,6 +225,155 @@ class TestREPLReload(cytest.TestCase):
     self.command(':reload')
     self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
 
+  def test_literate_reload(self):
+    self.literate_restart(':reload')
+
+  def test_literate_set(self):
+    self.literate_restart(':set', 'jit', 'off')
+
+  def literate_restart(self, *command):
+    path = self.root / 'Literate.lcurry'
+    text = '> module Literate where\n\n> value :: Int\n> value = %d\n'
+    path.write_text(text % 1, encoding='ascii')
+    self.command(':load', str(path))
+    self.assertEqual(self.ask('value'), ['1'])
+    self.write_file(path, text % 2)
+    self.command(*command)
+    self.assertEqual(self.ask('value'), ['2'])
+
+  def test_file_selection_survives_path_and_directory_change(self):
+    second = self.root / 'second'
+    second.mkdir()
+    (second / 'Other.curry').write_text(
+        'module Other where\nanswer :: Int\nanswer = 99\n', encoding='ascii')
+    with contextlib.chdir(self.root):
+      self.command(':load', 'Other.curry')
+    self.command(':set', 'path', str(second))
+    with contextlib.chdir(second):
+      self.command(':reload')
+      self.assertEqual(self.ask('answer'), ['42'])
+      self.command(':set', 'checker', 'True')
+      self.assertEqual(self.ask('answer'), ['42'])
+
+  def test_module_selection_follows_path(self):
+    self.command(':load', 'Other')
+    second = self.root / 'second'
+    second.mkdir()
+    (second / 'Other.curry').write_text(
+        'module Other where\nanswer :: Int\nanswer = 99\n', encoding='ascii')
+    self.command(':set', 'path', str(second))
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['99'])
+    curry.reset(interpret='new', jit='off')
+    self.command(':load', 'Other')
+    self.assertEqual(self.ask('answer'), ['99'])
+
+  def test_namespace_reload_and_set(self):
+    self.command(':load', 'Data')
+    for command in ((':set', 'jit', 'off'), (':reload',)):
+      self.command(*command)
+      self.assertEqual(self.scope(), ['Data'])
+      self.assertFalse(self.repl.reload_pending)
+
+  def test_source_free_products_reload(self):
+    # Like the importer's source-free receipts, retain the products beside
+    # the nominal source and remove only the source after translation.
+    self.command(':load', 'Other')
+    (self.root / 'Other.curry').unlink()
+    curry.reset(interpret='new', jit='off')
+    self.command(':load', 'Other')
+    self.assertEqual(self.ask('answer'), ['42'])
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['42'])
+
+  def test_deleted_file_with_products_matches_load(self):
+    path = self.root / 'Rules.curry'
+    path.unlink()
+    self.command(':reload')
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(13, 22)])
+    curry.reset(interpret='new', jit='off')
+    self.command(':load', str(path))
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(13, 22)])
+
+  def test_deleted_file_has_load_error_and_retries(self):
+    path = self.root / 'Rules.curry'
+    path.unlink()
+    self.remove_products('Rules')
+    with self.assertRaises(curry.ModuleLookupError) as reload_error:
+      self.command(':reload')
+    self.assert_pending()
+    with self.assertRaises(curry.ModuleLookupError) as load_error:
+      self.command(':load', str(path))
+    self.assertEqual(str(reload_error.exception), str(load_error.exception))
+    self.assertIn('Curry file does not exist:', str(reload_error.exception))
+    self.assert_pending()
+    self.write('Rules', RULES)
+    self.command(':reload')
+    self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
+
+  def test_failed_load_keeps_retry(self):
+    self.broken()
+    with self.assertRaises(curry.ModuleLookupError):
+      self.command(':load', 'NoSuchReloadProgram')
+    self.assert_pending()
+    self.write('Facts', facts(True))
+    self.command(':reload')
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
+
+  def test_recovery_reset_fails_after_prelude(self):
+    original = curry.reset
+    calls = []
+    def resetting(**flags):
+      calls.append(flags)
+      original(**flags)
+      if len(calls) == 1:
+        raise KeyboardInterrupt()
+      raise RuntimeError('injected recovery failure')
+    with mock.patch.object(curry, 'reset', side_effect=resetting):
+      with self.assertRaisesRegex(RuntimeError, 'injected recovery failure'):
+        self.command(':set', 'checker', 'True')
+    self.assertEqual(len(calls), 2)
+    self.assert_pending()
+    self.assertEqual(self.repl.options.values, dict(curry.flags))
+    self.assertTrue(curry.flags['checker'])
+    self.assertEqual(self.ask('True'), ['True'])
+    self.command(':reload')
+    self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
+
+  def test_recovery_without_prelude_retries(self):
+    from curry.interpreter import session
+    for retry in ((':reload',), (':set', 'checker', 'True'),
+        (':load', str(self.root / 'Other.curry'))):
+      with self.subTest(retry=retry):
+        self.command(':load', str(self.root / 'Rules.curry'))
+        self.command(':add', 'Other')
+        self.command(':add', 'Extra')
+        original = session._reset_session
+        def resetting(interp, flags, **kwargs):
+          # The real reset invalidates the old session, but its Prelude
+          # import fails before a current Prelude is available.
+          with mock.patch.object(interp, '_import_',
+              side_effect=RuntimeError('Prelude unavailable')):
+            original(interp, flags, **kwargs)
+        with mock.patch.object(session, '_reset_session', side_effect=resetting):
+          with self.assertRaisesRegex(RuntimeError, 'Prelude unavailable'):
+            self.command(':reload')
+        self.assertIsNone(self.repl.module)
+        self.assertTrue(self.repl.reload_pending)
+        self.assertEqual(self.repl.added_names, ['Other', 'Extra'])
+        self.assertEqual(self.repl.options.values, dict(curry.flags))
+        for command in ((':eval', 'True'), (':type', 'True'),
+            (':add', 'Other'), (':save', 'True')):
+          with self.assertRaisesRegex(ValueError, ':reload'):
+            self.command(*command)
+        self.command(*retry)
+        self.assertFalse(self.repl.reload_pending)
+        self.assertEqual(self.scope(), ['Other'] if retry[0] == ':load'
+            else ['Rules', 'Other', 'Extra'])
+
   def test_set_retries_after_failure(self):
     self.broken()
     with self.assertRaises(curry.CompileError):
@@ -215,7 +382,8 @@ class TestREPLReload(cytest.TestCase):
     self.assertEqual(curry.flags['inline_budget'], 0)
     self.write('Facts', facts(True))
     self.command(':set', 'checker', 'True')
-    self.assertEqual(len(self.ask('grandchild "p1"')), 8)
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
     self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
 
   def test_load_replaces_retry(self):

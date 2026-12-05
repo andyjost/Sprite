@@ -16,7 +16,8 @@ PAKCS options: --nocypm, --noreadline, -q; :set v0 through v4,
 Version probes: --compiler-name --numeric-version --base-version.
 No value: *** No value found! (status 2).
 Error: ERROR: msg (status 1). Suspension: *** Evaluation suspended! (status 1).
-IO () prints no result. At the prompt errors keep the session;
+IO () prints no result. Errors at the prompt are reported;
+the command loop continues. A failed :reload leaves the prompt at Prelude.
 :quit or EOF returns the last evaluation status (initially 0).
 """
 

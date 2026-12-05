@@ -23,16 +23,12 @@ def load(repl, arg):
   Loads the module that the file name or module name ``arg`` names, as
   :load does.  Sets ``repl.module`` and ``repl.loaded``.
   '''
-  # :load accepts a local source basename even when CPM's path contains
-  # only package source directories. Import it through the file API.
-  source = arg if arg.endswith('.curry') else arg + '.curry'
-  target = os.path.abspath(source) if os.path.isfile(source) else arg
-  if os.path.isfile(source):
-    # Named transitive imports also need the local program's search root.
-    dirname = os.path.dirname(target)
-    if dirname not in curry.path:
-      curry.path.insert(0, dirname)
-  repl.module = curry.import_(target)
+  if repl.module is None and repl.reload_pending:
+    # A failed recovery may have left no usable session at all.
+    repl.set_flags(_loading=True)
+  module, target = load_program(arg)
+  repl.module = module
+  repl.loaded_target = target
   repl.added = []
   repl.added_names = []
   repl.reload_pending = False
@@ -45,6 +41,19 @@ def load(repl, arg):
     dirname = os.path.dirname(os.path.abspath(filename))
     if dirname not in curry.path:
       curry.path.insert(0, dirname)
+
+
+def load_program(arg):
+  """Import a :load argument and return its stable selection for a restart."""
+  # A local basename is also a file selection. Keep its absolute path so
+  # later changes of directory or search path cannot select another file.
+  source = arg if arg.endswith(('.curry', '.lcurry')) else arg + '.curry'
+  target = os.path.abspath(source) if os.path.isfile(source) else arg
+  if os.path.isfile(source):
+    dirname = os.path.dirname(target)
+    if dirname not in curry.path:
+      curry.path.insert(0, dirname)
+  return curry.import_(target), target
 
 
 def cmdReload(repl):
@@ -73,6 +82,8 @@ def cmdAdd(repl):
 
 def imports(repl):
   '''The modules in scope at the prompt: the loaded module.'''
+  if repl.module is None and repl.reload_pending:
+    raise ValueError('Session is unavailable; use :reload or :load to retry')
   return ([] if repl.module is None else [repl.module]) + repl.added
 
 def cmdEval(repl):
