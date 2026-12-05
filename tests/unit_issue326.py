@@ -870,14 +870,47 @@ print('ok')
     self.assertIs(cytest.raw.interp()._session, state)
     self.assertIs(self.value(reader.choose(self.dep.Red)), True)
 
-  def test_system_io_without_either_edge_stays_current(self):
+  def test_system_io_reload_follows_loaded_import_graph(self):
+    from curry.toolchain import _findcurry
     io = curry.import_('System.IO')
     either = curry.import_('Data.Either')
-    self.assertNotIn('Data.Either', session._module_imports(io))
-    version = getattr(io, '.version')
-    curry.reload(either)
-    self.assertIs(getattr(io, '.version'), version)
+    interp = cytest.raw.interp()
+    snapshot = session._reload_snapshot(interp)
+    graph = {name: session._module_imports(module)
+        for name, (module, version) in snapshot.items()}
+    pending, dependencies = list(graph['System.IO']), set()
+    while pending:
+      name = pending.pop()
+      if name not in dependencies:
+        dependencies.add(name)
+        pending.extend(graph.get(name, ()))
+    imports_either = 'Data.Either' in dependencies
+    reserved = _findcurry.reserved_module_names()
+    state = interp._session
+    native = dict(rt.Module.getall(interp._its))
+    raw = {name: getHandle(module).icurry
+        for name, (module, version) in snapshot.items()}
+    if imports_either and 'System.IO' in reserved:
+      with self.assertRaisesRegex(curry.LoadError, r"runtime module 'System\.IO'.*reset"):
+        curry.reload(either)
+      self.assertEqual(session._reload_snapshot(interp), snapshot)
+      self.assertEqual(dict(rt.Module.getall(interp._its)), native)
+      for name, (module, version) in snapshot.items():
+        self.assertIs(getHandle(module).icurry, raw[name])
+    else:
+      self.assertIs(curry.reload(either), either)
+      self.assertIsNot(getattr(either, '.version'), snapshot['Data.Either'][1])
+      self.assertIs(curry.modules['System.IO'], io)
+      if imports_either:
+        self.assertIsNot(getattr(io, '.version'), snapshot['System.IO'][1])
+        self.assertIsNot(getHandle(io).icurry, raw['System.IO'])
+      else:
+        self.assertIs(getattr(io, '.version'), snapshot['System.IO'][1])
+        self.assertIs(getHandle(io).icurry, raw['System.IO'])
+    self.assertIs(interp._session, state)
     self.assertTrue(curry.info(io).symbols)
+    self.assertEqual(curry.show(self.value(io.ReadMode)), 'ReadMode')
+    self.assertIs(self.value(either.isLeft(curry.parse('Left 1'))), True)
 
   def test_refused_preflight_products_remain_safe(self):
     code = r"""
