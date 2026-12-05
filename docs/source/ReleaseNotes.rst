@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
+bytecode and image literals instead of retaining a new copy of the Prelude
+at every reset. Held objects still raise ``StaleError`` (#364).
+
 After a compiled module that was loaded from its object is rebuilt and
 reloaded, an import after a reset now runs the object on disk from compiled
 code, where it previously ran the first object loaded (#343).

@@ -629,6 +629,10 @@ objects use the process registry. Interpreted modules belong to their
 interpreter, including reserved importers and Prelude under ``interpret=all``.
 Lookup checks the interpreter's selected modules before the process registry.
 Reset retires that interpreter's runtime tables and preserves loaded objects.
+Reattaching identical bytecode to a reused table preserves its existing
+constants, including addresses held by cached native code. Image literals
+are shared for the process lifetime, with partial applications keyed by the
+function table and missing argument count.
 The loader keeps two process-lifetime records under the native metadata gate.
 ``_objects[name]`` is the last-load record: the file and disk digest, updated
 after native opening and the filename check, before Python publication, for
