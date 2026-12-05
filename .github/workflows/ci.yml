@@ -242,8 +242,10 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # Recent jobs took 36 to 58 minutes on the shared runners (#287).
-    timeout-minutes: 90
+    # The entries took 45 to 53 minutes in run 47442494107. The entry without
+    # the GIL has the LLVM JIT installed and took 72.5 minutes there; its own
+    # limit keeps the margin of #287 (#342).
+    timeout-minutes: ${{ matrix.timeout || 90 }}
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -254,7 +256,7 @@ jobs:
           - { python: '3.13', experimental: false }
           - { python: '3.14', experimental: false }
           - { python: '3.15', experimental: false }
-          - { python: '3.14t', experimental: false }
+          - { python: '3.14t', experimental: false, llvm: true, timeout: 120 }
     steps:
       - name: Disable the GIL on the free-threaded lane
         if: matrix.python == '3.14t'
@@ -325,7 +327,8 @@ jobs:
             icurry-cache-cxx-
             icurry-cache-
       - name: Install Python packages
-        run: python -m pip install --quiet cmake ninja scikit-build-core numpy
+        # llvmlite enables LLVM JIT coverage without the GIL (#342).
+        run: python -m pip install --quiet cmake ninja scikit-build-core numpy ${{ matrix.llvm && 'llvmlite' || '' }}
       - name: Configure and stage
         run: |
           cmake -S . -B object-root/cmake -G Ninja \
@@ -334,6 +337,21 @@ jobs:
             -DWITH_PAKCS="$HOME/pakcs-$PAKCS_VERSION/bin/pakcs" \
             -DWITH_ICURRY=
           make stage
+      - name: Require LLVM JIT without the GIL
+        if: matrix.llvm
+        run: |
+          install/bin/python - <<'PYTHON'
+          import sys
+          import llvmlite
+          import llvmlite.binding as llvm
+          from curry.backends.cxx import llvmjit
+          print('llvmlite', llvmlite.__version__, 'LLVM', llvm.llvm_version_info)
+          available = llvmjit.available()
+          gil_enabled = sys._is_gil_enabled()
+          print('LLVM JIT available:', available, 'GIL enabled:', gil_enabled)
+          assert available, 'the staged installation requires the LLVM JIT'
+          assert not gil_enabled, 'the LLVM JIT tests require the GIL disabled'
+          PYTHON
       # The overlay archive under tests/overlay holds the
       # FlatCurry and ICurry products of the test programs (tests/README,
       # section 8).  It is extracted after the stage: the products are then
