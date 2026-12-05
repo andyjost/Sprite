@@ -116,11 +116,20 @@ strings.
 ``:reload``
     Loaded modules are served from memory until reload or reset.
     Calls ``curry.reload`` on the current module, replacing its code in
-    place. A reload that the front end refuses reports its error and keeps
-    the module usable with its previous code. If reload fails after retirement
-    but before complete publication and its reset succeeds, it reports the
-    reset and returns the prompt to Prelude with no added modules; load the
-    file again with ``:load``.
+    place. On success it rebuilds loaded direct and indirect importers,
+    including modules in ``:add`` scope, taking their rebuild time and staling
+    their earlier terms while preserving the prompt and scope.
+    An uncertifiable order or one incompatible with replacing the target
+    first is refused; reset the interpreter and import again.
+    A reserved runtime target or importer is refused; reset the interpreter
+    and import again.
+    If the loaded registry changes during each of four checks, reload is
+    refused; retry when imports and reloads have finished.
+    A reload that the front end refuses reports its error
+    and keeps the module usable with its previous code. If reload fails after
+    retirement but before complete publication and its reset succeeds, it
+    reports the reset and returns the prompt to Prelude with no added
+    modules; load the file again with ``:load``.
     Under ``interpret:off`` the runtime can refuse replacement;
     ``:set interpret new`` resets the session
     in a mode that permits reload.

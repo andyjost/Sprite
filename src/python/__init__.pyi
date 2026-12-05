@@ -190,7 +190,10 @@ def compile(source: str, *, name: str | None = None, imports: Iterable[Module | 
   """Compile and register text under name, its header or Interactive_N."""
 
 def reload(module: Module, *, text: str | None = None) -> Module:
-  """Replace code in place, staling earlier terms; text modules require text."""
+  """Replace code and rebuild loaded direct and indirect importers in import
+  order, taking their rebuild time, keeping module objects, and staling
+  earlier terms; a text target requires text.
+  """
 
 def reset(**flags: object) -> None:
   """Start a new session, retaining path; invalid flags raise FlagError."""

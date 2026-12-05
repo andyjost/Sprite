@@ -85,23 +85,37 @@ def compile_expression(
     stmts += ['%s :: %s' % (COMPILED_NAME, exprtype)]
   stmts += ['%s%s = %s' % (COMPILED_NAME, ''.join(' ' + v for v in freevars), string)]
   curry_code = '\n'.join(stmts)
-  moduleobj, icur = toolchain.str2module(
-      interp, curry_code, currypath
-    , modulename=config.expression_modname(_next_module())
-    , keep_temp_files=interp.flags['keep_temp_files']
-    , postmortem=interp.flags['postmortem']
-    )
-  # The module leaves the registry, but it stays loaded until the
-  # interpreter resets: the goal's graph refers to the module's code and
-  # data (string literals, local functions), and nothing in the goal keeps
-  # the module alive.  On the C++ backend, an unloaded module leaves
-  # dangling pointers in any goal compiled from it.  The name is unique for
-  # the process, so the modules cannot clash.
+  name = config.expression_modname(_next_module())
   with interp._state_lock:
-    interp.modules.pop(icur.name, None)
-    interp._expression_modules.append(moduleobj)
+    interp._expression_pending[name] = tuple(currypath)
+  try:
+    moduleobj, icur = toolchain.str2module(
+        interp, curry_code, currypath
+      , modulename=name
+      , keep_temp_files=interp.flags['keep_temp_files']
+      , postmortem=interp.flags['postmortem']
+      )
+    # Keep the expression's native code alive after it leaves the registry.
+    # Transfer and reload filtering share the state lock. No native gate
+    # is acquired under that lock: import receipt capture can await transfer.
+    _retain_expression(interp, moduleobj, currypath)
+    return getattr(moduleobj, '.symbols')[COMPILED_NAME], freevars, moduleobj
+  finally:
+    with interp._state_lock:
+      interp._expression_pending.pop(name, None)
+
+
+def _retain_expression(interp, module, currypath):
+  from ..objects.terms import check_module
+  with interp._state_lock:
+    # A private registry snapshot may outlive the pending-name entry.
+    setattr(module, '.expression', True)
+    check_module(module)
+    interp.modules.pop(module.__name__, None)
+    setattr(module, '.compile_path', tuple(currypath))
+    interp._expression_modules.append(module)
     interp._conversion_symbols = None
-  return getattr(moduleobj, '.symbols')[COMPILED_NAME], freevars, moduleobj
+
 
 def expression_scheme(interp, string, imports=None):
   '''

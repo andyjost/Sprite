@@ -313,20 +313,43 @@ print(json.dumps(dict(before=list(before.imports), after=list(raw.imports),
       root = pathlib.Path(directory)
       self.fixture(root)
       self.child(root, '''
-curry.import_('Mid329')
-curry.reload(curry.modules['Dep329'], text=%r)
+mid = curry.import_('Mid329')
+dep = curry.modules['Dep329']
+old_mid = getHandle(mid).icurry
+old_version = getattr(mid, '.version')
+assert curry.eval(mid.pick(True, True)).one() is True
+curry.reload(dep, text=%r)
+assert curry.modules['Mid329'] is mid
+assert getattr(mid, '.version') is not old_version
+assert getHandle(mid).icurry is not old_mid
+recorded = dict(getHandle(mid).icurry._loaded_generation.imports)['Dep329']
+assert recorded is getHandle(dep).icurry._loaded_generation
+assert curry.eval(mid.pick(True, True)).one() is True
 assert not pathlib.Path(image.filename(str(source))).exists()
 top = curry.import_(source)
 raw = getHandle(top).icurry
 assert pathlib.Path(raw._loaded_generation.image) == pathlib.Path(image.filename(str(source)))
-# Mid still holds its old Dep generation (#326). Do not fix that here.
+# Reload rebuilds Mid (#326), so specialization uses the new Dep generation.
 value = curry.eval(top.chooseTop(top.makeTop)).one()
-assert value is False, (
-    "Expected the stale first-session result of #326; "
-    "if #326 is fixed, update this setup assertion. Got %%r" %% value)
+assert value is True, value
+assert 'Dep329' not in _loadcurry.loadicurry(raw.filename).imports
+header = image.read(raw._loaded_generation.image)
+assert header['imports']['Dep329'] == image.generation_digest(recorded)
 ''' % SECOND)
       self.child(root, '''
+# The public image was specialized against the text replacement. This
+# process loads the original Dep source, so that image must be rebuilt.
+public_image = pathlib.Path(image.filename(str(source)))
+before = image.read(str(public_image))
+assert 'Dep329' in before['imports'], before
 top = curry.import_(source)
+raw = getHandle(top).icurry
+assert pathlib.Path(raw._loaded_generation.image) == public_image
+assert any(emitted.fullname == 'Top329' for owner, emitted in emitted_modules)
+after = image.read(str(public_image))
+dep = getHandle(curry.modules['Dep329']).icurry._loaded_generation
+assert after['imports']['Dep329'] == image.generation_digest(dep)
+assert after['imports']['Dep329'] != before['imports']['Dep329']
 assert curry.eval(top.chooseTop(top.makeTop)).one() is True
 ''')
 

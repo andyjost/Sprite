@@ -5,6 +5,30 @@ Release Notes
 Unreleased
 ==========
 
+Reload now rebuilds loaded direct and indirect importers in import order,
+including modules added with ``:add`` in the REPL, so calls using new values
+see matching code. Held module objects keep their identity. Earlier terms of
+the rebuilt modules and parsed expressions over them become stale. File
+importers are read again; text importers use their retained text. Reload
+takes the time to rebuild all loaded importers; with the C++ tier of the JIT
+it also cancels that tier's work and arms it again, which adds time even
+without loaded importers (#326).
+
+A reload is refused before anything changes, with a named error, when an
+importer no longer passes the front end, when the new sources form a cycle
+or need an importer before the reloaded module, when a module that the
+runtime implements is the target or an importer, when a source is missing or
+changes while it is read, or when the loaded modules change during each of
+four checks. Each refusal leaves the session as it was. After a refusal for
+the order or for a runtime module, reset the interpreter and import again;
+after one for a changing source or changing modules, retry (#326).
+
+A kept ``curry.info`` record follows its module after a successful reload.
+Reads of its ``name``, ``file``, ``symbols`` and ``types`` now raise
+``StaleError`` while the module is being reloaded, when a reload completes
+during the read, and after a reset, as a new ``curry.info`` call does
+(#326).
+
 A reload that fails after retirement but before complete publication now
 attempts to reset the interpreter. On success, held modules, terms and
 searches become stale, and ``LoadError`` says to import or compile every

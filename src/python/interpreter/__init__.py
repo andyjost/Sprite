@@ -83,6 +83,7 @@ class Interpreter(object):
     self._module_view = contextvars.ContextVar('sprite_module_view', default=None)
     self._path_view = contextvars.ContextVar('sprite_path_view', default=None)
     self._state_lock = _SpriteRLock()
+    self._expression_pending = {}
     self._path = list(config.currypath(reset=True))
     # The steps and forks of the evaluations of this interpreter; see stats.
     self._evaluation_totals = _evaluator.EvaluationTotals()
@@ -185,13 +186,14 @@ class Interpreter(object):
     from ..backends.cxx import llvmjit
     if getattr(self, '_its', None) is not None:
       llvmjit.invalidate(self._its)
-    self._session = object()
+    with self._state_lock:
+      self._session = object()
+      self._expression_modules = [] # see compile.py
+      self._conversion_symbols = None
     self.stdin = sys.stdin
     self.stdout = sys.stdout
     self.stderr = sys.stderr
     self.automodules = config.syslibs()
-    self._expression_modules = [] # see compile.py
-    self._conversion_symbols = None
     self._unlink_modules()
     prelude = self.modules.pop('Prelude', None)
     if prelude is not None:
