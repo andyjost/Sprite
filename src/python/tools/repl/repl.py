@@ -2,7 +2,7 @@ from ..evaluation import report_error
 from . import commands
 from . import options
 from .resolve import resolve
-import importlib, os, sys
+import importlib, sys
 curry = importlib.import_module(__package__[:__package__.find('.')])
 
 __all__ = ['REPL']
@@ -44,6 +44,7 @@ class REPL(object):
     self.loaded = None
     self.loaded_name = None
     self.loaded_source = None
+    self.loaded_target = None
     self.action = kwds.pop('action', cls.defaultaction)
     self.options = options.Options(self)
     return self
@@ -115,7 +116,7 @@ class REPL(object):
     else:
       commands.eval(self.command, self)
 
-  def set_flags(self, **flags):
+  def set_flags(self, *, _loading=False, **flags):
     """Reset with validated flags, then import the session's module again."""
     from ...interpreter.flags import get_default_flags, getflags
     defaults = dict(get_default_flags(), **getflags())
@@ -133,14 +134,11 @@ class REPL(object):
       curry.reset(**settings)
       reset_done = True
       self.options.values.update(curry.flags)
-      self.options.values.update(flags)
-      if self.loaded_source is not None and not os.path.isfile(self.loaded_source):
-        raise curry.ModuleLookupError(
-            'source file for %r is missing; searched curry.path' % self.loaded_name)
-      module = curry.import_(self.loaded_name or 'Prelude')
-      added = [curry.import_(name) for name in self.added_names]
+      module, _ = commands.load_program(
+          'Prelude' if _loading else self.loaded_target or 'Prelude')
+      added = [] if _loading else [curry.import_(name) for name in self.added_names]
       self.module, self.added = module, added
-      self.reload_pending = False
+      self.reload_pending = _loading and self.loaded is not None
     except (Exception, KeyboardInterrupt) as failure:
       self.reload_pending = self.loaded is not None
       # An ordinary load error already has a new session with a Prelude.
@@ -153,7 +151,6 @@ class REPL(object):
           if needs_reset:
             curry.reset(**settings)
           self.options.values.update(curry.flags)
-          self.options.values.update(flags)
           self.module = curry.import_('Prelude')
           break
         except KeyboardInterrupt as error:
@@ -161,10 +158,23 @@ class REPL(object):
           # a load error. Report the interrupt once the prompt is usable.
           interrupted = error
           needs_reset = True
+        except Exception as recovery:
+          # reset can fail after establishing Prelude. Use only the current
+          # registry, never a module from the discarded session.
+          self.module = curry.modules.get('Prelude')
+          if self.module is not None:
+            try:
+              curry.info(self.module)
+            except Exception:
+              self.module = None
+          recovery.add_note('while recovering from %s: %s' %
+              (type(failure).__name__, failure))
+          raise
       if interrupted is not None:
         raise interrupted
       raise
     finally:
+      self.options.values.update(curry.flags)
       curry.program_name = program_name
       curry.program_arguments = program_arguments
 

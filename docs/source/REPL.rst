@@ -115,11 +115,12 @@ strings.
 
 ``:reload``
     Starts a new session and loads the program and ordered ``:add`` scope
-    again, reading every edited module, including imports. Keeps the prompt,
-    flags, path, program name, arguments and REPL options. After a load error,
-    the prompt is at Prelude with empty scope; the old program does not answer.
-    The program and ``:add`` names stay remembered for the next ``:reload``.
-    Under ``interpret:off`` it is refused; use ``:set interpret new``.
+    again, as ``:load`` was given the program, reading edited imports too.
+    Keeps the prompt, flags, path, program name, arguments and REPL options.
+    After a load error, the prompt is at Prelude with empty scope; the old
+    program does not answer. The program and ``:add`` names stay remembered
+    for the next ``:reload``. Under ``interpret:off`` it is refused; use
+    ``:set interpret new``.
 
 ``:eval EXPR``
     Compiles the expression, evaluates it and prints each value on a line
