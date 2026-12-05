@@ -54,7 +54,14 @@ class TestREPLReload(cytest.TestCase):
     path.write_text(text, encoding='ascii')
     # Wait for a real filesystem tick on coarse filesystems. Future source
     # times would make newly translated products immediately stale.
-    while before is not None and path.stat().st_mtime_ns <= before:
+    deadline = time.monotonic() + 30
+    while before is not None:
+      after = path.stat().st_mtime_ns
+      if after > before:
+        break
+      if time.monotonic() >= deadline:  # timing-ok: timestamp wait guard
+        self.fail('source modification time did not advance: '
+            'before=%r, after=%r' % (before, after))
       time.sleep(0.01)
       path.write_text(text, encoding='ascii')
 
@@ -285,6 +292,30 @@ class TestREPLReload(cytest.TestCase):
     self.assertEqual(self.ask('answer'), ['42'])
     self.command(':reload')
     self.assertEqual(self.ask('answer'), ['42'])
+
+  def test_source_free_relative_file_restart(self):
+    self.command(':load', 'Other')
+    (self.root / 'Other.curry').unlink()
+    second = self.root / 'second'
+    second.mkdir()
+    (second / 'Other.curry').write_text(
+        'module Other where\nanswer :: Int\nanswer = 99\n', encoding='ascii')
+    for restart in ((':reload',), (':set', 'checker', 'True')):
+      with self.subTest(restart=restart):
+        curry.reset(interpret='new', jit='off')
+        with contextlib.chdir(self.root):
+          self.command(':load', 'Other.curry')
+          self.assertEqual(self.ask('answer'), ['42'])
+        with contextlib.chdir(second):
+          self.command(*restart)
+          self.assertEqual(self.ask('answer'), ['42'])
+
+  def test_write_file_timestamp_deadline(self):
+    path = mock.Mock()
+    path.stat.return_value.st_mtime_ns = 10
+    with mock.patch.object(time, 'monotonic', side_effect=[0, 30]):
+      with self.assertRaisesRegex(AssertionError, 'before=10, after=10'):
+        self.write_file(path, 'unchanged timestamp')
 
   def test_deleted_file_with_products_matches_load(self):
     path = self.root / 'Rules.curry'

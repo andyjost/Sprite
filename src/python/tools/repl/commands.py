@@ -48,7 +48,10 @@ def load_program(arg):
   # A local basename is also a file selection. Keep its absolute path so
   # later changes of directory or search path cannot select another file.
   source = arg if arg.endswith(('.curry', '.lcurry')) else arg + '.curry'
-  target = os.path.abspath(source) if os.path.isfile(source) else arg
+  is_file = arg.endswith(('.curry', '.lcurry')) or os.sep in arg \
+      or bool(os.altsep and os.altsep in arg)
+  target = (os.path.abspath(source) if os.path.isfile(source) else
+      os.path.abspath(arg) if is_file else arg)
   if os.path.isfile(source):
     dirname = os.path.dirname(target)
     if dirname not in curry.path:
