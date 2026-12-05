@@ -242,8 +242,11 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # Recent jobs took 36 to 58 minutes on the shared runners (#287).
-    timeout-minutes: 90
+    # The entries take 45 to 53 minutes on the shared runners. The entry
+    # without the GIL runs the whole unit tier under the LLVM JIT and took
+    # 72.5 minutes (run 47442494107); its own limit keeps the margin of #287
+    # (#342).
+    timeout-minutes: ${{ matrix.timeout || 90 }}
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -254,7 +257,7 @@ jobs:
           - { python: '3.13', experimental: false }
           - { python: '3.14', experimental: false }
           - { python: '3.15', experimental: false }
-          - { python: '3.14t', experimental: false, llvm: true }
+          - { python: '3.14t', experimental: false, llvm: true, timeout: 120 }
     steps:
       - name: Disable the GIL on the free-threaded lane
         if: matrix.python == '3.14t'
