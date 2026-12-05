@@ -242,10 +242,9 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # The entries take 45 to 53 minutes on the shared runners. The entry
-    # without the GIL runs the whole unit tier under the LLVM JIT and took
-    # 72.5 minutes (run 47442494107); its own limit keeps the margin of #287
-    # (#342).
+    # The entries took 45 to 53 minutes in run 47442494107. The entry without
+    # the GIL has the LLVM JIT installed and took 72.5 minutes there; its own
+    # limit keeps the margin of #287 (#342).
     timeout-minutes: ${{ matrix.timeout || 90 }}
     continue-on-error: ${{ matrix.experimental }}
     strategy:
