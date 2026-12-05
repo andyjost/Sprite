@@ -14,7 +14,9 @@ def trap(fatal=False):
         f(*args, **kwds)
       except SystemExit:
         raise
-      except KeyboardInterrupt:
+      except KeyboardInterrupt as error:
+        for note in getattr(error, '__notes__', ()):
+          print(note, file=sys.stderr)
         if fatal:
           sys.exit(1)
       except BaseException as e:
@@ -88,7 +90,7 @@ class REPL(object):
   def read(self):
     '''Read user input.'''
     try:
-      line = input('%s> ' % self.module.__name__)
+      line = input('%s> ' % (self.module.__name__ if self.module is not None else ''))
     except EOFError:
       sys.exit(self.status)
     if not line:

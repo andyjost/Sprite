@@ -50,7 +50,29 @@ def cmdReload(repl):
     raise ValueError("':reload' takes no arguments")
   if repl.module is None:
     raise ValueError('No module loaded')
-  curry.reload(repl.module)
+  from ...objects.terms import check_module
+  try:
+    curry.reload(repl.module)
+  except BaseException:
+    try:
+      check_module(repl.module)
+    except curry.StaleError:
+      # Reset invalidated the whole expression scope. Keep the prompt usable
+      # even when reset itself failed before loading a new Prelude.
+      repl.module = None
+      repl.added = []
+      repl.loaded = repl.loaded_name = None
+      if 'Prelude' in curry.modules:
+        prelude = curry.modules['Prelude']
+        try:
+          check_module(prelude)
+        except curry.StaleError:
+          pass
+        else:
+          repl.module = prelude
+          repl.loaded = repl.loaded_name = 'Prelude'
+          curry.program_name = 'Prelude'
+    raise
 
 
 def cmdAdd(repl):

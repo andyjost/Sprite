@@ -5,7 +5,7 @@ from ..objects import CurryPackage
 from ..objects.handle import getHandle
 from ..objects.terms import check_live, check_module, ModuleInfo, Term
 from . import flags as flagmod
-import base64, os, re, shutil, sys, tempfile, weakref
+import base64, contextvars, os, re, shutil, sys, tempfile, weakref
 from collections.abc import Mapping
 from types import MappingProxyType
 
@@ -114,6 +114,12 @@ def wait(interp, module=None):
 
 
 def reset(interp, **flags):
+  _reset_session(interp, flags)
+  _reset_imports()
+
+
+def _reset_session(interp, flags, *, _completed=None):
+  """The session part of reset, also used inside a failed reload's gate."""
   settings = flagmod.get_default_flags() if flags else dict(interp.flags)
   if flags:
     settings['backend'] = interp.flags['backend']
@@ -121,6 +127,12 @@ def reset(interp, **flags):
   flagmod.check_flags(settings)
   interp._reset(flags=settings)
   interp._import_('Prelude')
+  if _completed is not None:
+    _completed[0] = interp._session
+
+
+def _reset_imports():
+  """Finish reset outside native_metadata, where Python imports may wait."""
   # Python owns publication of a hook result until exec_module completes.
   # Wait for each tracked name without holding the heap or a Sprite lock.
   from importlib._bootstrap import _get_module_lock
@@ -185,7 +197,23 @@ def reload(interp, module, *, text=None):
       toolchain.makecurry(plan, filename, currypath, is_sourcefile=True)
   wait(interp)
   from ..utility.locking import native_metadata
-  return native_metadata(_replace_module)(interp, module, source, text, imports)
+  entry_session = interp._session
+  reset_done = [entry_session]
+  try:
+    return native_metadata(_replace_module)(
+        interp, module, source, text, imports, _reset_done=reset_done)
+  except BaseException as error:
+    if reset_done[0] is not entry_session:
+      # The session is already reset in the replacement's hold. As in reset,
+      # Python import locks must be acquired only after releasing that hold.
+      _reset_imports()
+      message = ("cannot reload %r: its previous code was already retired when "
+          'the reload failed; the interpreter was reset; every module must be '
+          'imported or compiled again') % module.__name__
+      if isinstance(error, Exception):
+        raise exceptions.LoadError(message) from error
+      error.add_note(message)
+    raise
 
 
 def _check_reload_owner(interp, module):
@@ -193,7 +221,7 @@ def _check_reload_owner(interp, module):
     raise exceptions.StaleError('module %s belongs to another interpreter' % module.__name__)
 
 
-def _replace_module(interp, module, source, text, imports):
+def _replace_module(interp, module, source, text, imports, *, _reset_done=None):
   check_module(module)
   _check_reload_owner(interp, module)
   name = module.__name__
@@ -201,32 +229,45 @@ def _replace_module(interp, module, source, text, imports):
   from ..backends.cxx import llvmjit
   llvmjit.invalidate(interp._its)
   llvmjit.refresh(interp._its, name)
+  # Drop replacement-scoped bindings even if a helper's exit is interrupted.
+  # The caller's context remains selected for recovery and final clearing.
+  replacement_context = contextvars.copy_context()
+  try:
+    replacement_context.run(
+        _publish_replacement, interp, module, source, text, imports, old)
+  except BaseException:
+    # Retirement cannot be undone: a replacement may have reused its tables.
+    # Reset before releasing this hold, including failures within unlink.
+    _reset_session(interp, {}, _completed=_reset_done)
+    raise
+  # Readers can find the old interface after unlink's clear and before
+  # replacement. Retire those entries and any instance scans using them.
+  interp.sigtable.clear()
+  return module
+
+
+def _publish_replacement(interp, module, source, text, imports, old):
+  """Retire and publish in a context that cannot leak temporary bindings."""
+  name = module.__name__
   getHandle(module).unlink(interp, keep_package=True)
   interp.sigtable.clear()
-  try:
-    # Only the final module is published, after its wrappers/classes refer
-    # to the original Python module object (reload preserves its identity).
-    registry = interp.modules
-    with interp._private_modules():
-      fresh = import_(interp, source) if text is None else compile(interp, text, name=name, imports=imports)
-      dependencies = interp.modules.copy()
-    registry.update((key, value) for key, value in dependencies.items() if key != name)
-    metadata = getattr(fresh, '.info')
-    metadata._module = module
-    for symbol in metadata._symbols.values():
-      symbol.module = module
-    for datatype in metadata._types.values():
-      datatype.module = module
-    for symbol in getattr(fresh, '.symbols').values():
-      symbol._module = weakref.ref(module)
-    replacement = fresh.__dict__.copy()
-    replacement['.replacement'] = fresh # keep materializers' owner alive
-  except Exception:
-    module.__dict__.update(old)
-    if '.retired' not in old:
-      module.__dict__.pop('.retired', None)
-    interp.modules[name] = module
-    raise
+  # Only the final module is published, after its wrappers/classes refer
+  # to the original Python module object (reload preserves its identity).
+  registry = interp.modules
+  with interp._private_modules():
+    fresh = import_(interp, source) if text is None else compile(interp, text, name=name, imports=imports)
+    dependencies = interp.modules.copy()
+  registry.update((key, value) for key, value in dependencies.items() if key != name)
+  metadata = getattr(fresh, '.info')
+  metadata._module = module
+  for symbol in metadata._symbols.values():
+    symbol.module = module
+  for datatype in metadata._types.values():
+    datatype.module = module
+  for symbol in getattr(fresh, '.symbols').values():
+    symbol._module = weakref.ref(module)
+  replacement = fresh.__dict__.copy()
+  replacement['.replacement'] = fresh # keep materializers' owner alive
   # Never clear the module's mandatory metadata slots: concurrent checks
   # see an old/new complete view or a retired module, never absent fields.
   # Readers certify field pairs by .retired, so its marker must span every store.
@@ -239,10 +280,6 @@ def _replace_module(interp, module, source, text, imports):
   parent, _, local = name.rpartition('.')
   if parent:
     setattr(interp.modules[parent], local, module)
-  # Readers can find the old interface after unlink's clear and before
-  # replacement. Retire those entries and any instance scans using them.
-  interp.sigtable.clear()
-  return module
 
 
 def save(interp, module, path, *, main=None, program_arguments=False):
