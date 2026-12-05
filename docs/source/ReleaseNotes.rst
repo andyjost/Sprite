@@ -5,6 +5,20 @@ Release Notes
 Unreleased
 ==========
 
+Typed calls and literal conversions record the generations of their
+implicit instance dictionaries, including nested contexts. Late conversions
+record dictionaries as they materialize them; their holding terms raise
+``StaleError`` after a recorded module is reloaded. A conversion that has
+not selected from a module yet takes its current generation (#337).
+
+Arguments extracted from list and tuple terms now retain their parent's
+module generations and raise ``StaleError`` after a reload that makes the
+parent stale (#338).
+
+Metadata reads through a kept data-type record now raise ``StaleError``
+after its module is reloaded, including when the type or a constructor was
+removed. Its equality and hash remain stable (#348).
+
 Reload now rebuilds loaded direct and indirect importers in import order,
 including modules added with ``:add`` in the REPL, so calls using new values
 see matching code. Held module objects keep their identity. Earlier terms of
