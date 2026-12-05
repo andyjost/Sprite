@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+After a compiled module that was loaded from its object is rebuilt and
+reloaded, an import after a reset now runs the object on disk from compiled
+code, where it previously ran the first object loaded (#343).
+
 Typed calls and literal conversions record the generations of their
 implicit instance dictionaries, including nested contexts. Late conversions
 record dictionaries as they materialize them; their holding terms raise
