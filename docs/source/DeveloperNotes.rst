@@ -957,7 +957,16 @@ calls and reads of retained metadata records reject a module of the batch in
 progress with the reload ``StaleError``. Each record read checks liveness
 before and after reading and rejects a changed version; a retained record
 follows the same module object's current metadata after successful reload,
-and rejects it after reset. Each replacement unlinks its old generation
+and rejects it after reset. A kept data-type record belongs to one module
+generation: its metadata reads raise ``StaleError`` during and after reload
+or after reset, including a removed type. Reads check liveness before and
+after and reject a changed version; equality and hash keep descriptor
+identity. Typed construction records the generations of implicit
+instance dictionaries, including their contexts and the dictionaries that late
+conversions materialize; a term holding such a conversion is stale after a
+recorded module is reloaded. A conversion that has not selected from a module
+yet takes its current generation.
+Each replacement unlinks its old generation
 and imports privately; later importers bind to private fresh objects of the
 final generations. Only additions to that private view are published beside
 the affected modules, whose Python objects keep their identity. Earlier terms

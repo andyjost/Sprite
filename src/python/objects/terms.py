@@ -80,20 +80,40 @@ class Symbol:
     return '<Symbol %s :: %s>' % (self.fullname, self.signature)
 
 class DataType:
-  '''The metadata of a data type in a module.'''
+  '''The metadata of a data type in one module generation.'''
   def __init__(self, datatype, module):
     self._datatype = datatype
-    self.module = module
+    self._module = module
+    self._version = getattr(module, '.version')
 
-  name = property(lambda self: self._datatype.name)
-  fullname = property(lambda self: self._datatype.fullname)
-  constructors = property(lambda self: tuple(
-      getattr(self.module, '.info').symbols[c.name]
-        for c in self._datatype.constructors
-    ))
+  def _read(self, read):
+    module, version = self._module, self._version
+    def check():
+      check_module(module)
+      if getattr(module, '.version') is not version:
+        name = module.__name__
+        raise StaleError('the data type %s was held before curry.reload(%s); '
+            'build it again from %s' % (self._datatype.fullname, name, name))
+    check()
+    try:
+      return read(self._datatype)
+    finally:
+      # Also reject a read that raised while reload replaced its metadata.
+      check()
+
+  name = property(lambda self: self._read(lambda datatype: datatype.name))
+  fullname = property(lambda self: self._read(lambda datatype: datatype.fullname))
+  module = property(lambda self: self._read(lambda datatype: self._module),
+      lambda self, value: setattr(self, '_module', value))
+  constructors = property(lambda self: self._read(lambda datatype: tuple(
+      getattr(self._module, '.info').symbols[c.name]
+        for c in datatype.constructors
+    )))
+  cls = property(lambda self: self._read(lambda datatype: self._cls),
+      lambda self, value: setattr(self, '_cls', value))
 
   def __getattr__(self, name):
-    return getattr(self._datatype, name)
+    return self._read(lambda datatype: getattr(datatype, name))
 
   def __eq__(self, other):
     if isinstance(other, DataType):
@@ -188,6 +208,8 @@ class IteratorSource:
     self.source = source
     self.items = []
     self.done = False
+    self.record = None
+    self._lock = _SpriteRLock()
 
   def __iter__(self):
     index = 0
@@ -239,6 +261,7 @@ class Term:
     self._args = tuple(args)
     self._annotation = annotation
     self._dependencies = dependencies(form)
+    self._dictionary_records = dictionary_records(form)
     self._held_vars = tuple(dict.fromkeys(v for v in walk_forms(form) if isinstance(v, Var)))
     self._free_vars = named_vars(form)
     self._has_refs = has_refs(form)
@@ -316,6 +339,7 @@ class Term:
       problem.solve()
     except DefaultingError:
       # The table applies at evaluation; the term keeps its constraints.
+      b.record_predicates(problem)
       self._node = b.raw_build(form)
       self._defaulted = None
     else:
@@ -324,6 +348,10 @@ class Term:
       self._typeexpr = problem.typeexpr
       self._defaulted = unqualify(builder.show_type(self._typeexpr))
       builder.record_of(interp).put(self._node, problem.scheme, self._typeexpr)
+    self._dictionary_records = tuple(dict.fromkeys((*self._dictionary_records,
+        *b._dictionary_records)))
+    self._dependencies = tuple(dict.fromkeys(
+        (*self._dependencies, *b.dependencies.values())))
     self._reused_nodes = not b._specialized
     if isinstance(form, CurryNodeInfo) and annotation is None:
       # The raw-expression door exposes the unapplied symbol. Keep its
@@ -377,6 +405,7 @@ class Term:
   @property
   @entry
   def args(self):
+    check_term(self)
     if self.symbol is not None:
       return tuple(a if isinstance(a, Term) else Term(self._interp, a) for a in self._args)
     from .. import inspect
@@ -390,6 +419,8 @@ class Term:
     result = object.__new__(Term)
     result._interp = self._interp
     result._session = self._session
+    result._dependencies = getattr(self, '_dependencies', ())
+    result._dictionary_records = getattr(self, '_dictionary_records', ())
     result._node = node
     result._form = node
     result.symbol = None
@@ -935,6 +966,40 @@ def check_term(value):
       name = module.__name__
       raise StaleError('the term of module %s was built before curry.reload(%s); build it again from %s'
           % (name, name, name))
+
+  for record in getattr(value, '_dictionary_records', ()):
+    record.check()
+
+
+def dictionary_records(root):
+  """The live records held by forms, including deferred iterator sources."""
+  found = {}
+  for value in walk_forms(root):
+    if isinstance(value, Term):
+      for record in getattr(value, '_dictionary_records', ()):
+        found[id(record)] = record
+    elif isinstance(value, IteratorSource):
+      with value._lock:
+        record = value.record
+      if record is not None:
+        found[id(record)] = record
+  return tuple(found.values())
+
+
+def _read_generation(module, read):
+  """Read a value and its owner token, rejecting a read spanning reload."""
+  version = getattr(module, '.version')
+  def check():
+    check_module(module)
+    if getattr(module, '.version') is not version:
+      name = module.__name__
+      raise StaleError('module %s was held before curry.reload(%s); '
+          'build it again from %s' % (name, name, name))
+  check()
+  try:
+    return read(version)
+  finally:
+    check()
 
 
 def dependencies(root):
