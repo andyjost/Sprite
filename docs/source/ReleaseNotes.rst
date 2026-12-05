@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+After a compiled module is rebuilt and reloaded, an import after a reset
+now runs the object on disk from compiled code, where it previously ran
+the first object loaded (#343).
+
 A compiled module waiting for the loader gate no longer binds to an old
 version of a dependency that was reloaded meanwhile. The load checks its
 imports again. Changed saved dependencies use the source-import fallback

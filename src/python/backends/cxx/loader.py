@@ -11,6 +11,7 @@ import hashlib, logging, os, sys
 
 logger = logging.getLogger(__name__)
 _objects = {}
+_ordinary_objects = {} # real path -> digest of the first ordinary open
 
 __all__ = ['load_module', 'needed_modules', 'read_dynamic', 'source_file']
 
@@ -308,6 +309,8 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
   loaded = _objects.get(name)
   unchanged = loaded is not None and os.path.realpath(loaded[0]) == os.path.realpath(sofile) \
       and loaded[1] == digest
+  if unchanged and _ordinary_objects.get(os.path.realpath(sofile), digest) != digest:
+    unchanged = False
   replace = previous is not None and module is None \
       and (from_plan or fresh) and not unchanged
   if name is not None and not replace:
@@ -340,6 +343,7 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
     tiered._refresh(name, interp)
   else:
     shlib = curryrt.SharedCurryModule(sofile, interp._its)
+    _ordinary_objects.setdefault(os.path.realpath(sofile), digest)
   # The runtime keeps one registry entry per module name for as long as a
   # library of that name is loaded, and a second library joins the entry of
   # the first.  _check_before_open refused such a file before the open; this
