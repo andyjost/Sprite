@@ -85,7 +85,8 @@ with tempfile.TemporaryDirectory() as directory:
       requests[index].set()
       assert replies[index].wait(60), 'reload did not finish'
     elif route in ('inside_gate', 'after_binding'):
-      assert ready.wait(60), 'replacement did not finish preflight'
+      if not bound.is_set():
+        assert ready.wait(60), 'replacement did not finish preflight'
       result = attach(owner, filename, path, header)
       return result
     else:
@@ -93,7 +94,8 @@ with tempfile.TemporaryDirectory() as directory:
     return attach(owner, filename, path, header)
 
   def loading(owner, path, header, **kwds):
-    if json.loads(header)['name'] == 'Reader323' and route in ('inside_gate', 'after_binding'):
+    if (json.loads(header)['name'] == 'Reader323'
+        and route in ('inside_gate', 'after_binding') and not bound.is_set()):
       # This hook is after the witness check and before native binding.
       order.append('check')
       waits = native._test_heap_waits()
@@ -158,32 +160,19 @@ with tempfile.TemporaryDirectory() as directory:
     value = curry.eval(module.choose(module.make)).one()
     assert value is True, ('choose make', value, route)
     if route in ('after_binding', 'after_publication', 'inside_gate'):
+      assert module is initial_module[0], 'reload changed the module object'
       raw = getHandle(module).icurry
-      gen = raw._loaded_generation
-      recorded = dict(gen.imports)['Dep323']
-      assert recorded is old._loaded_generation, 'consumer recorded the new dependency'
-      assert image.read(gen.image)['imports']['Dep323'] == image.generation_digest(recorded)
+      recorded = dict(raw._loaded_generation.imports)['Dep323']
+      assert raw is not initial_raw[0]
+      assert recorded is getHandle(dep).icurry._loaded_generation
+      assert sorted(publications) == ['Dep323', 'Reader323'], publications
+      assert curry.eval(module.choose(dep.Red)).one() is True
       if route == 'inside_gate':
-        assert order == ['check', 'binding', 'replacement'], order
+        assert order[:2] == ['check', 'binding'], order
+        assert all(item == 'replacement' for item in order[2:]), order
       else:
-        import hashlib
-        make = rt.icurry_bytecode(raw.functions['make'].metadata['cxx.material'])
-        choose = rt.icurry_bytecode(raw.functions['choose'].metadata['cxx.material'])
-        print(json.dumps(dict(
-            old_dependency=recorded is old._loaded_generation,
-            make_old_red=make['consts'] == [old_red],
-            make_code=make['code'], choose_code=choose['code'],
-            imports=list(raw.imports), aliases=dict(raw.aliases),
-            metadata=str(raw.metadata),
-            symbols=sorted(getHandle(module).symbols),
-            types=sorted(getHandle(module).types),
-            classes=sorted(getattr(module, '.info')._classes),
-            source_stamp=getHandle(module).source_mtime == os.stat(raw.filename).st_mtime_ns,
-            texts={k: hashlib.sha256(v).hexdigest() for k, v in gen.texts.items()},
-            dep_texts={k: hashlib.sha256(v).hexdigest() for k, v in recorded.texts.items()},
-            image=gen.product_digest('image'), value=value,
-            work_valid=all(rt.icurry_work(f.metadata['cxx.material']).valid
-                for f in raw.functions.values())), sort_keys=True))
+        print(json.dumps(dict(initial=initial_state[0],
+            current=describe(module, getHandle(dep).icurry)), sort_keys=True))
 
   def replace():
     if route == 'exhausted':
@@ -202,6 +191,52 @@ with tempfile.TemporaryDirectory() as directory:
       assert getHandle(dep).icurry is not old
     finally:
       changed.set()
+
+  # Record the first complete attachment while its publication still holds
+  # the gate. Reload can then replace it without erasing #323's witness.
+  from curry.interpreter.import_ import _ImportTransaction
+  initial_module, initial_raw, initial_state, publications = [], [], [], []
+  transaction_publish = _ImportTransaction.publish
+  publish_replacement = session._publish_replacement
+  def describe(module, dependency):
+    import hashlib
+    raw = getHandle(module).icurry
+    gen = raw._loaded_generation
+    recorded = dict(gen.imports)['Dep323']
+    assert recorded is dependency._loaded_generation
+    assert image.read(gen.image)['imports']['Dep323'] == image.generation_digest(recorded)
+    make = rt.icurry_bytecode(raw.functions['make'].metadata['cxx.material'])
+    choose = rt.icurry_bytecode(raw.functions['choose'].metadata['cxx.material'])
+    # Constants are compared with the current named Red below, independent
+    # of pointer addresses or constructor ordering in the two processes.
+    named_red = rt.icurry_address(getHandle(dep).symbols['Red'].info)
+    return dict(current_dependency=recorded is dependency._loaded_generation,
+        make_red=make['consts'] == [named_red],
+        make_code=make['code'], choose_code=choose['code'],
+        imports=list(raw.imports), aliases=dict(raw.aliases),
+        metadata=str(raw.metadata).replace(
+            raw.metadata.get('all.tmpd', '<no temporary directory>'), '<temporary>'),
+        symbols=sorted(getHandle(module).symbols),
+        types=sorted(getHandle(module).types),
+        classes=sorted(getattr(module, '.info')._classes),
+        source_stamp=getHandle(module).source_mtime == source.stat().st_mtime_ns,
+        texts={k: hashlib.sha256(v).hexdigest() for k, v in gen.texts.items()},
+        dep_texts={k: hashlib.sha256(v).hexdigest() for k, v in recorded.texts.items()},
+        image=gen.product_digest('image'),
+        work_valid=all(rt.icurry_work(f.metadata['cxx.material']).valid
+            for f in raw.functions.values()))
+  def publishing(transaction, mapping, key, value):
+    if (key == 'Reader323' and transaction.enclosing is None and not initial_module
+        and route in ('inside_gate', 'after_binding', 'after_publication')):
+      initial_module.append(value)
+      initial_raw.append(getHandle(value).icurry)
+      initial_state.append(describe(value, old))
+      assert initial_state[0]['make_red']
+    return transaction_publish(transaction, mapping, key, value)
+  def replacing_one(owner, module, *args, **kwds):
+    result = publish_replacement(owner, module, *args, **kwds)
+    publications.append(module.__name__)
+    return result
 
   original_mode = productdir.stat().st_mode & 0o7777
   try:
@@ -222,6 +257,8 @@ with tempfile.TemporaryDirectory() as directory:
       stack.enter_context(mock.patch.object(rt, 'load_image', loading))
       stack.enter_context(mock.patch.object(session, '_replace_module', replacing))
       stack.enter_context(mock.patch.object(locking, 'native_metadata', replacement_gate))
+      stack.enter_context(mock.patch.object(_ImportTransaction, 'publish', publishing))
+      stack.enter_context(mock.patch.object(session, '_publish_replacement', replacing_one))
       together(build, replace)
   finally:
     if route == 'readonly':
@@ -289,12 +326,22 @@ with tempfile.TemporaryDirectory() as directory:
     assert retained.inputs['Dep323'] is getHandle(dep).icurry
     assert image.attach(interp, str(source), retained_path, retained).fullname == 'Reader323'
     curry.reload(dep, text='module Dep323 where\ndata Color = Blue | Red\n')
-    try:
-      image.ensure(interp, icyfile, [directory], importing=True)
-    except curry.CompileError as exc:
-      assert 'Dep323' in str(exc), str(exc)
-    else:
-      raise AssertionError('reconstructed a witness for a changed generation')
+    current = getHandle(module).icurry
+    path, fresh = image.ensure(interp, icyfile, [directory], importing=True)
+    assert fresh.inputs['Dep323'] is getHandle(dep).icurry
+    assert current is not raw
+    from curry.backends.cxx import curryrtbindings as rt
+    from curry.utility.locking import native_metadata
+    with mock.patch.object(rt, 'load_image', wraps=rt.load_image) as binding:
+      try:
+        native_metadata(image._bind)(interp, retained_path, retained)
+      except curry.CompileError as exc:
+        assert 'Dep323' in str(exc), str(exc)
+      else:
+        raise AssertionError('accepted a retained receipt of the old dependency')
+    assert binding.call_count == 0
+    assert getHandle(module).icurry is current
+    assert curry.eval(module.choose(dep.Red)).one() is True
   elif route == 'witness_without_generation':
     module = curry.import_(source)
     raw = getHandle(module).icurry

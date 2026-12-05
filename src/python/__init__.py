@@ -247,6 +247,15 @@ def typeof(value, *, defaulted=False):
 def reload(module, *, text=None):
   """Reload a module, dropping its interpreter's queued and posted hot work.
 
+  A successful reload rebuilds loaded direct and indirect importers in
+  import order, taking their rebuild time, preserving their module objects,
+  and staling their earlier terms.
+  An order that cannot be certified with the target first raises LoadError;
+  reset the interpreter and import again.
+  A reserved runtime target or importer raises LoadError before retirement;
+  reset the interpreter and import again.
+  If the registry changes during each of four checks, reload raises
+  LoadError; retry after imports and reloads have finished.
   Still-loaded interpreted functions become hot again after the threshold's
   count of calls. A module belonging to another interpreter is refused.
   A failure during replacement after retirement attempts a session reset;

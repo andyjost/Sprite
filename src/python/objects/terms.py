@@ -119,10 +119,30 @@ class ModuleInfo:
     self._terms = {}
     self._cache_lock = _SpriteRLock()
 
-  name = property(lambda self: self._module.__name__)
+  def _read(self, read, *, cached=False):
+    # A record follows its module object across successful reloads. Check
+    # around the read too: retirement can begin after curry.info returned,
+    # and a whole replacement can finish before the second liveness check.
+    module = self._module
+    version = getattr(module, '.version')
+    check_module(module)
+    current = getattr(module, '.info')
+    if cached:
+      with current._cache_lock:
+        result = read(current)
+    else:
+      result = read(current)
+    check_module(module)
+    if getattr(module, '.version') is not version:
+      name = module.__name__
+      raise StaleError('module %s was held before curry.reload(%s); build it again from %s'
+          % (name, name, name))
+    return result
 
-  @property
-  def file(self):
+  name = property(lambda self: self._read(lambda current: current._module.__name__))
+  file = property(lambda self: self._read(ModuleInfo._file))
+
+  def _file(self):
     source = getattr(self._module, '.source_file', None)
     if source is not None:
       return source
@@ -132,8 +152,7 @@ class ModuleInfo:
   @property
   @entry
   def symbols(self):
-    with self._cache_lock:
-      return self._symbol_cache()
+    return self._read(ModuleInfo._symbol_cache, cached=True)
 
   def _symbol_cache(self):
     for name, info in getattr(self._module, '.symbols').items():
@@ -145,8 +164,7 @@ class ModuleInfo:
   @property
   @entry
   def types(self):
-    with self._cache_lock:
-      return self._type_cache()
+    return self._read(ModuleInfo._type_cache, cached=True)
 
   def _type_cache(self):
     for name, datatype in getattr(self._module, '.types').items():

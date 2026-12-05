@@ -93,6 +93,8 @@ ready, bound, waiting, changed = [threading.Event() for _ in range(4)]
 bind, attach = image._bind, image.attach
 decorate, replace = locking.native_metadata, session._replace_module
 queued = []
+attachments = []
+initial = []
 enqueue = llvmjit.enqueue
 with tempfile.TemporaryDirectory() as directory:
   root = pathlib.Path(directory)
@@ -107,12 +109,14 @@ with tempfile.TemporaryDirectory() as directory:
     replacement = 'module Other327 where\nvalue :: Bool\nvalue = False\n'
   def prepared(owner, filename, path, header):
     result = attach(owner, filename, path, header)
-    if header['name'] == 'Reader323':
+    if header['name'] == 'Reader323' and not bound.is_set():
       assert ready.wait(60), 'reload did not finish preflight'
     return result
   def binding(owner, path, header, **kwds):
     result = bind(owner, path, header, **kwds)
     if header['name'] == 'Reader323':
+      attachments.append(result)
+    if header['name'] == 'Reader323' and not bound.is_set():
       count = native._test_heap_waits()
       bound.set()
       assert waiting.wait(60), 'reload did not approach the gate'
@@ -135,20 +139,37 @@ with tempfile.TemporaryDirectory() as directory:
     return acquire
   def enqueuing(info, name):
     if name.startswith('Reader323.'):
-      queued.append(name)
+      queued.append((len(attachments), name, rt.icurry_work(info)))
     return enqueue(info, name)
   def importing():
     module = curry.import_(source)
     assert changed.wait(60), 'reload did not complete'
     assert all(rt.icurry_is_jit(getHandle(module).symbols[name].info)
         for name in ('choose', 'make')), 'eager code missing before evaluation'
-    assert sorted(queued) == ['Reader323.choose', 'Reader323.make'], queued
+    assert len(initial) == 1 and initial[0][1], 'initial eager code missing at publication'
+    assert len(attachments) == (1 if unrelated else 2), len(attachments)
+    for index in range(1, len(attachments) + 1):
+      assert sorted(name for batch, name, ticket in queued if batch == index) == [
+          'Reader323.choose', 'Reader323.make'], queued
+    assert all(not ticket.valid for batch, name, ticket in queued if batch == 1)
+    if not unrelated:
+      assert getHandle(module).icurry is not initial[0][0]
+      assert curry.eval(module.choose(curry.modules['Dep323'].Red)).one() is True
     assert curry.eval(module.choose(module.make)).one() is True
   def reloading():
     curry.reload(dep, text=replacement)
     assert 'Reader323' in interp.modules, 'reload entered before publication'
     changed.set()
-  with mock.patch.object(image, 'attach', prepared), \
+  from curry.interpreter.import_ import _ImportTransaction
+  publication = _ImportTransaction.publish
+  def publishing(transaction, mapping, key, value):
+    if key == 'Reader323' and transaction.enclosing is None and not initial:
+      initial.append((getHandle(value).icurry, all(
+          rt.icurry_is_jit(getHandle(value).symbols[name].info)
+          for name in ('choose', 'make'))))
+    return publication(transaction, mapping, key, value)
+  with mock.patch.object(_ImportTransaction, 'publish', publishing), \
+       mock.patch.object(image, 'attach', prepared), \
        mock.patch.object(image, '_bind', binding), \
        mock.patch.object(locking, 'native_metadata', metadata), \
        mock.patch.object(llvmjit, 'enqueue', enqueuing):

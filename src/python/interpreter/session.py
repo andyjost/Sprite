@@ -6,6 +6,7 @@ from ..objects.handle import getHandle
 from ..objects.terms import check_live, check_module, ModuleInfo, Term
 from . import flags as flagmod
 import base64, contextvars, os, re, shutil, sys, tempfile, weakref
+from dataclasses import dataclass
 from collections.abc import Mapping
 from types import MappingProxyType
 
@@ -99,6 +100,7 @@ def compile(interp, source, *, name=None, imports=()):
   imports = tuple(imports)
   module = interp._compile(source, imports=imports, modulename=name)
   setattr(module, '.compile_imports', imports)
+  setattr(module, '.compile_source', source)
   return module
 
 
@@ -170,38 +172,22 @@ def reload(interp, module, *, text=None):
     raise exceptions.LoadError(
         "cannot reload %r on backend 'cxx'; use curry.reset(interpret='new') "
         'or a new process' % source)
-  imports = getattr(module, '.compile_imports', ())
-  from .compile import _module_source, getImportSpecForExpr
-  from .. import toolchain
-  from ..toolchain import plans
-  stmts, currypath = getImportSpecForExpr(interp, imports)
-  if text is None:
-    try:
-      replacement = _source_text(source)
-    except OSError as error:
-      raise exceptions.LoadError('cannot reload %r on backend %r: %s' %
-          (source, interp.flags['backend'], error)) from None
-    currypath.insert(0, os.path.dirname(os.path.abspath(source)))
-  else:
-    replacement = text
-  replacement = _module_source(replacement, module.__name__, stmts)
-  # A frontend refusal must not retire the still usable runtime tables.
-  with tempfile.TemporaryDirectory(prefix='sprite-reload-') as work:
-    filename = os.path.join(work, module.__name__.replace('.', os.sep) + '.curry')
-    os.makedirs(os.path.dirname(filename), exist_ok=True)
-    with open(filename, 'w', encoding='utf-8') as stream:
-      stream.write(replacement)
-    with interp._private_modules():
-      interp.modules.pop(module.__name__, None)
-      plan = plans.makeplan(interp, flags=plans.MAKE_ICURRY)
-      toolchain.makecurry(plan, filename, currypath, is_sourcefile=True)
-  wait(interp)
   from ..utility.locking import native_metadata
   entry_session = interp._session
   reset_done = [entry_session]
   try:
-    return native_metadata(_replace_module)(
-        interp, module, source, text, imports, _reset_done=reset_done)
+    for attempt in range(4):
+      snapshot, modules = native_metadata(_reload_modules)(interp, module)
+      prepared = _preflight_reload(interp, modules, source, text)
+      wait(interp)
+      result = native_metadata(_replace_module)(
+          interp, module, source, text, getattr(module, '.compile_imports', ()),
+          _reset_done=reset_done, _prepared=(snapshot, prepared))
+      if result is not None:
+        return result
+    raise exceptions.LoadError(
+        "cannot reload %r: loaded modules changed during four checks; "
+        'retry the reload when imports and reloads have finished' % module.__name__)
   except BaseException as error:
     if reset_done[0] is not entry_session:
       # The session is already reset in the replacement's hold. As in reset,
@@ -216,25 +202,292 @@ def reload(interp, module, *, text=None):
     raise
 
 
+def _module_imports(module):
+  raw = getHandle(module).icurry
+  generation = getattr(raw, '_loaded_generation', None)
+  return tuple(name for name, _ in generation.imports) if generation else raw.imports
+
+
+def _reload_snapshot(interp):
+  # Preflight's interface view scans every loaded generation, including
+  # unrelated modules. Keep all of them in the certificate, without walking
+  # the reverse closure again at the final check.
+  with interp._state_lock:
+    return {name: (item, getattr(item, '.version'))
+        for name, item in interp.modules.copy().items()
+        if not isinstance(item, CurryPackage)
+        and name not in interp._expression_pending
+        and not getattr(item, '.expression', False)}
+
+
+def _reload_modules(interp, module):
+  """Snapshot this registry and order its reverse dependency closure."""
+  check_module(module)
+  _check_reload_owner(interp, module)
+  snapshot = _reload_snapshot(interp)
+  registry = {name: item for name, (item, _) in snapshot.items()}
+  imports = {name: _module_imports(item) for name, item in registry.items()}
+  users = {}
+  for name, dependencies in imports.items():
+    for dependency in dependencies:
+      users.setdefault(dependency, []).append(name)
+  affected = {module.__name__}
+  pending = [module.__name__]
+  while pending:
+    for name in users.get(pending.pop(), ()):
+      if name not in affected:
+        affected.add(name)
+        pending.append(name)
+  ordered, seen = [], set()
+  def visit(name):
+    if name in seen:
+      return
+    seen.add(name)
+    for dependency in imports[name]:
+      if dependency in affected:
+        visit(dependency)
+    ordered.append(registry[name])
+  for name in sorted(affected):
+    visit(name)
+  # Select the target by identity, independent of traversal position.
+  return snapshot, [module] + [item for item in ordered if item is not module]
+
+
+@dataclass
+class _ReloadSource:
+  module: object
+  origin: object
+  body: str
+  imports: tuple
+  path: list
+  statements: list
+  stamp: object
+
+
+def _reload_order(target, entries, dependencies):
+  by_name = {entry.module.__name__: entry for entry in entries}
+  ordered, active, seen = [], [], set()
+  def visit(name):
+    if name in active:
+      raise exceptions.LoadError(
+          "cannot reload %r with %r: cyclic dependency; "
+          'reset the interpreter and import again' % (active[-1], name))
+    if name in seen:
+      return
+    active.append(name)
+    for dependency in dependencies[name]:
+      if active[0] == target and dependency in by_name and dependency != target:
+        raise exceptions.LoadError(
+            "cannot reload %r before %r: the new dependency order requires "
+            'its importer first; reset the interpreter and import again'
+            % (target, dependency))
+      visit(dependency)
+    active.pop()
+    seen.add(name)
+    if name in by_name:
+      ordered.append(by_name[name])
+  visit(target)
+  for entry in entries:
+    visit(entry.module.__name__)
+  return ordered
+
+
+def _preflight_reload(interp, modules, source, text):
+  """Translate all replacement sources without attaching or retiring code."""
+  from .compile import _module_source, getImportSpecForExpr
+  from .. import cache, toolchain
+  from ..toolchain import plans, _findcurry, _frontend
+  from ..utility import filesys
+  reserved = _findcurry.reserved_module_names()
+  for current in modules:
+    if current.__name__ in reserved:
+      raise exceptions.LoadError(
+          "cannot rebuild runtime module %r during reload; "
+          'reset the interpreter and import again' % current.__name__)
+  prepared = []
+  for current in modules:
+    imports = getattr(current, '.compile_imports', ())
+    origin = source if current is modules[0] else ModuleInfo(current).file
+    body = text if current is modules[0] else getattr(current, '.compile_source', None)
+    stamp = None
+    stmts, currypath = getImportSpecForExpr(interp, imports)
+    # File importers always read their original file again, even if a prior
+    # reload compiled their replacement through the text route.
+    if current is not modules[0] and origin is not None:
+      body = None
+    if body is None:
+      if origin is None:
+        raise exceptions.LoadError(
+            "cannot rebuild importer %r: its source text is unavailable; "
+            'compile it again after the reload' % current.__name__)
+      try:
+        stamp = os.stat(origin).st_mtime_ns
+        body = _source_text(origin)
+        if os.stat(origin).st_mtime_ns != stamp:
+          raise exceptions.LoadError(
+              "cannot reload %r: its source changed while being read; "
+              'retry the reload' % current.__name__)
+      except OSError as error:
+        raise exceptions.LoadError('cannot reload %r on backend %r: %s' %
+            (current.__name__, interp.flags['backend'], error)) from None
+      from ..typecheck.sigtable import module_root
+      currypath.insert(0, module_root(os.path.dirname(os.path.abspath(origin)),
+          current.__name__))
+    prepared.append(_ReloadSource(current, origin, body, imports, currypath, stmts, stamp))
+  with tempfile.TemporaryDirectory(prefix='sprite-reload-') as work:
+    for entry in prepared:
+      filename = os.path.join(work, entry.module.__name__.replace('.', os.sep) + '.curry')
+      os.makedirs(os.path.dirname(filename), exist_ok=True)
+      with open(filename, 'w', encoding='utf-8') as stream:
+        stream.write(_module_source(entry.body, entry.module.__name__, entry.statements))
+    with interp._private_modules():
+      for current in modules:
+        interp.modules.pop(current.__name__, None)
+      with interp._state_lock:
+        for name, item in interp.modules.copy().items():
+          if name in interp._expression_pending or getattr(item, '.expression', False):
+            interp.modules.pop(name)
+      plan = plans.makeplan(interp, flags=plans.MAKE_ICURRY)
+      dependencies = {}
+      paths, searches, parents = {}, {}, {}
+      # Read the complete source graph before translation, so even a cycle
+      # is a named preflight refusal. Loaded unaffected modules contribute
+      # their captured imports; only new modules read their current sources.
+      def discover(name, path, parent):
+        if name in dependencies:
+          return
+        loaded = interp.modules.get(name)
+        if loaded is not None and not isinstance(loaded, CurryPackage):
+          dependencies[name] = tuple(_module_imports(loaded))
+        else:
+          search = _frontend.searchdirs(
+              os.path.join(work, name.replace('.', os.sep) + '.curry'), [work] + path)
+          filename = next(filesys.findfiles(search, name.replace('.', os.sep) + '.curry'), None)
+          if filename is None:
+            raise exceptions.LoadError(
+                "cannot certify reload order between %r and %r: no source "
+                'is available; reset the interpreter and import again' % (parent, name))
+          with open(filename, 'rb') as stream:
+            dependencies[name] = cache.SourceInfo(filename, stream.read()).imports
+          paths[name] = filename
+          searches[name] = path
+          parents[name] = parent
+        for dependency in dependencies[name]:
+          discover(dependency, path, name)
+      for entry in prepared:
+        discover(entry.module.__name__, entry.path, modules[0].__name__)
+      ordered = _reload_order(modules[0].__name__, prepared, dependencies)
+      checked_names = set()
+      def check(name, path, importer):
+        try:
+          product = toolchain.makecurry(plan, paths[name], [work] + path, is_sourcefile=True)
+          checked = toolchain.loadicurry(product).imports
+          dependencies[name] = checked
+          checked_names.add(name)
+          for dependency in checked:
+            discover(dependency, path, name)
+        except exceptions.CompileError as error:
+          if importer == modules[0].__name__:
+            raise
+          raise exceptions.CompileError('cannot rebuild importer %r: %s' %
+              (importer, error)) from error
+      for entry in ordered:
+        check(entry.module.__name__, entry.path, entry.module.__name__)
+      # Complete the certificate from translations of unloaded prerequisites
+      # too: their implicit or generated imports need not be source tokens.
+      while pending := paths.keys() - checked_names:
+        for name in sorted(pending):
+          check(name, searches[name], parents[name])
+      return _reload_order(modules[0].__name__, prepared, dependencies)
+
+
+def _publish_replacements(interp, module, source, text, imports, old, prepared):
+  """Use one copied context for retirement through the last publication."""
+  registry = interp.modules
+  affected = {entry.module.__name__ for entry in prepared}
+  # Readers of public metadata do not acquire native_metadata. Retire every
+  # public object before publishing any replacement, and keep private fresh
+  # objects available to the loader until all public metadata is complete.
+  for entry in prepared:
+    setattr(entry.module, '.retired', True)
+  from ..backends.cxx import llvmjit, tiered
+  cxx_tiered = tiered.enabled(interp)
+  if cxx_tiered:
+    tiered.cancel(interp)
+  llvmjit.invalidate(interp._its)
+  llvmjit.refresh(interp._its, module.__name__)
+  with interp._private_modules():
+    initial = interp.modules.copy()
+    for entry in prepared:
+      current = entry.module
+      target = current is module
+      scoped = tuple(interp.modules.get(item.__name__, item)
+          if hasattr(item, '__name__') else item for item in entry.imports)
+      with interp._using_path(entry.path):
+        _publish_replacement(interp, current, entry.origin,
+            text if target else entry.body, scoped,
+            old if target else current.__dict__.copy(), _batch=True)
+      if entry.origin is not None and not target:
+        setattr(current, '.source_file', entry.origin)
+        getHandle(current).source_mtime = entry.stamp
+      interp.modules[current.__name__] = getattr(current, '.replacement')
+    registry.update((name, value) for name, value in interp.modules.items()
+        if name not in affected and initial.get(name) is not value)
+  with interp._state_lock:
+    retained = []
+    pending = [item for name, item in registry.copy().items()
+        if name in interp._expression_pending]
+    for expression in list(interp._expression_modules) + pending:
+      if affected.intersection(_module_imports(expression)):
+        setattr(expression, '.retired', True)
+        setattr(expression, '.version', object())
+        interp.backend.module_unlinked(interp, expression)
+        registry.pop(expression.__name__, None)
+      elif expression not in pending:
+        retained.append(expression)
+    interp._expression_modules = retained
+    interp._conversion_symbols = None
+    # Transfer removes an expression from the registry before retaining it.
+    # Capture each survivor and its effective path in this same critical
+    # section, then call the native tier only after releasing the state lock.
+    rearm = {}
+    if cxx_tiered:
+      for current in list(registry.values()) + retained:
+        if not isinstance(current, CurryPackage):
+          rearm[id(current)] = (current, tuple(getattr(current, '.compile_path',
+              interp._expression_pending.get(current.__name__, interp.path))))
+  for entry in prepared:
+    current = entry.module
+    registry[current.__name__] = current
+    parent, _, local = current.__name__.rpartition('.')
+    if parent:
+      setattr(registry[parent], local, current)
+  for entry in prepared:
+    entry.module.__dict__.pop('.retired', None)
+  for current, path in rearm.values():
+    tiered.module_loaded(interp, current, path)
+
+
 def _check_reload_owner(interp, module):
   if getattr(getHandle(module).obj, '.interp') is not interp:
     raise exceptions.StaleError('module %s belongs to another interpreter' % module.__name__)
 
 
-def _replace_module(interp, module, source, text, imports, *, _reset_done=None):
+def _replace_module(interp, module, source, text, imports, *, _reset_done=None,
+                    _prepared=None):
   check_module(module)
   _check_reload_owner(interp, module)
+  snapshot, prepared = _prepared
+  if _reload_snapshot(interp) != snapshot:
+    return None # A publication during preflight needs a new check.
   name = module.__name__
   old = module.__dict__.copy()
-  from ..backends.cxx import llvmjit
-  llvmjit.invalidate(interp._its)
-  llvmjit.refresh(interp._its, name)
   # Drop replacement-scoped bindings even if a helper's exit is interrupted.
   # The caller's context remains selected for recovery and final clearing.
   replacement_context = contextvars.copy_context()
   try:
     replacement_context.run(
-        _publish_replacement, interp, module, source, text, imports, old)
+        _publish_replacements, interp, module, source, text, imports, old, prepared)
   except BaseException:
     # Retirement cannot be undone: a replacement may have reused its tables.
     # Reset before releasing this hold, including failures within unlink.
@@ -246,7 +499,7 @@ def _replace_module(interp, module, source, text, imports, *, _reset_done=None):
   return module
 
 
-def _publish_replacement(interp, module, source, text, imports, old):
+def _publish_replacement(interp, module, source, text, imports, old, *, _batch=False):
   """Retire and publish in a context that cannot leak temporary bindings."""
   name = module.__name__
   getHandle(module).unlink(interp, keep_package=True)
@@ -256,8 +509,9 @@ def _publish_replacement(interp, module, source, text, imports, old):
   registry = interp.modules
   with interp._private_modules():
     fresh = import_(interp, source) if text is None else compile(interp, text, name=name, imports=imports)
-    dependencies = interp.modules.copy()
-  registry.update((key, value) for key, value in dependencies.items() if key != name)
+    dependencies = {key: value for key, value in interp.modules.items()
+        if key != name and registry.get(key) is not value}
+  registry.update(dependencies)
   metadata = getattr(fresh, '.info')
   metadata._module = module
   for symbol in metadata._symbols.values():
@@ -275,7 +529,8 @@ def _publish_replacement(interp, module, source, text, imports, old):
   for key in old.keys() - replacement.keys():
     if key != '.retired':
       module.__dict__.pop(key, None)
-  module.__dict__.pop('.retired', None)
+  if not _batch:
+    module.__dict__.pop('.retired', None)
   interp.modules[name] = module
   parent, _, local = name.rpartition('.')
   if parent:

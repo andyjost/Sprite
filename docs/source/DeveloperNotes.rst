@@ -878,15 +878,81 @@ view; the outer reload publishes the replacement to other threads. The
 compiled loader already holds this gate from native opening or tiered adoption
 through its nested import and publication. Its image fallback uses the same
 preparation hand-off. Provisional children can still be read through a shared
-parent before publication (#335). These rules do not rebuild already published
-consumers of a reloaded dependency.
+parent before publication (#335).
 
-A reload refused before unlink keeps the old module usable. For a failure or
-interrupt from unlink through complete publication, recovery restores the
-caller's context and resets the session. It does not repair state left by a
-helper's own interrupted exit, such as a product lock, which an interrupted
-plain import leaves in the same way (#345). Recovery attempts to reset the
-interpreter using the public reset's session steps, with its current flags and
+Reload rebuilds every loaded direct or indirect importer of its target in
+import order (#326). The reverse closure uses each loaded generation's
+imports (ICurry imports without a generation), including references added
+by optimization and recorded in the image (#329). It belongs to the current
+interpreter only. A registry snapshot is checked again when replacement
+takes the gate; a changed module or a newly loaded importer restarts the
+check before retirement, with a bound of four attempts. Exhaustion raises
+``LoadError`` and asks the caller to retry when imports and reloads finish.
+Preflight orders affected modules through the complete replacement dependency
+graph, including paths through newly required modules.
+It refuses cycles, uncertifiable graphs and orders incompatible with
+replacing the target first, naming the conflicting modules in ``LoadError``
+and asking for reset and import again.
+A reserved runtime target or importer is refused with ``LoadError`` before
+retirement; reset the interpreter and import again.
+
+Preflight copies the target and importer sources into a temporary root,
+removes their old generations from a private registry view, and translates
+all of them against the replacement sources. File importers read their
+original files again and retain the modification time of the bytes checked,
+so an edit during replacement is still reported as an edit. Text importers
+keep the supplied string and imports
+on the module; the string costs its retained storage and one reference.
+A front-end refusal names the importer and leaves all old code usable.
+Valid derived files and cache entries may remain after a refusal; the
+unchanged-session promise does not cover those files.
+Preflight checks translation, not native attachment or publication.
+
+One hold of ``native_metadata`` covers the target through the last importer.
+Public affected modules remain retired until the batch is complete, including
+restoration of each file importer's source metadata. Both fresh ``curry.info``
+calls and reads of retained metadata records reject a module of the batch in
+progress with the reload ``StaleError``. Each record read checks liveness
+before and after reading and rejects a changed version; a retained record
+follows the same module object's current metadata after successful reload,
+and rejects it after reset. Each replacement unlinks its old generation
+and imports privately; later importers bind to private fresh objects of the
+final generations. Only additions to that private view are published beside
+the affected modules, whose Python objects keep their identity. Earlier terms
+of
+every rebuilt module become stale. Affected expression modules retire rather
+than rebuild, so a previously parsed expression over an importer is stale
+too. Expression transfer and filtering share the state lock; an expression
+awaiting transfer is recorded before its attachment and is
+retired if affected. Transfer takes no native gate, so an import capturing
+receipts can await it. Unaffected modules and expressions remain usable.
+Queued and posted LLVM
+work is invalidated once; the existing refresh rearms surviving interpreted
+functions, and rebuilt importers acquire new work on attachment. The C++
+tiered wait stays outside the hold. Work can arrive between that wait and
+the hold: C++ jobs carry reusable table pointers, so reload cancels this
+interpreter's queued, finished and armed C++ jobs inside the hold and rearms
+current modules and retained expressions after publication. The modules and
+their effective paths are captured once each under the filtering and transfer
+lock; native rearming runs after that lock is released. Cancellation,
+invalidation and refresh follow the first retirement inside recovery.
+Fresh translations attach as bytecode and follow the selected JIT backend's
+normal eligibility rules. Process-owned compiled registrations still survive
+reset, including the earlier-object reuse defect (#343).
+
+Successful reload costs translation and attachment for the target and its
+loaded importers, plus a scan of the registry and imports. Even without
+importers, reload checks the registry twice and, with C++ tiering enabled,
+cancels and rearms surviving eligible modules. Work per importer still grows
+with the number of loaded modules (#340).
+
+A reload refused before retirement keeps the old module usable. For a failure
+or interrupt from the first retirement through the last importer publication,
+recovery restores the caller's context and resets the session. It does not
+repair state left by a helper's own interrupted exit, such as a product lock,
+which an interrupted plain import leaves in the same way (#345). Recovery
+attempts to reset the interpreter using the public reset's session steps,
+with its current flags and
 a new Prelude, inside the replacement's existing hold of ``native_metadata``.
 The replacement runs in a copy of the caller's context; recovery runs in the
 caller's own context, including any enclosing private view. The shared reset
