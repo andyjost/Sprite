@@ -805,6 +805,29 @@ image preparation and dependency imports precede the finish. As before,
 compilation inside the finish. The lock orders remain heap before directory,
 and product before directory.
 
+A compiled load records the module objects, versions, loaded generations and
+sessions of its dynamic imports and the dependencies named by its saved
+receipt or ABI stamp, following their loaded import closure. It captures
+these witnesses before checking the receipts. Inside ``_open_module``, under
+``native_metadata``, it compares them with the interpreter's modules before
+creating an owner, adopting steps or opening the shared object. A mismatch
+restarts preparation, including receipt verification, within the loader's
+three attempts; exhaustion raises ``LoadError`` naming the changed import.
+After that validation, still under the gate, the loader checks that every
+dynamic import runs from a compiled object. Changed saved receipts use the
+source-import fallback when the target is absent or a package and source is
+available; otherwise they raise ``LoadError``. An attempt prepared before
+reset raises ``StaleError`` instead of opening into the new session, including
+when preparation fails before the gate. This reset classification applies to
+public loads, import plans, saved programs and direct loader calls. A restarted
+preparation can capture the new session. The same hold covers the
+bill-of-materials import and publication, including nested imports; reload and
+reset use that gate too. The hold excludes replacement by another thread. It
+does not prevent same-thread reentry through logging or warning callbacks
+(#355). A completed tiered adoption returns its already published module
+without opening the object again; a concurrent reset can leave that returned
+wrapper stale, as on other already-loaded fast paths.
+
 The importer registers eager LLVM work once from the bound tables, just
 before ``module_loaded`` flushes it. A reload of either a dependency or an
 unrelated module cannot enter between that registration and publication. A

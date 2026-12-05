@@ -19,6 +19,14 @@ Metadata reads through a kept data-type record now raise ``StaleError``
 after its module is reloaded, including when the type or a constructor was
 removed. Its equality and hash remain stable (#348).
 
+A compiled module waiting for the loader gate no longer binds to an old
+version of a dependency that was reloaded meanwhile. The load checks its
+imports again. Changed saved dependencies use the source-import fallback
+when the target is not already loaded and source is available; otherwise
+the load raises ``LoadError``. A reset, including recovery from a failed
+reload, interrupts the waiting load with ``StaleError`` and asks the caller
+to import again (#336).
+
 Reload now rebuilds loaded direct and indirect importers in import order,
 including modules added with ``:add`` in the REPL, so calls using new values
 see matching code. Held module objects keep their identity. Earlier terms of

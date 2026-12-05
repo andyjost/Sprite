@@ -22,6 +22,11 @@ OPTIMIZER_PREFIX = 'cxx.opt.'
 # the WARNING level (the first notice is at the INFO level).
 WAIT_NOTICE_SECONDS = 5
 
+
+class _ImportsChanged(exceptions.LoadError):
+  """The dependency preparation must be repeated before native opening."""
+
+
 def read_dynamic(sofile):
   '''
   The dynamic section of the object ``sofile`` (elf.DynamicSection), read by
@@ -182,6 +187,11 @@ def load_module(interp, sofile, from_plan=False, fresh=False, _saved_payload=Fal
     before = Cpp2So.product_snapshot(sofile)
     try:
       module = _load_module_once(interp, sofile, from_plan, fresh, _saved_payload)
+    except _ImportsChanged as error:
+      if attempt == 2:
+        raise exceptions.LoadError(
+            'cannot load %r: dependencies changed repeatedly: %s' % (sofile, error)) from error
+      continue
     except (OSError, exceptions.LoadError):
       if attempt == 2 or before == Cpp2So.product_snapshot(sofile):
         raise
@@ -192,6 +202,19 @@ def load_module(interp, sofile, from_plan=False, fresh=False, _saved_payload=Fal
 
 
 def _load_module_once(interp, sofile, from_plan, fresh, _saved_payload):
+  session = interp._session
+  try:
+    return _prepare_module(interp, sofile, from_plan, fresh, _saved_payload, session)
+  except Exception as error:
+    # Preparation can fail before reaching the gate (for example while a
+    # reset removes an import). All callers get the import-reset error.
+    if session is not interp._session:
+      raise exceptions.StaleError(
+          'the interpreter was reset during an import; import again') from error
+    raise
+
+
+def _prepare_module(interp, sofile, from_plan, fresh, _saved_payload, session):
   assert (fresh and not from_plan) or sofile.endswith(config.module_object_suffix())
   sofile = os.path.abspath(sofile)
   from .toolchain import Cpp2So
@@ -227,9 +250,11 @@ def _load_module_once(interp, sofile, from_plan, fresh, _saved_payload):
   currypath = _program_path(interp, sofile)
   for modulename in needed:
     module = interp._import_(modulename, currypath=currypath)
-  from ...interpreter.loadsave import verify_saved_imports
+  from ...interpreter.loadsave import _import_witness, verify_saved_imports
+  witness = _import_witness(interp, needed)
   try:
-    verify_saved_imports(interp, sofile)
+    for modulename, captured in verify_saved_imports(interp, sofile).items():
+      witness.setdefault(modulename, captured)
   except exceptions.LoadError as error:
     if getattr(error, 'saved_dependencies_changed', False) and name is not None \
         and (name not in interp.modules or isinstance(interp.modules[name], CurryPackage)):
@@ -241,6 +266,27 @@ def _load_module_once(interp, sofile, from_plan, fresh, _saved_payload):
           and os.path.isfile(_filenames.sourcefilename(candidate)):
         return interp._import_(name, currypath=search)
     raise
+  if before != Cpp2So.product_snapshot(sofile):
+    return None # a producer published while dependencies were imported
+  return _open_module(interp, sofile, name, from_plan, fresh, before,
+      _saved_payload, session, witness, needed)
+
+@native_metadata
+def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
+                 session, witness, needed=()):
+  from . import tiered
+  from .toolchain import Cpp2So
+  if session is not interp._session:
+    raise exceptions.StaleError('the interpreter was reset during an import; import again')
+  for dependency, (module, version, generation, captured_session) in witness.items():
+    if (module is None or interp.modules.get(dependency) is not module
+        or getattr(module, '.version', None) is not version
+        or _findcurry.loaded_generation(dependency, interp) is not generation
+        or getattr(module, '.session', None) is not captured_session
+        or captured_session is not session or getattr(module, '.retired', False)):
+      raise _ImportsChanged('module %r changed before compiled attachment' % dependency)
+  # Only current, validated dependencies can decide whether the object
+  # can link. An intervening reload must retry receipts, not fail here.
   for modulename in needed:
     module = interp.modules[modulename]
     if getHandle(module).sofilename is None:
@@ -248,14 +294,6 @@ def _load_module_once(interp, sofile, from_plan, fresh, _saved_payload):
           'cannot load %r: its import %s runs without a compiled object'
         % (sofile, modulename)
         )
-  if before != Cpp2So.product_snapshot(sofile):
-    return None # a producer published while dependencies were imported
-  return _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload)
-
-@native_metadata
-def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload):
-  from . import tiered
-  from .toolchain import Cpp2So
   if before != Cpp2So.product_snapshot(sofile):
     return None
   if name is not None and not _saved_payload:
