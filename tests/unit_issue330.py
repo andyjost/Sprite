@@ -161,6 +161,24 @@ def at_line(fragment, error, last=False, function=None, when=None):
   finally:
     sys.settrace(previous_trace)
   assert reached == [True], reached
+
+
+@contextlib.contextmanager
+def at_import_cleanup(action):
+  # Backend selection can import optional packages during the session reset.
+  # Intercept only the tracked name requested directly by import cleanup.
+  from importlib import _bootstrap
+  get_lock = _bootstrap._get_module_lock
+  reached = []
+  def lock(name):
+    if (name == 'curry.lib.Dep330'
+        and sys._getframe(1).f_code is session._reset_imports.__code__):
+      reached.append(name)
+      action()
+    return get_lock(name)
+  with mock.patch.object(_bootstrap, '_get_module_lock', lock):
+    yield
+  assert reached == ['curry.lib.Dep330'], reached
 '''
 
 
@@ -836,13 +854,14 @@ print('ok')
 
   def test_reset_cleanup_failure(self):
     self.child(FIXTURE + r'''
-from importlib import _bootstrap
 with fixture() as data:
   interp, source, consumers, dep, before, terms, state, flags = data
   importlib.import_module('curry.lib.Dep330')
   original = RuntimeError('reload failed')
   failure = OSError('Python import cleanup failed')
-  with late_failure(original), mock.patch.object(_bootstrap, '_get_module_lock', side_effect=failure):
+  def failing():
+    raise failure
+  with late_failure(original), at_import_cleanup(failing):
     try:
       curry.reload(dep, text=NEW)
     except OSError as caught:
@@ -860,18 +879,15 @@ print('ok')
 
   def test_cleanup_interval_matches_public_reset(self):
     self.child(FIXTURE + r'''
-from importlib import _bootstrap
 from curry.utility.locking import native_metadata
 for failed_reload in (False, True):
   with fixture() as data:
     interp = data[0]
     importlib.import_module('curry.lib.Dep330')
     cleanup, observed = threading.Event(), threading.Event()
-    get_lock = _bootstrap._get_module_lock
-    def outside(name):
+    def outside():
       cleanup.set()
       assert observed.wait(60), 'new session was not visible during cleanup'
-      return get_lock(name)
     def observe():
       assert cleanup.wait(60), 'cleanup not reached'
       def inspect_state():
@@ -883,7 +899,7 @@ for failed_reload in (False, True):
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
       future = pool.submit(observe)
       try:
-        with mock.patch.object(_bootstrap, '_get_module_lock', outside):
+        with at_import_cleanup(outside):
           if failed_reload:
             error = RuntimeError('late failure')
             with late_failure(error):
