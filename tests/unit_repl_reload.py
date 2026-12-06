@@ -248,9 +248,11 @@ class TestREPLReload(cytest.TestCase):
     self.command(*command)
     self.assertEqual(self.ask('value'), ['2'])
 
+  @cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
   def test_symlink_parent_extensionless_restart(self):
     self.symlink_parent_restart('Program')
 
+  @cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
   def test_symlink_parent_literate_restart(self):
     self.symlink_parent_restart('Program.lcurry')
 
@@ -277,8 +279,10 @@ class TestREPLReload(cytest.TestCase):
           with contextlib.chdir(work):
             self.command(':load', argument)
             self.assertEqual(self.ask('answer'), ['1'])
+            # The directory as the process names it (a temporary directory
+            # can lie behind a link); the argument is not collapsed.
             self.assertEqual(self.repl.loaded_target,
-                os.path.join(str(work), argument))
+                os.path.join(os.getcwd(), argument))
             self.write_file(path, text % 2)
             with contextlib.chdir(second if changed_directory else work):
               self.command(':set', 'path', str(second))
