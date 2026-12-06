@@ -11,14 +11,20 @@ namespace
 {
   using namespace curryrt;
 
+  // Image literals already live for the process in the literal arena. Reuse
+  // them across image attachments instead of allocating another permanent
+  // copy on every reset. Access is serialized by the native metadata gate.
+  std::unordered_map<std::string, Node *> integers;
+  std::unordered_map<uint32_t, Node *> characters;
+  std::unordered_map<uint64_t, Node *> floats;
+  std::unordered_map<InfoTable const *,
+      std::unordered_map<uint32_t, Node *>> partials;
+
   struct Reader
   {
     ModuleRegistry registry;
     std::string data;
     size_t pos = 0;
-    std::unordered_map<std::string, Node *> integers;
-    std::unordered_map<uint32_t, Node *> characters;
-    std::unordered_map<uint64_t, Node *> floats;
     explicit Reader(ModuleRegistry registry, std::string const & path) : registry(std::move(registry))
     {
       std::ifstream in(path, std::ios::binary);
@@ -171,7 +177,9 @@ namespace
         {
           auto info = symbol();
           auto missing = word();
-          return partial_node(info, missing);
+          Node *& node = partials[info][missing];
+          if(!node) node = partial_node(info, missing);
+          return node;
         }
         case 'V':
         {
@@ -181,7 +189,13 @@ namespace
           for(auto n=count(); n; --n)
           {
             if(vkind == 'i') vs.args.emplace_back(unboxed_int_type(std::stoll(text())));
-            else if(vkind == 'p') vs.args.emplace_back(integer(text().c_str(), true));
+            else if(vkind == 'p')
+            {
+              auto digits = text();
+              Node *& node = integers[digits];
+              if(!node) node = integer(digits.c_str(), true);
+              vs.args.emplace_back(node);
+            }
             else if(vkind == 'c') vs.args.emplace_back(unboxed_char_type(word()));
             else if(vkind == 'f') vs.args.emplace_back(real());
             else fail("unknown literal case kind");
