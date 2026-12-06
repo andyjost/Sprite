@@ -62,22 +62,10 @@ Start Python in the same directory, with ``answer = 41`` in the file again:
     >>> curry.eval(old).one()
     41
 
-Edit it to ``answer = 42``. Sprite runs the program as it was loaded until
-a reset, and it warns once for each edit that it sees. It looks for edits
-when a loaded name is imported again and when an evaluation starts, at most
-once a second for evaluations. Here ``curry.import_('Answer')`` returns the
-loaded module and emits a ``CurryWarning`` with this text, where ``...``
-stands for the directory:
-
-.. code-block:: text
-
-   module 'Answer' was not read again: its source .../Answer.curry changed
-   after the import; the module stays as it was loaded in this process, and
-   curry.reset() followed by the import again reads the edited file (in the
-   REPL, :reload); a new process reads the edited file as well
-
-The term built before the edit still gives the old answer. Reset, import,
-and build the term again:
+Edit it to ``answer = 42``. As with a Python module, importing the name
+again returns the module that is already loaded; the edited file is read
+after ``curry.reset()``. The term built before the edit still gives the old
+answer. Reset, import, and build the term again:
 
     >>> curry.eval(old).one()
     41
