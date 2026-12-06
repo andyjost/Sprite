@@ -47,16 +47,18 @@ def load_program(arg):
   """Import a :load argument and return its stable selection for a restart."""
   # A local basename is also a file selection. Keep its absolute path so
   # later changes of directory or search path cannot select another file.
-  source = arg if arg.endswith(('.curry', '.lcurry')) else arg + '.curry'
+  source = arg if arg.endswith('.curry') else arg + '.curry'
   is_file = arg.endswith(('.curry', '.lcurry')) or os.sep in arg \
       or bool(os.altsep and os.altsep in arg)
-  target = (os.path.abspath(source) if os.path.isfile(source) else
-      os.path.abspath(arg) if is_file else arg)
+  selection = os.path.abspath(source) if os.path.isfile(source) else arg
+  # Anchor explicit files without folding link/.. or resolving links. The
+  # first import keeps master's spelling; a restart keeps its location.
+  target = (os.path.join(os.getcwd(), selection) if is_file else selection)
   if os.path.isfile(source):
-    dirname = os.path.dirname(target)
+    dirname = os.path.dirname(selection)
     if dirname not in curry.path:
       curry.path.insert(0, dirname)
-  return curry.import_(target), target
+  return curry.import_(selection), target
 
 
 def cmdReload(repl):
