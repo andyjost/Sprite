@@ -138,14 +138,17 @@ Here is a Curry module whose rules take a table as an argument:
    member :: [a] -> a
    member (x:xs) = x ? member xs
 
-   parentIn :: [(String, String)] -> String -> String
-   parentIn db c | c =:= c' = p where (c', p) = member db
+   childIn :: [(String, String)] -> String -> String
+   childIn db p | p == p' = c where (c, p') = member db
 
    grandchildIn :: [(String, String)] -> String -> String
-   grandchildIn db g | parentIn db (parentIn db c) =:= g = c where c free
+   grandchildIn db g = childIn db (childIn db g)
 
-Save it as ``RulesArg.curry`` beside the Python code, then import it and
-convert the list of pairs to a Curry value:
+``member`` has every element of a list as a value. ``childIn`` takes a
+pair of the table and keeps its child when its parent is the person asked
+for, and a grandchild is a child of a child. Save the module as
+``RulesArg.curry`` beside the Python code, then import it and convert the
+list of pairs to a Curry value:
 
 .. code-block:: python
 
@@ -162,8 +165,7 @@ convert the list of pairs to a Curry value:
    # ['p14', 'p15', 'p16', 'p17', 'p18', 'p19', 'p20', 'p21']
 
 ``curry.term`` converts the table when the facts change, and each query
-searches the list. A rule written for the direction of the query is
-faster.
+searches the list.
 
 The rule in ``RulesFn.curry`` takes the relation as a function:
 
@@ -213,20 +215,21 @@ are ready and from the start of a query until all answers are consumed.
      - a change, 1000 facts
      - a query, 1000 facts
    * - Table
-     - 0.020
-     - 0.032
-     - 0.14
-     - 1.6
+     - 0.016
+     - 0.014
+     - 0.15
+     - 0.12
    * - Fresh module
      - 0.44
      - 0.0026
      - 3.6
      - 0.013
 
-The table costs less to change, but the fresh module costs less to query. With
-these rules and measured times, the fresh module costs less in total from
-about 15 queries per change at 100 facts, or 3 at 1000 facts. These counts are
-estimates from the medians. Each fresh module stays in memory until a reset.
+The table costs less to change, but the fresh module costs less to query.
+With these rules and measured times, the fresh module costs less in total
+from about 38 queries per change at 100 facts, or 33 at 1000 facts. These
+counts are estimates from the medians. Each fresh module stays in memory
+until a reset.
 
 Facts that change with the program's source use the edit loop above. For
 larger programs that pass data as values, see :ref:`the dependency solver
