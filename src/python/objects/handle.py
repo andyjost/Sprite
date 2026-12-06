@@ -171,8 +171,9 @@ class Handle(object):
       try:
         return self.symbols[name]
       except KeyError:
+        from ..interpreter.import_ import missing_symbol_message
         raise exceptions.SymbolLookupError(
-            'module %r has no symbol %r' % (self.obj.__name__, name)
+            missing_symbol_message(self.obj, name)
           )
 
   def gettype(self, name):

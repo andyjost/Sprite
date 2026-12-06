@@ -93,7 +93,8 @@ class CurryModule(types.ModuleType):
       raise SymbolLookupError(
           "%r is a type: curry.info(%s).types[%r]" % (name, self.__name__, name)
         )
-    raise SymbolLookupError('module %r has no symbol %r' % (self.__name__, name))
+    from ..interpreter.import_ import missing_symbol_message
+    raise SymbolLookupError(missing_symbol_message(self, name))
 
   def __getitem__(self, name):
     return getattr(self, name)

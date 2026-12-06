@@ -1,6 +1,7 @@
 '''The lazy searches returned by Interpreter.eval and Interpreter.solve.'''
 
 from . import conversions, flags
+from .import_ import warn_edited_modules
 from .. import backends, expressions, inspect
 from ..objects import CurryNodeInfo
 from ..objects.results import Answer, Bindings, Results, Stream
@@ -176,6 +177,7 @@ def eval_nodes(interp, *args, **kwds):
 
 
 def _evaluate(interp, args, kwds, raw, search=None):
+  warn_edited_modules(interp)
   session = interp._session
   args = _arguments(interp, args, kwds)
   variables = [v for v in walk_forms(args) if isinstance(v, Var)]
@@ -187,6 +189,7 @@ def _evaluate(interp, args, kwds, raw, search=None):
 
 def solve(interp, goal, *, search=None):
   '''Return a Results of Answer(value, bindings), reporting every held Var.'''
+  warn_edited_modules(interp)
   if search is not None:
     flags.check_flags({'search': search})
   session = interp._session
@@ -244,6 +247,7 @@ def _print_yield(interp, event, search=None):
 
 def stream(interp, action):
   '''The output events of an IO goal, with its final value as the result.'''
+  warn_edited_modules(interp)
   session = interp._session
   args = _arguments(interp, (action,), {})
   variables = [v for v in walk_forms(args) if isinstance(v, Var)]

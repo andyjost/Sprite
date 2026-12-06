@@ -5,6 +5,12 @@ Release Notes
 Unreleased
 ==========
 
+The warning for an edited source now names ``curry.reset()`` and the
+import again (in the REPL, ``:reload``). An evaluation of a goal built
+in Python warns too, once per edit. ``importlib.reload`` on a Curry
+module raises ``ImportError`` with those steps, and a missing-symbol error
+names them when the source changed (decided 2026-12-05).
+
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for
 ``curry.reset()`` and another compile, or omitting ``name=`` and the module
