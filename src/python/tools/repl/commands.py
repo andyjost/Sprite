@@ -2,8 +2,7 @@ from ...utility.filesys import absolute_path
 from ..evaluation import evaluate
 from . import options
 from .resolve import resolve
-from ...interpreter.import_ import edited_source
-import importlib, logging, os, shlex, sys, warnings
+import importlib, logging, os, shlex, sys
 curry = importlib.import_module(__package__[:__package__.find('.')])
 
 __all__ = ['COMMANDS', 'eval', 'load']
@@ -25,30 +24,42 @@ def load(repl, arg):
   Loads the module that the file name or module name ``arg`` names, as
   :load does.  Sets ``repl.module`` and ``repl.loaded``.
   '''
-  if repl.module is None and repl.reload_pending:
-    # A failed recovery may have left no usable session at all.
-    repl.set_flags(_loading=True)
-  loaded = _loaded_modules()
-  module, target = load_program(arg)
-  _notice_edited(module, loaded)
+  if (curry.flags['interpret'] == 'off' and repl.module is None
+      and repl.reload_pending):
+    # Keep the existing recovery for a reset that left no usable session.
+    selection, _ = _program_selection('Prelude')
+    repl.set_flags(_loading=selection)
+    repl.reload_pending = repl.loaded is not None
+  selection, target = _program_selection(arg)
+  restart = repl.session_populated
+  repl.session_populated = True
+  if curry.flags['interpret'] == 'off':
+    module = curry.import_(selection)
+  else:
+    repl.loaded = arg
+    repl.loaded_target = target
+    repl.loaded_name = None
+    repl.loaded_source = None
+    repl.added_names = []
+    repl.set_flags(_loading=selection, _restart=restart)
+    module = repl.module
   repl.module = module
   repl.loaded_target = target
   repl.added = []
   repl.added_names = []
   repl.reload_pending = False
-  curry.program_name = curry.info(repl.module).name
   repl.loaded = arg
-  repl.loaded_name = repl.module.__name__
-  filename = curry.info(repl.module).file
-  repl.loaded_source = filename
-  if filename is not None:
-    dirname = os.path.dirname(os.path.abspath(filename))
-    if dirname not in curry.path:
-      curry.path.insert(0, dirname)
+  repl._record_program(module)
 
 
 def load_program(arg):
   """Import a :load argument and return its stable selection for a restart."""
+  selection, target = _program_selection(arg)
+  return curry.import_(selection), target
+
+
+def _program_selection(arg):
+  """Select the source before a :load can discard its session."""
   # A local basename is also a file selection. Keep its absolute path so
   # later changes of directory or search path cannot select another file.
   source = arg if arg.endswith('.curry') else arg + '.curry'
@@ -63,7 +74,7 @@ def load_program(arg):
     dirname = os.path.dirname(selection)
     if dirname not in curry.path:
       curry.path.insert(0, dirname)
-  return curry.import_(selection), target
+  return selection, target
 
 
 def cmdReload(repl):
@@ -84,33 +95,11 @@ def cmdAdd(repl):
     raise ValueError(':add expects one module')
   if repl.reload_pending:
     raise ValueError('Reload is incomplete; use :reload before :add')
-  loaded = _loaded_modules()
+  repl.session_populated = True
   module = curry.import_(repl.args[0])
-  _notice_edited(module, loaded)
   if module not in repl.added:
     repl.added.append(module)
     repl.added_names.append(module.__name__)
-
-
-def _loaded_modules():
-  """Take module objects from one registry copy under the state lock."""
-  interp = curry._interpreter_
-  with interp._state_lock:
-    modules = interp.modules.copy()
-  return tuple(modules.values())
-
-
-def _notice_edited(module, loaded):
-  """Explain a command that returned an already loaded, edited module."""
-  if any(module is old for old in loaded):
-    source = edited_source(module)
-    if source is not None:
-      # No registry: every command reports, while warning filters still apply.
-      warnings.warn_explicit(
-          "module %r was not read again: its source %s changed after it was "
-          "loaded; :reload reads the edited file" % (module.__name__, source),
-          curry.CurryWarning, filename=__file__,
-          lineno=_notice_edited.__code__.co_firstlineno)
 
 
 def imports(repl):

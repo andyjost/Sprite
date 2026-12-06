@@ -25,8 +25,9 @@ that changes those constants now causes the cached object to be linked
 again, so an imported constructor keeps its current tag (#368).
 
 An import of a loaded module no longer warns when its source changed, as
-an import in Python does not. In the REPL, ``:load`` of a loaded module
-whose source changed says so and names ``:reload``. ``importlib.reload`` on
+an import in Python does not. In the REPL, ``:load`` starts a new
+session and reads every source again, as ``:reload`` does; under
+``interpret:off`` it continues the session. ``importlib.reload`` on
 a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
 import again, and a missing-symbol error names them when the source
 changed (decided 2026-12-05 and 2026-12-06).

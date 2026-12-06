@@ -1,6 +1,6 @@
 '''
 An edited source keeps the loaded program without an import warning.
-The REPL reports edited loads at each command. Background compilation
+The REPL starts a new session at each later load, reading edited sources. Background compilation
 keeps its source checks and never changes what a loaded module means.
 '''
 import cytest # from ./lib; must be first
@@ -107,29 +107,22 @@ class TestImportAfterEdit(EditedSourceTestCase):
 
 
 class TestReplLoadAfterEdit(EditedSourceTestCase):
-  def test_load_warns_each_command(self):
+  def setUp(self):
+    super().setUp()
+    curry.reset(interpret='new', jit='off')
+    curry.path.insert(0, self.tmpdir)
+
+  def test_load_reads_edit_without_warning(self):
     name = self.write_module(TEXT % 1)
     filename = self.source(name)
     session = repl.REPL([':load', filename])
-    M = session.module
-    self.assertEqual(M.__name__, name)
-    self.assertEqual(self.value(M.f), 1)
     self.edit_module(name, TEXT % 2)
     with warnings.catch_warnings(record=True) as caught:
       warnings.simplefilter('always', curry.CurryWarning)
-      # The REPL reports each command that returned an edited module.
       commands.load(session, filename)
-      self.assertIs(session.module, M)
       commands.load(session, filename)
-      self.assertIs(session.module, M)
-    notices = [str(w.message) for w in caught]
-    self.assertEqual(len(notices), 2, notices)
-    for notice in notices:
-      self.assertEqual(notice,
-          "module %r was not read again: its source %s changed after it was "
-          "loaded; :reload reads the edited file" % (name, filename))
-    self.assertEqual(self.value(M.f), 1)
-    # A :load of an unchanged module prints nothing.
+    self.assertEqual(caught, [])
+    self.assertEqual(self.value(session.module.f), 2)
     other = self.write_module(TEXT % 5)
     with capture_log(IMPORT_LOGGER) as log:
       commands.load(session, self.source(other))
@@ -137,10 +130,23 @@ class TestReplLoadAfterEdit(EditedSourceTestCase):
     self.assertEqual(log.data[logging.WARNING], [])
     self.assertEqual(self.value(session.module.f), 5)
 
-  def test_load_of_another_file_warns(self):
-    # Two files of one module name.  The second :load names a file the
-    # process never reads: the loaded module comes back, and a warning
-    # names both files.  import_ of the file says the same.
+  def test_import_of_another_file_warns(self):
+    name = self.write_module(TEXT % 1)
+    first = self.source(name)
+    otherdir = os.path.join(self.tmpdir, 'other')
+    os.mkdir(otherdir)
+    second = os.path.join(otherdir, name + '.curry')
+    write(second, TEXT % 2 % {'name': name})
+    module = curry.import_(first)
+    with capture_log(IMPORT_LOGGER) as log:
+      self.assertIs(curry.import_(second), module)
+    warnings = log.data[logging.WARNING]
+    self.assertEqual(len(warnings), 1, warnings)
+    self.assertIn('module %r was not read from %s' % (name, second), warnings[0])
+    self.assertIn(first, warnings[0])
+    self.assertEqual(self.value(module.f), 1)
+
+  def test_load_of_another_file_reads_that_file(self):
     name = self.write_module(TEXT % 1)
     first = self.source(name)
     otherdir = os.path.join(self.tmpdir, 'other')
@@ -148,21 +154,14 @@ class TestReplLoadAfterEdit(EditedSourceTestCase):
     second = os.path.join(otherdir, name + '.curry')
     write(second, TEXT % 2 % {'name': name})
     session = repl.REPL([':load', first])
-    M = session.module
-    self.assertEqual(self.value(M.f), 1)
     with capture_log(IMPORT_LOGGER) as log:
       commands.load(session, second)
-      self.assertIs(session.module, M)
-      self.assertIs(curry.import_(second), M)
-      # The file it was read from is not another file.
+      self.assertEqual(self.value(session.module.f), 2)
+      self.assertIs(curry.import_(second), session.module)
       commands.load(session, first)
-      self.assertIs(curry.import_(first), M)
-    warnings = log.data[logging.WARNING]
-    self.assertEqual(len(warnings), 2, warnings)
-    for warning in warnings:
-      self.assertIn('module %r was not read from %s' % (name, second), warning)
-      self.assertIn(first, warning)
-    self.assertEqual(self.value(M.f), 1)
+      self.assertEqual(self.value(session.module.f), 1)
+      self.assertIs(curry.import_(first), session.module)
+    self.assertEqual(log.data[logging.WARNING], [])
 
 
 class TestSwapAfterEdit(EditedSourceTestCase):
