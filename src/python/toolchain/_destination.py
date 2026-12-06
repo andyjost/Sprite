@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from . import _filenames, _findcurry
 from .. import config
+from ..utility.filesys import absolute_path
 
 
 @contextmanager
@@ -21,14 +22,14 @@ def temporary_directory(prefix):
 def canonical(filename):
   """Normalize a product spelling; use realpath separately for identity."""
   if isinstance(filename, _filenames.ImageProduct):
-    return _filenames.ImageProduct(os.path.abspath(filename),
-                                  os.path.abspath(filename.icyfile),
-                                  os.path.abspath(filename.original_icyfile))
+    return _filenames.ImageProduct(absolute_path(filename),
+                                  absolute_path(filename.icyfile),
+                                  absolute_path(filename.original_icyfile))
   if not filename.endswith('.curry') and os.path.islink(filename):
     # A standalone product alias has no source layout of its own. Resolve
     # it before deriving sibling products, preserving ordinary source paths.
     return os.path.realpath(filename)
-  return os.path.abspath(filename)
+  return absolute_path(filename)
 
 
 def writable(filename):

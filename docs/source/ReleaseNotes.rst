@@ -5,6 +5,13 @@ Release Notes
 Unreleased
 ==========
 
+On POSIX, a ``..`` component after a symbolic link to an existing directory
+now steps to the parent of the link's target. This applies to file arguments
+and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
+``path`` argument of an import. Imports, the REPL, command-line inputs and
+outputs, and saved-module loads use that selection and keep source products
+beside the source. Windows keeps its native path normalization (#367, #376).
+
 The term and iterator records that told versions of a module apart within
 a session are removed with ``curry.reload``; immutable module tokens still
 check selected instances, their resolved dictionary owners and symbol-map

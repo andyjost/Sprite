@@ -1,5 +1,6 @@
 import os, re
 from ..exceptions import ModuleLookupError
+from .filesys import absolute_path
 
 __all__ = [
     'getModuleName', 'isLegalModulename', 'makeCurryPath', 'prefixes'
@@ -49,7 +50,7 @@ def makeCurryPath(currypath):
         "'currypath' must be a string or sequence of strings, got %r."
             % currypath
       )
-  currypath = [os.path.abspath(x) for x in currypath if x]
+  currypath = [absolute_path(x) for x in currypath if x]
   return list(dict.fromkeys(currypath))
 
 def prefixes(name, sep='.'):

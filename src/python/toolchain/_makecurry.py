@@ -2,6 +2,7 @@ from ..utility.locking import Lock as _SpriteLock
 from .. import config, exceptions
 from . import plans, _filenames, _findcurry, _productlock, _frontend, _productcache
 from ..utility import formatDocstring
+from ..utility.filesys import absolute_path
 from ..utility.procfork import work as fork_work
 import contextlib, importlib.util, logging, os, shutil, sys, time, threading
 
@@ -201,6 +202,11 @@ class ToolchainContext(object):
 
   def __exit__(self, excty, excva, exctb):
     if excty is None:
+      if self.output is not None:
+        resolved = absolute_path(self.output)
+        if resolved != os.path.abspath(self.output):
+          # Keep ordinary output spelling and anchor it only at exit.
+          self.output = resolved
       # Move the file if "output" was specified.
       if self.copy_required:
         _findcurry.verify_loaded_product(self.currentfile)
