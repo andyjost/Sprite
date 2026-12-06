@@ -4,7 +4,7 @@ A Curry interpreter.
 The Interpreter manages compilation and evaluation of Curry code.  Each
 instance has a separate copy of the settings and runtime.
 '''
-from ..utility.locking import RLock as _SpriteRLock, entry as _entry
+from ..utility.locking import Lock as _SpriteLock, RLock as _SpriteRLock, entry as _entry
 
 __all__ = ['Interpreter']
 
@@ -83,6 +83,8 @@ class Interpreter(object):
     self._module_view = contextvars.ContextVar('sprite_module_view', default=None)
     self._path_view = contextvars.ContextVar('sprite_path_view', default=None)
     self._state_lock = _SpriteRLock()
+    self._edit_notice_lock = _SpriteLock()
+    self._edit_notice_next_scan = 0.0
     self._expression_pending = {}
     self._path = list(config.currypath(reset=True))
     # The steps and forks of the evaluations of this interpreter; see stats.

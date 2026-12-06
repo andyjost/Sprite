@@ -6,9 +6,10 @@ from ...objects.handle import getHandle
 from ...toolchain import plans, _filenames, _findcurry, _loadcurry
 from ...utility.binding import binding
 from ...utility import curryname, formatDocstring, visitation
-import collections.abc, contextlib, logging, os, warnings
+import collections.abc, contextlib, logging, os, time, warnings
 from ...exceptions import CurryWarning, StaleError
 from ...utility.locking import native_metadata
+from ...utility import locking
 
 logger = logging.getLogger(__name__)
 
@@ -386,8 +387,12 @@ def record_source(moduleobj):
   module without a source file, or whose file cannot be read, records
   nothing.
   '''
+  from ...toolchain._str2module import is_temporary
   h = getHandle(moduleobj)
   filename = getattr(moduleobj, '.source_file', None) or h.icurry.filename
+  if filename and is_temporary(filename):
+    h.source_mtime = None
+    return
   try:
     h.source_mtime = None if not filename else os.stat(filename).st_mtime_ns
   except OSError:
@@ -423,6 +428,44 @@ def edited_source(moduleobj):
   change = _source_change(moduleobj)
   return None if change is None else change[0]
 
+def missing_symbol_message(moduleobj, name):
+  '''Explain a missing symbol, consulting the source only on this error path.'''
+  message = 'module %r has no symbol %r' % (moduleobj.__name__, name)
+  if edited_source(moduleobj) is not None:
+    message += ('. Its source changed after the import; call curry.reset() '
+                'and import again to read the edited file.')
+  return message
+
+def warn_edited_modules(interp):
+  '''Check loaded sources at most once per second per interpreter.'''
+  # The immutable float is a safe attribute snapshot without the GIL. This
+  # is only a fast rejection; the locked recheck alone claims the next scan.
+  try:
+    now = time.monotonic()
+    if now < interp._edit_notice_next_scan:
+      return
+    # A callback on a thread already inside Sprite must skip this advisory
+    # check, before attempting any mutex acquisition.
+    locking.check_entry()
+    with interp._edit_notice_lock:
+      now = time.monotonic()
+      if now < interp._edit_notice_next_scan:
+        return
+      interp._edit_notice_next_scan = now + 1.0
+    with interp._state_lock:
+      modules = interp.modules.copy()
+    for moduleobj in modules.values():
+      try:
+        warn_edited(moduleobj)
+      except Exception:
+        # A bad notice for one module must not hide the remaining notices.
+        pass
+  except Exception:
+    # The entire scan is advisory, including snapshot and re-entry errors.
+    # BaseException (notably KeyboardInterrupt and SystemExit) still leaves
+    # the evaluation so cancellation and process exit retain their meaning.
+    pass
+
 def warn_edited(moduleobj, always=False):
   '''
   Logs a warning when the source of a loaded module changed after the
@@ -430,20 +473,25 @@ def warn_edited(moduleobj, always=False):
   the file again.  The warning is logged once per edit of a module object
   (Handle.warned_mtime), so that the imports of other modules, and the
   expression module of every evaluation, do not repeat it; with ``always``
-  it is logged on every call (the :load of the REPL prints it once per
-  :load).  Returns the source file, or None when the file did not change.
+  it is logged on every call. Current callers share the per-edit record.
+  Returns the source file, or None when the file did not change.
   '''
-  change = _source_change(moduleobj)
-  if change is None:
-    return None
-  filename, mtime = change
-  h = getHandle(moduleobj)
-  if always or h.warned_mtime != mtime:
-    h.warned_mtime = mtime
+  interp = getattr(moduleobj, '.interp')
+  with interp._edit_notice_lock:
+    change = _source_change(moduleobj)
+    if change is None:
+      return None
+    filename, mtime = change
+    h = getHandle(moduleobj)
+    emit = always or h.warned_mtime != mtime
+    if emit:
+      h.warned_mtime = mtime
+  if emit:
     _warn(
         'module %r was not read again: its source %s changed after the '
-        'import; the module stays as it was loaded in this process, and a '
-        'new process reads the edited file'
+        'import; the module stays as it was loaded in this process, and '
+        'curry.reset() followed by the import again reads the edited file '
+        '(in the REPL, :reload); a new process reads the edited file as well'
       , h.fullname, filename
       )
   return filename

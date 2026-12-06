@@ -28,6 +28,9 @@ class CurryImportHook(object):
 
   def find_spec(self, fullname, path=None, target=None):
     if fullname.startswith(self.LIBPATH):
+      if target is not None:
+        raise ImportError(
+            'cannot reload a Curry module; call curry.reset() and import again')
       with self._lock:
         self._names.add(fullname)
       return self.ModuleSpec(fullname, self)

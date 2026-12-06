@@ -189,7 +189,7 @@ class TestSwapAfterEdit(EditedSourceTestCase):
     The child of the background compile compiles a private copy of the
     module as the import read it (issue #173), so an edit between the
     import and the compile never reaches the swap: the module swaps to the
-    code the import read, with no warning.  Before, the child read the
+    code the import read, with no swap warning.  Before, the child read the
     edited source and the swap refused its object (issue #110); the check
     of the ICurry digest stays for a file another process writes again.
     '''
@@ -206,12 +206,19 @@ class TestSwapAfterEdit(EditedSourceTestCase):
         + '\n\nh :: Int -> Int\nh x = g x + %d\n'
         ) % n
     dep = self.write_module(dep_text(10))
+    os.utime(self.source(dep), (1000000000, 1000000000))
     D = curry.import_(dep)
     B = curry.import_(base)
     self.assertTrue(tiered.pending(dep))
     before = tiered.status()
-    self.edit_module(dep, dep_text(20))
-    self.assertEqual(self.value(D.h, 1), 12)
+    with open(self.source(dep), 'w') as stream:
+      stream.write(dep_text(20) % {'name': dep})
+    os.utime(self.source(dep), (1000000002, 1000000002))
+    with curry._interpreter_._edit_notice_lock:
+      curry._interpreter_._edit_notice_next_scan = 0.0
+    with capture_log(IMPORT_LOGGER) as notices:
+      self.assertEqual(self.value(D.h, 1), 12)
+    self.assertEqual(len(notices.data[logging.WARNING]), 1)
     with capture_log(TIERED_LOGGER) as log:
       self.assertTrue(
           tiered.wait(COMPILE_SECONDS, cytest.raw.interp())
@@ -225,11 +232,11 @@ class TestSwapAfterEdit(EditedSourceTestCase):
     self.assertFalse(tiered.pending(dep))
     self.assertEqual(log.data[logging.WARNING], [])
     # The values are the ones the import read, and the import after the
-    # edit returns the loaded module and says so.
+    # edit returns the loaded module; the evaluation already warned.
     self.assertEqual(self.value(D.h, 1), 12)
     with capture_log(IMPORT_LOGGER) as log:
       self.assertIs(curry.import_(dep), D)
-    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    self.assertEqual(log.data[logging.WARNING], [])
     self.assertEqual(self.value(D.h, 1), 12)
 
   @cytest.hardreset
