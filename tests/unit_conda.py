@@ -1,4 +1,5 @@
 import cytest # from ./lib; must be first
+from cytest.git import isolated_git_env
 import sys, unittest
 if sys.platform == 'win32':
   raise unittest.SkipTest('POSIX shell fixtures and ELF object inspection')
@@ -463,7 +464,8 @@ class TestCondaRecipe(cytest.TestCase):
       raise unittest.SkipTest('the selected archive has no committed history yet')
     with tempfile.TemporaryDirectory() as tmpdir:
       clone = os.path.join(tmpdir, 'clone')
-      result = run([git, 'clone', '--quiet', '--depth', '1', 'file://' + ROOT, clone])
+      result = run([git, 'clone', '--quiet', '--depth', '1', 'file://' + ROOT, clone],
+          env=isolated_git_env(ENV))
       self.assertEqual(result.returncode, 0, result.stdout)
       # The Makefile and the archive of the working tree, at their places.
       for name in ['Makefile', archive]:

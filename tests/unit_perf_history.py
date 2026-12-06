@@ -9,7 +9,8 @@ ties them together.  The page tests need node; the publish test needs git
 '''
 import cytest # from ./lib; must be first
 from benchmarks import NIGHTLY, ROOTDIR, history, records
-import json, os, re, shutil, subprocess, sys, tempfile, unittest
+from cytest.git import isolated_git_env
+import json, os, re, shlex, shutil, subprocess, sys, tempfile, unittest
 
 PERF_DIR = os.path.join(ROOTDIR, 'docs', 'source', 'extra', 'perf')
 PERF_JS = os.path.join(PERF_DIR, 'perf.js')
@@ -60,6 +61,7 @@ def git_version():
     return None
   proc = subprocess.run(
       [GIT, '--version'], capture_output=True, text=True, timeout=TIMEOUT
+    , env=isolated_git_env()
     )
   found = re.search(r'(\d+)\.(\d+)', proc.stdout)
   return tuple(int(x) for x in found.groups()) if found else None
@@ -398,12 +400,12 @@ class TestScripts(unittest.TestCase):
       self.assertTrue(read(script).startswith('#!/bin/bash\n'))
       proc = subprocess.run(
           ['bash', '-n', script], capture_output=True, text=True
-        , timeout=TIMEOUT
+        , timeout=TIMEOUT, env=isolated_git_env()
         )
       self.assertEqual(proc.returncode, 0, proc.stderr)
       proc = subprocess.run(
           ['bash', script], capture_output=True, text=True, timeout=TIMEOUT
-        , cwd=self.tmpdir
+        , cwd=self.tmpdir, env=isolated_git_env()
         )
       self.assertEqual(proc.returncode, 2)
       self.assertIn('usage:', proc.stderr)
@@ -440,15 +442,17 @@ class TestScripts(unittest.TestCase):
     os.chmod(harness, 0o755)
     summary = os.path.join(root, 'summary.md')
     env = dict(os.environ, SUITES='throughput', PERF_FIXTURE=fixture,
-        GITHUB_STEP_SUMMARY=summary)
+        GITHUB_STEP_SUMMARY=summary, REPEAT='3', TIMEOUT='300',
+        TMPDIR=self.tmpdir)
     proc = subprocess.run(['bash', os.path.join(scripts, 'run-perf.sh'),
-        os.path.join(root, 'out')], env=env, capture_output=True, text=True,
+        os.path.join(root, 'out')], env=isolated_git_env(env), capture_output=True, text=True,
         timeout=TIMEOUT)
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
     self.assertIn('Curry / python: 2.000x', read(summary))
     self.assertIn('```text', read(summary))
 
   def git(self, *args, **kwds):
+    kwds['env'] = isolated_git_env(kwds.get('env'))
     proc = subprocess.run(
         [GIT] + list(args), capture_output=True, text=True, timeout=TIMEOUT
       , **kwds
@@ -471,19 +475,176 @@ class TestScripts(unittest.TestCase):
   def publish(self, work, env, *files):
     return subprocess.run(
         ['bash', PUBLISH] + list(files), capture_output=True, text=True
-      , timeout=TIMEOUT, cwd=work, env=env
+      , timeout=TIMEOUT, cwd=work, env=isolated_git_env(env)
       )
 
-  @unittest.skipUnless(GIT, 'git is not installed')
+  def require_publish(self):
+    if not GIT:
+      self.skipTest('git is not installed')
+    version = git_version()
+    if version is None or version < (2, 42):
+      self.skipTest('the orphan worktree needs git 2.42')
+
+  def publish_child(self, env):
+    # A zero exit alone also accepts skips and empty test suites.
+    code = """
+import json, unittest, unit_perf_history as module
+suite = unittest.TestSuite([module.TestScripts('test_publish')])
+result = unittest.TextTestRunner().run(suite)
+print('PUBLISH_RESULT=' + json.dumps(
+    dict(run=result.testsRun, skipped=len(result.skipped))))
+raise SystemExit(not result.wasSuccessful())
+"""
+    env = dict(env, TMPDIR=self.tmpdir)
+    env['PYTHONPATH'] = os.pathsep.join(
+        [os.path.dirname(os.path.abspath(__file__)), env.get('PYTHONPATH', '')])
+    proc = subprocess.run([sys.executable, '-c', code], env=env,
+        capture_output=True, text=True, timeout=TIMEOUT)
+    output = proc.stdout + proc.stderr
+    self.assertEqual(proc.returncode, 0, output)
+    results = [line.removeprefix('PUBLISH_RESULT=')
+        for line in proc.stdout.splitlines() if line.startswith('PUBLISH_RESULT=')]
+    self.assertEqual(len(results), 1, output)
+    self.assertEqual(json.loads(results[0]), {'run': 1, 'skipped': 0}, output)
+
+  def test_publish_trace_env(self):
+    """Every Git child drops the caller's trace destination."""
+    self.require_publish()
+    trace = os.path.join(self.tmpdir, 'git-trace')
+    env = {k: v for k, v in os.environ.items()
+        if not k.upper().startswith('GIT_')}
+    # Without the helper the scenario still passes and only the trace shows.
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+        GIT_TRACE=trace)
+    self.publish_child(env)
+    self.assertFalse(os.path.exists(trace), 'Git inherited the trace destination')
+
+  def test_publish_repository_env(self):
+    """Hook repository selectors cannot redirect the fixture's writes."""
+    self.require_publish()
+    other = os.path.join(self.tmpdir, 'other')
+    # Bootstrap independently of the helper under test. Even a broken helper
+    # can only direct writes to this test's temporary repository.
+    clean = {k: v for k, v in os.environ.items()
+        if not k.upper().startswith('GIT_')}
+    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    # The bootstrap ignores the caller's global ignore and attributes files.
+    bootstrap = dict(clean, GIT_CONFIG_COUNT='2',
+        GIT_CONFIG_KEY_0='core.excludesFile', GIT_CONFIG_VALUE_0=os.devnull,
+        GIT_CONFIG_KEY_1='core.attributesFile', GIT_CONFIG_VALUE_1=os.devnull)
+    def git(*args):
+      proc = subprocess.run([GIT, *args], env=bootstrap, capture_output=True,
+          text=True, timeout=TIMEOUT)
+      self.assertEqual(proc.returncode, 0, proc.stderr)
+      return proc.stdout
+    git('init', '-q', '-b', 'main', other)
+    tracked = os.path.join(other, 'tracked')
+    with open(tracked, 'w') as stream:
+      stream.write('committed\n')
+    git('-C', other, 'add', 'tracked')
+    git('-C', other, '-c', 'user.name=t', '-c', 'user.email=t@example.org',
+        'commit', '-q', '-m', 'sentinel')
+    with open(tracked, 'w') as stream:
+      stream.write('staged\n')
+    git('-C', other, 'add', 'tracked')
+    with open(tracked, 'a') as stream:
+      stream.write('unstaged\n')
+    def snapshot():
+      files = {}
+      for directory, dirs, names in os.walk(other):
+        dirs[:] = [name for name in dirs if name != '.git']
+        for name in names:
+          path = os.path.join(directory, name)
+          with open(path, 'rb') as stream:
+            files[os.path.relpath(path, other)] = stream.read()
+      with open(os.path.join(other, '.git', 'index'), 'rb') as stream:
+        index = stream.read()
+      return git('-C', other, 'rev-parse', 'HEAD'), index, files
+    before = snapshot()
+    env = dict(clean, GIT_DIR=os.path.join(other, '.git'),
+        GIT_WORK_TREE=other, GIT_INDEX_FILE=os.path.join(other, '.git', 'index'))
+    try:
+      self.publish_child(env)
+    finally:
+      self.assertEqual(snapshot(), before, 'hook repository was modified')
+
+  def test_publish_remote_env(self):
+    """The caller's remote receives no history, even after child failure."""
+    self.require_publish()
+    remote = os.path.join(self.tmpdir, 'other.git')
+    clean = {k: v for k, v in os.environ.items()
+        if not k.upper().startswith('GIT_')}
+    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+        TMPDIR=self.tmpdir)
+    proc = subprocess.run([GIT, 'init', '-q', '--bare', remote], env=clean,
+        capture_output=True, text=True, timeout=TIMEOUT)
+    self.assertEqual(proc.returncode, 0, proc.stderr)
+    try:
+      self.publish_child(dict(clean, HISTORY_REMOTE=remote))
+    finally:
+      proc = subprocess.run([GIT, '-C', remote, 'for-each-ref',
+          '--format=%(refname)', 'refs/heads/' + BRANCH], env=clean,
+          capture_output=True, text=True, timeout=TIMEOUT)
+      self.assertEqual(proc.returncode, 0, proc.stderr)
+      self.assertEqual(proc.stdout, '',
+          'caller remote received the history branch')
+
+  def test_publish_hostile_config(self):
+    """Each hostile source is isolated from the other sources."""
+    self.require_publish()
+    marker = os.path.join(self.tmpdir, 'signing attempted')
+    program = os.path.join(self.tmpdir, 'failing signer')
+    with open(program, 'w') as stream:
+      stream.write('#!/bin/sh\n: > %s\nexit 1\n' % shlex.quote(marker))
+    os.chmod(program, 0o755)
+    config = os.path.join(self.tmpdir, 'hostile.gitconfig')
+    with open(config, 'w') as stream:
+      stream.write('[commit]\n  gpgSign = true\n[gpg]\n  program = %s\n'
+          % json.dumps(program))
+    template = os.path.join(self.tmpdir, 'template')
+    os.makedirs(os.path.join(template, 'hooks'))
+    shutil.copy(config, os.path.join(template, 'config'))
+    hook = os.path.join(template, 'hooks', 'pre-commit')
+    shutil.copy(program, hook)
+    os.chmod(hook, 0o755)
+    xdg = os.path.join(self.tmpdir, 'xdg')
+    os.makedirs(os.path.join(xdg, 'git'))
+    with open(os.path.join(xdg, 'git', 'ignore'), 'w') as stream:
+      stream.write('*\n')
+    clean = {k: v for k, v in os.environ.items()
+        if not k.upper().startswith('GIT_')}
+    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    for source in ('file', 'environment', 'template', 'identity',
+        'ignore', 'protocol'):
+      with self.subTest(source=source):
+        if os.path.exists(marker):
+          os.remove(marker)
+        env = dict(clean)
+        if source == 'file':
+          env.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=config)
+        if source == 'environment':
+          env.update(GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='commit.gpgSign',
+              GIT_CONFIG_VALUE_0='true', GIT_CONFIG_KEY_1='gpg.program',
+              GIT_CONFIG_VALUE_1=program)
+        if source == 'ignore':
+          # XDG selects the global ignore; HOME stays the caller's.
+          env['XDG_CONFIG_HOME'] = xdg
+        if source == 'protocol':
+          env['GIT_ALLOW_PROTOCOL'] = 'https'
+        if source == 'template':
+          env['GIT_TEMPLATE_DIR'] = template
+        if source == 'identity':
+          env.update(GIT_AUTHOR_NAME='', GIT_COMMITTER_DATE='invalid date')
+        self.publish_child(env)
+        self.assertFalse(os.path.exists(marker))
+
   def test_publish(self):
     '''
     The publish script against a bare repository: the first run starts the
     branch, the second appends and reports the change, a bad file changes
     nothing.
     '''
-    version = git_version()
-    if version is None or version < (2, 42):
-      self.skipTest('the orphan worktree needs git 2.42')
+    self.require_publish()
     remote = os.path.join(self.tmpdir, 'remote.git')
     work = os.path.join(self.tmpdir, 'work')
     runner = os.path.join(self.tmpdir, 'runner')
@@ -508,6 +669,8 @@ class TestScripts(unittest.TestCase):
     env = dict(os.environ)
     env.update(
         PYTHON=sys.executable, RUNNER_TEMP=runner, HISTORY_BRANCH=BRANCH
+      , HISTORY_REMOTE='origin'
+      , TMPDIR=self.tmpdir
       , GITHUB_STEP_SUMMARY=os.path.join(self.tmpdir, 'summary.md')
       , GITHUB_RUN_ID='123', GITHUB_REPOSITORY='owner/repo'
       , GITHUB_SERVER_URL='https://github.com'
