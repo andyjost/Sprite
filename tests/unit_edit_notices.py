@@ -371,9 +371,14 @@ class TestEvaluationNotices(NoticeCase):
     class ChangingRegistry(dict):
       def values(self):
         raise RuntimeError('dictionary changed size during iteration')
+    # The scan must succeed on the copy, not only leave the evaluation alone:
+    # an edit made before it is warned about.
+    self.write(2)
     self.due()
-    with mock.patch.object(interp, '_modules', ChangingRegistry(interp.modules)):
-      self.assertEqual(self.value(), 1)
+    with capture_log(LOGGER) as log:
+      with mock.patch.object(interp, '_modules', ChangingRegistry(interp.modules)):
+        self.assertEqual(self.value(), 1)
+    self.assertEqual(len(log.data[logging.WARNING]), 1)
 
   def test_snapshot_failure_is_advisory(self):
     interp = curry._interpreter_
