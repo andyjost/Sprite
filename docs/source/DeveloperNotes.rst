@@ -975,6 +975,9 @@ from the process. ORC links the object with ``add_object_img``; Unix uses
 JITLink to preserve unwind registration across independent objects. Resource
 trackers keep the code alive. Each object contains exactly one function, so
 resolving one step cannot materialize unrelated functions.
+Across a reset, linked code is reused only when its constant bindings match
+the current function's bytecode; otherwise the cached object is linked
+against the current constants without optimizing the function again.
 The Windows helper build currently selects ``windows-msvc-elf``; its target
 machine therefore emits ELF objects too. Persistence stores the emitted bytes
 unchanged and uses the same linker and bytecode constant imports as a cold JIT

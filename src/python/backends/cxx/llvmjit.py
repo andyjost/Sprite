@@ -538,7 +538,12 @@ class _JIT(object):
       library.import_symbol(symbol, address)
     for _, symbol, _ in records:
       library.export_symbol(symbol)
-    return library.link(self.lljit, name)
+    tracker = library.link(self.lljit, name)
+    # A runtime key identifies the object and its owner, not the addresses
+    # of imported tables or constants owned by a new bytecode attachment.
+    tracker.constant_bindings = tuple((k, addresses[_constant_symbol(symbol, k)])
+        for _, symbol, constants in records for k in constants)
+    return tracker
 
 
 # A single envelope keeps the small index and the native object in one atomic
@@ -947,7 +952,12 @@ class _CachedModule:
       self.cached = {pair[0][0][0]: pair for pair in objects}
     for tracker, records in jit.generations.get(self.runtime_key, []):
       name, symbol, _ = records[0]
-      self.resolved[name] = (tracker, symbol)
+      # Compare only bindings, without copying the instruction stream. An
+      # attachment may reuse its bytecode record while refreshing its owner.
+      if (not tracker.constant_bindings or
+          curryrt._curryrtbindings._icurry_constants_match(
+              self.items[name], tracker.constant_bindings)):
+        self.resolved[name] = (tracker, symbol)
     jit.object_generations[self.runtime_key] = objects
     _deferred_log(logger, logging.INFO, 'jit cache: module %s, indexed %d functions', *(self.name, len(self.cached)))
     return True

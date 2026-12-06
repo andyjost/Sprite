@@ -225,6 +225,19 @@ namespace
     return std::move(d);
   }
 
+  bool icurry_constants_match_(InfoTable const * info,
+      std::vector<std::pair<size_t, std::uintptr_t>> const & bindings)
+  {
+    Bytecode const * bc = icurry_bytecode(info);
+    if(!bc) return false;
+    for(auto const & binding: bindings)
+      if(binding.first >= bc->consts.size()
+          || reinterpret_cast<std::uintptr_t>(bc->consts[binding.first])
+              != binding.second)
+        return false;
+    return true;
+  }
+
   // Process lifetime, like the runtime's trap callback. Avoid Python object
   // destruction after interpreter shutdown.
   py::object * g_cache_callback = nullptr;
@@ -333,6 +346,10 @@ namespace curryrt { namespace python
       , "The bytecode of an interpreted function as a dict (code, nregs, "
         "nvars, nstack, nconsts, consts), or None for any other info table.  "
         "No heap lock: the thread of the hot tier reads it.", curryrt::python::fork_access{});
+    mod.def("_icurry_constants_match", &icurry_constants_match_
+      , "Compare a linked step's constant slots and addresses with current "
+        "bytecode, without copying instructions or taking the heap lock. "
+        "The caller holds the Python JIT lock.", curryrt::python::fork_access{});
     // The entry points of the JIT take no heap lock: the thread of the hot
     // tier calls them while an evaluation owns the lock.  They read a table
     // and the lists of the interpreter, under their own mutexes, and write
