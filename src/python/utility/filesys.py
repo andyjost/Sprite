@@ -15,12 +15,15 @@ def absolute_path(path):
 
   Resolve only prefixes whose last component is a link followed by '..'.
   Ordinary paths, including links without that step, keep abspath's spelling.
+  Non-text paths after os.fspath use native abspath without a component walk.
   Windows always uses native abspath. Missing components and links that do
   not lead to a directory retain abspath's lexical parent steps.
   """
   if os.name == 'nt':
     return os.path.abspath(path)
   path = os.fspath(path)
+  if not isinstance(path, str):
+    return os.path.abspath(path)
   if os.altsep:
     path = path.replace(os.altsep, os.sep)
   if os.pardir not in path.split(os.sep):

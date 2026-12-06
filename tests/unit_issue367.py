@@ -4,7 +4,7 @@ import os, pathlib, shutil, subprocess, sys, tempfile, unittest, warnings
 from unittest import mock
 import curry
 from curry import config, toolchain
-from curry.toolchain import _destination, _filenames, _frontend, plans
+from curry.toolchain import _destination, _filenames, _frontend, _makecurry, plans
 from curry.tools.repl.repl import REPL
 from curry.utility import filesys
 
@@ -228,7 +228,45 @@ class TestSourcePaths(PathCase):
     self.assertTrue(os.path.isfile(product))
 
 
+class TestContextOutput(PathCase):
+  def test_exit_working_directory(self):
+    source = self.root / 'Input.icy'
+    source.write_bytes(b'context output')
+    context = _makecurry.ToolchainContext(str(source), output='Saved.icy')
+    with context:
+      os.chdir(self.root / 'target')
+    self.assertEqual((self.root / 'target' / 'Saved.icy').read_bytes(),
+        source.read_bytes())
+    self.assertFalse((self.root / 'work' / 'Saved.icy').exists())
+
+  def test_ordinary_output_keeps_stamp(self):
+    source = self.root / 'Input.icy'
+    source.write_bytes(b'context output')
+    products = self.root / 'work' / '.curry' / config.intermediate_subdir()
+    products.mkdir(parents=True)
+    os.chdir(products)
+    output = 'Saved' + config.module_object_suffix()
+    stamp = pathlib.Path(output + '.abi')
+    stamp.write_bytes(b'existing stamp')
+    with mock.patch.object(_makecurry._productlock, 'locked',
+        wraps=_makecurry._productlock.locked) as locked:
+      with _makecurry.ToolchainContext(str(source), output=output):
+        pass
+    self.assertEqual(pathlib.Path(output).read_bytes(), source.read_bytes())
+    self.assertTrue(stamp.is_file())
+    self.assertEqual(stamp.read_bytes(), b'existing stamp')
+    locked.assert_not_called()
+
+
 class TestAbsolutePath(PathCase):
+  def test_source_root_keeps_input_spelling(self):
+    pathlib.Path('Program.curry').write_text('module Program where\n',
+        encoding='ascii')
+    with mock.patch.object(_filenames, 'module_name',
+        wraps=_filenames.module_name) as module_name:
+      self.assertEqual(_frontend.source_root('./Program.curry'), os.getcwd())
+    module_name.assert_called_once_with('./Program.curry')
+
   @cytest.posix_only('POSIX trailing separators on a file alias')
   def test_product_alias_spelling(self):
     pathlib.Path('Target.icy').write_text('unused', encoding='ascii')
@@ -244,7 +282,7 @@ class TestAbsolutePath(PathCase):
         os.path.join('a', '..', 'b'), os.sep * 2 + 'a/b',
         os.path.join(root, '..', '..', 'b'), 'missing/child', '',
         pathlib.Path('a') / '..' / 'b', 'a/../Program.curry.',
-        'a/../Program.curry ', 'a/../NUL'):
+        'a/../Program.curry ', 'a/../NUL', b'plain'):
       with self.subTest(path=path):
         self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
 

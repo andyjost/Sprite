@@ -171,7 +171,8 @@ def source_root(file_in):
   from ._filenames import module_name
   source = filesys.absolute_path(file_in)
   directory = os.path.dirname(source)
-  parts = module_name(source).split('.')
+  selection = source if source != os.path.abspath(file_in) else file_in
+  parts = module_name(selection).split('.')
   root = directory
   for _ in parts[:-1]:
     root = os.path.dirname(root)

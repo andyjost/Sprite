@@ -194,7 +194,7 @@ class ToolchainContext(object):
   def __init__(self, currentfile=None, tidy=False, output=None):
     self.currentfile = currentfile
     self.intermediates = []
-    self.output = absolute_path(output) if output is not None else None
+    self.output = output
     self.tidy = tidy
 
   def __enter__(self):
@@ -202,6 +202,11 @@ class ToolchainContext(object):
 
   def __exit__(self, excty, excva, exctb):
     if excty is None:
+      if self.output is not None:
+        resolved = absolute_path(self.output)
+        if resolved != os.path.abspath(self.output):
+          # Keep ordinary output spelling and anchor it only at exit.
+          self.output = resolved
       # Move the file if "output" was specified.
       if self.copy_required:
         _findcurry.verify_loaded_product(self.currentfile)
@@ -214,7 +219,7 @@ class ToolchainContext(object):
           if canonical:
             from ..backends.cxx.toolchain import Cpp2So
             Cpp2So.remove_stamp(self.output)
-          _productcache._place(self.currentfile, self.output,
+          _productcache._place(self.currentfile, os.path.abspath(self.output),
               link=False, publish=True)
         if self.currentfile not in self.intermediates:
           self.intermediates.append(self.currentfile)

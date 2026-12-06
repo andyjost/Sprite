@@ -5,11 +5,12 @@ Release Notes
 Unreleased
 ==========
 
-On POSIX, file arguments and Curry path entries that step out of a symbolic
-link to an existing directory now select its target's parent. Imports, the
-REPL, command-line inputs and outputs, and saved-module loads use that
-selection and keep source products beside the source. Windows keeps its
-native path normalization (#367, #376).
+On POSIX, a ``..`` component after a symbolic link to an existing directory
+now steps to the parent of the link's target. This applies to file arguments
+and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
+``path`` argument of an import. Imports, the REPL, command-line inputs and
+outputs, and saved-module loads use that selection and keep source products
+beside the source. Windows keeps its native path normalization (#367, #376).
 
 The warning for an edited source now names ``curry.reset()`` and the
 import again (in the REPL, ``:reload``). An evaluation of a goal built
