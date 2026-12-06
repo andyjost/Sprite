@@ -502,7 +502,7 @@ def currentfile(
   curryfile = name
   if not curryfile.endswith('.curry'):
     raise ModuleLookupError('expected .curry extension in %r' % curryfile)
-  curryfile = os.path.abspath(curryfile)
+  curryfile = filesys.absolute_path(curryfile)
   if os.path.isfile(curryfile):
     modulename = _filenames.module_name(curryfile)
   reject_library_shadow(modulename, curryfile, plan.interp)
