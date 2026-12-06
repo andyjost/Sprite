@@ -13,7 +13,7 @@ python-api-implementation-plan.md. Section 12 amends metadata access.
   test_import_explicit_search_path: lines 5776-5777; lane 5.
   test_import_dotted_name_loads_packages: lines 5777-5778; lane 5.
   test_import_hook_identity: lines 5780-5781; lane 5.
-  test_loaded_source_is_not_read_and_warns_once: lines 5778-5780; lane 5.
+  test_loaded_source_is_not_read: lines 5778-5780; lane 5; amended 2026-12-06: an import of a loaded name gives no warning (the owner's decision).
   test_compile_header_registers_name: lines 5789-5791; lane 5.
   test_compile_generated_name_is_registered: lines 5789-5791; lane 5.
   test_compile_imports_modules: lines 5791-5792; lane 5.
@@ -157,14 +157,16 @@ class TestStubModules(cytest.TestCase):
     from curry.lib import Coin
     self.assertIs(Coin, curry.import_('Coin'))
 
-  def test_loaded_source_is_not_read_and_warns_once(self):
+  def test_loaded_source_is_not_read(self):
     with tempfile.TemporaryDirectory() as work:
       source = Path(work) / 'Coin.curry'
       shutil.copyfile(Path(FLOW_PATH) / 'Coin.curry', source)
       M = curry.import_(source)
+      before = source.stat().st_mtime_ns
       source.write_text('module Coin where\ncoin :: Int\ncoin = 9\n')
-      with self.assertWarns(curry.CurryWarning):
-        self.assertIs(curry.import_(source), M)
+      stamp = source.stat()
+      if stamp.st_mtime_ns <= before:
+        os.utime(source, ns=(stamp.st_atime_ns, before + 1))
       with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter('always', curry.CurryWarning)
         self.assertIs(curry.import_(source), M)

@@ -110,8 +110,9 @@ strings.
     and of the Prelude and nothing else: the imports of the module are
     not in scope at the prompt. To use a library at the prompt, define a
     wrapper or re-export the library from the loaded module. Like
-    ``curry.import_``, a second load returns the loaded module and warns
-    once per edit. Use ``:reload`` to read an edited source again.
+    ``curry.import_``, a second load returns the module as it was loaded.
+    The REPL says so when its source changed. Use ``:reload`` to read an
+    edited source.
 
 ``:reload``
     Starts a new session and loads the program and ordered ``:add`` scope

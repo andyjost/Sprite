@@ -1,18 +1,13 @@
 '''
-An edited source is not read again by import_ or :load in one process, and
-the process says so (issue #110).  curry.import_ of a loaded module returns
-the module as it was loaded; when the file changed after the import, a
-warning names the module and the file, once per edit, and the :load of the
-REPL prints it once per :load.  On the C++ backend the background compile
-of tiered execution never changes what a loaded module means: an object
-compiled from the edited source is refused at the swap, and the module
-stays interpreted.  Both backends run the tests of the warning.
+An edited source keeps the loaded program without an import warning.
+The REPL reports edited loads at each command. Background compilation
+keeps its source checks and never changes what a loaded module means.
 '''
 import cytest # from ./lib; must be first
 from cytest.logging import capture_log
 from curry.interpreter import import_ as importer
 from curry.tools.repl import commands, repl
-import curry, itertools, logging, os, shutil, tempfile, unittest
+import curry, itertools, logging, os, shutil, tempfile, unittest, warnings
 from unittest import mock
 
 COMPILE_SECONDS = 120
@@ -73,7 +68,7 @@ class EditedSourceTestCase(cytest.TestCase):
 
 
 class TestImportAfterEdit(EditedSourceTestCase):
-  def test_import_warns_once_per_edit(self):
+  def test_import_after_each_edit_is_silent(self):
     name = self.write_module(TEXT % 1)
     M = curry.import_(name)
     self.assertEqual(self.value(M.f), 1)
@@ -81,27 +76,22 @@ class TestImportAfterEdit(EditedSourceTestCase):
     self.edit_module(name, TEXT % 2)
     self.assertEqual(importer.edited_source(M), self.source(name))
     with capture_log(IMPORT_LOGGER) as log:
-      # The loaded module comes back, and one warning says that the file
-      # was not read again.
+      # The loaded module comes back without reading the file again.
       self.assertIs(curry.import_(name), M)
-      # A second import of the same edit says nothing more, nor does the
+      # A second import stays silent, as does the
       # import of a module that imports it.
       self.assertIs(curry.import_(name), M)
       dep = self.write_module(
           'module %%(name)s where\nimport %s\n\ng :: Int\ng = f\n' % name
         )
       curry.import_(dep)
-    warnings = log.data[logging.WARNING]
-    self.assertEqual(len(warnings), 1, warnings)
-    self.assertIn('module %r was not read again' % name, warnings[0])
-    self.assertIn(self.source(name), warnings[0])
-    self.assertIn('a new process reads the edited file', warnings[0])
+    self.assertEqual(log.data[logging.WARNING], [])
     self.assertEqual(self.value(M.f), 1)
-    # The next edit is reported again.
+    # Another edit also leaves the loaded module unchanged.
     self.edit_module(name, TEXT % 3)
     with capture_log(IMPORT_LOGGER) as log:
       self.assertIs(curry.import_(name), M)
-    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    self.assertEqual(log.data[logging.WARNING], [])
     self.assertEqual(self.value(M.f), 1)
 
   def test_unchanged_source_is_silent(self):
@@ -117,7 +107,7 @@ class TestImportAfterEdit(EditedSourceTestCase):
 
 
 class TestReplLoadAfterEdit(EditedSourceTestCase):
-  def test_load_warns_once_per_edit(self):
+  def test_load_warns_each_command(self):
     name = self.write_module(TEXT % 1)
     filename = self.source(name)
     session = repl.REPL([':load', filename])
@@ -125,17 +115,19 @@ class TestReplLoadAfterEdit(EditedSourceTestCase):
     self.assertEqual(M.__name__, name)
     self.assertEqual(self.value(M.f), 1)
     self.edit_module(name, TEXT % 2)
-    with capture_log(IMPORT_LOGGER) as log:
-      # Like import_, :load warns once for each edit.
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter('always', curry.CurryWarning)
+      # The REPL reports each command that returned an edited module.
       commands.load(session, filename)
       self.assertIs(session.module, M)
       commands.load(session, filename)
       self.assertIs(session.module, M)
-    warnings = log.data[logging.WARNING]
-    self.assertEqual(len(warnings), 1, warnings)
-    for warning in warnings:
-      self.assertIn('module %r was not read again' % name, warning)
-      self.assertIn(filename, warning)
+    notices = [str(w.message) for w in caught]
+    self.assertEqual(len(notices), 2, notices)
+    for notice in notices:
+      self.assertEqual(notice,
+          "module %r was not read again: its source %s changed after it was "
+          "loaded; :reload reads the edited file" % (name, filename))
     self.assertEqual(self.value(M.f), 1)
     # A :load of an unchanged module prints nothing.
     other = self.write_module(TEXT % 5)
@@ -214,11 +206,9 @@ class TestSwapAfterEdit(EditedSourceTestCase):
     with open(self.source(dep), 'w') as stream:
       stream.write(dep_text(20) % {'name': dep})
     os.utime(self.source(dep), (1000000002, 1000000002))
-    with curry._interpreter_._edit_notice_lock:
-      curry._interpreter_._edit_notice_next_scan = 0.0
     with capture_log(IMPORT_LOGGER) as notices:
       self.assertEqual(self.value(D.h, 1), 12)
-    self.assertEqual(len(notices.data[logging.WARNING]), 1)
+    self.assertEqual(notices.data[logging.WARNING], [])
     with capture_log(TIERED_LOGGER) as log:
       self.assertTrue(
           tiered.wait(COMPILE_SECONDS, cytest.raw.interp())
@@ -232,7 +222,7 @@ class TestSwapAfterEdit(EditedSourceTestCase):
     self.assertFalse(tiered.pending(dep))
     self.assertEqual(log.data[logging.WARNING], [])
     # The values are the ones the import read, and the import after the
-    # edit returns the loaded module; the evaluation already warned.
+    # edit returns the loaded module silently.
     self.assertEqual(self.value(D.h, 1), 12)
     with capture_log(IMPORT_LOGGER) as log:
       self.assertIs(curry.import_(dep), D)

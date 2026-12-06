@@ -283,9 +283,9 @@ sequence of the Quickstart twice with an edit between, each in a child
 process.  unit_loadsave.py
 tests the refusal of a second object of a loaded module name, decided
 before the object is opened (issue #109).  unit_reload.py tests that an
-edited source is not read again in one process and that the process says
-so (issue #110): the warning of import_ once per edit, of :load once per
-:load, the warning of a :load or an import of another file of the same
+edited source is not read again in one process (issue #110): import_
+returns the loaded module silently, :load says when the source changed
+once per command, and a :load or an import warns for another file of the same
 module name, the swap refused for an object compiled from an edited
 source, which keeps the module interpreted, and the swap kept for an edit
 of a comment (the check is of the ICurry file, not of the JSON).  An interpreted module that applies
