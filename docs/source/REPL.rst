@@ -120,7 +120,8 @@ strings.
     After a load error, the prompt is at Prelude with empty scope; the old
     program does not answer. The program and ``:add`` names stay remembered
     for the next ``:reload``. Under ``interpret:off`` it is refused; use
-    ``:set interpret new``.
+    ``:set interpret new``. See :doc:`AfterAnEdit` for an edit and reload
+    at the prompt.
 
 ``:eval EXPR``
     Compiles the expression, evaluates it and prints each value on a line
