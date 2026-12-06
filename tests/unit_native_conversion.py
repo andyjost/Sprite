@@ -87,7 +87,8 @@ class TestNativeConversion(cytest.TestCase):
     module = curry.compile('data Item = Item')
     third = conversions.ToPython(interp=interp).expression_symbols
     self.assertIsNot(second, third)
-    curry.reload(module, text='data Item = Other')
+    curry.reset()
+    curry.compile('data Item = Other')
     self.assertIsNot(third, conversions.ToPython(interp=interp).expression_symbols)
     curry.reset()
     self.assertEqual(conversions.ToPython(interp=interp).expression_symbols, {})

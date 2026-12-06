@@ -10,63 +10,39 @@ against the current bytecode before reusing a link. An edited dependency
 that changes those constants now causes the cached object to be linked
 again, so an imported constructor keeps its current tag (#368).
 
-After a compiled module that was loaded from its object is rebuilt and
-reloaded, an import after a reset now runs the object on disk from compiled
-code, where it previously ran the first object loaded (#343).
+``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
+the import lines again. Compiling under a loaded name now asks for
+``curry.reset()`` and another compile, or omitting ``name=`` and the module
+header for a fresh module. Errors for changed loaded products or sources now
+ask to reset the interpreter and import again (decided 2026-12-05; #330,
+#334, #349, #350, #351, #353, #358, #363).
 
-Typed calls and literal conversions record the generations of their
-implicit instance dictionaries, including nested contexts. Late conversions
-record dictionaries as they materialize them; their holding terms raise
-``StaleError`` after a recorded module is reloaded. A conversion that has
-not selected from a module yet takes its current generation (#337).
+Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
+bytecode and image literals instead of retaining a new copy of the Prelude
+at every reset. Held objects still raise ``StaleError`` (#364).
 
-Arguments extracted from list and tuple terms now retain their parent's
-module generations and raise ``StaleError`` after a reload that makes the
-parent stale (#338).
+The REPL's ``:reload`` starts a new session and loads the program again,
+reading every edited module of the program, including imported modules.
+After a compile error the prompt is at Prelude, the old program does not
+answer, and the next ``:reload`` tries again. A flag change after loading a
+literate file now keeps the program (decided 2026-12-05).
 
-Metadata reads through a kept data-type record now raise ``StaleError``
-after its module is reloaded, including when the type or a constructor was
-removed. Its equality and hash remain stable (#348).
+After a compiled module that was loaded from its object is rebuilt,
+an import after a reset now runs the object on disk from compiled code,
+where it previously ran the first object loaded (#343).
 
-A compiled module waiting for the loader gate no longer binds to an old
-version of a dependency that was reloaded meanwhile. The load checks its
-imports again. Changed saved dependencies use the source-import fallback
-when the target is not already loaded and source is available; otherwise
-the load raises ``LoadError``. A reset, including recovery from a failed
-reload, interrupts the waiting load with ``StaleError`` and asks the caller
-to import again (#336).
+A compiled module waiting for the loader gate checks its imports again.
+Changed saved dependencies use the source-import fallback when the target
+is not already loaded and source is available; otherwise the load raises
+``LoadError``. A reset interrupts the waiting load with ``StaleError``
+and asks the caller to import again (#336).
 
-Reload now rebuilds loaded direct and indirect importers in import order,
-including modules added with ``:add`` in the REPL, so calls using new values
-see matching code. Held module objects keep their identity. Earlier terms of
-the rebuilt modules and parsed expressions over them become stale. File
-importers are read again; text importers use their retained text. Reload
-takes the time to rebuild all loaded importers; with the C++ tier of the JIT
-it also cancels that tier's work and arms it again, which adds time even
-without loaded importers (#326).
+Reads of a kept ``curry.info`` record's ``name``, ``file``, ``symbols``
+and ``types`` raise ``StaleError`` after a reset, as a new ``curry.info``
+call does (#326).
 
-A reload is refused before anything changes, with a named error, when an
-importer no longer passes the front end, when the new sources form a cycle
-or need an importer before the reloaded module, when a module that the
-runtime implements is the target or an importer, when a source is missing or
-changes while it is read, or when the loaded modules change during each of
-four checks. Each refusal leaves the session as it was. After a refusal for
-the order or for a runtime module, reset the interpreter and import again;
-after one for a changing source or changing modules, retry (#326).
-
-A kept ``curry.info`` record follows its module after a successful reload.
-Reads of its ``name``, ``file``, ``symbols`` and ``types`` now raise
-``StaleError`` while the module is being reloaded, when a reload completes
-during the read, and after a reset, as a new ``curry.info`` call does
-(#326).
-
-A reload that fails after retirement but before complete publication now
-attempts to reset the interpreter. On success, held modules, terms and
-searches become stale, and ``LoadError`` says to import or compile every
-module again; an interrupt in that interval is re-raised with a reset note.
-If reset itself fails, that failure propagates. A front-end refusal keeps
-the previous code usable. After successful recovery, the REPL returns to
-Prelude with no added modules (#330).
+A kept data-type record refuses its reads after a reset and keeps its
+equality and its hash (#348).
 
 Concurrent type resolution no longer raises a missing-module error when
 expression compilation removes its temporary module, and an instance scan
@@ -104,12 +80,10 @@ Modules with overlapping rules now import even when they use no name from
 the Prelude. This also fixes modules that define their own choice operator
 and modules with an unimplemented external function (#298).
 
-Concurrent type queries no longer leave old signatures or instances cached
-after a module reload (#315).
-
 An explicitly compiled ``Interactive_`` module now stays registered so its
 instances remain usable by typed calls, and compiling under that name again
-raises ``ModuleExistsError``; use ``curry.reload`` to replace its code (#316).
+raises ``ModuleExistsError``; reset and compile again, or omit ``name=``
+and the module header for a fresh module (#316).
 
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes
@@ -125,26 +99,13 @@ missing dependency or parent package when another thread resets the
 interpreter, instead of raising a bare ``KeyError`` (#322).
 
 Module images now track indirectly imported constructors, preventing wrong
-results when an image written after a dependency reload is reused in a later
-process; existing module images and ordinary compiled module objects are
+results when an image written against a changed dependency is reused in a
+later process; existing module images and ordinary compiled module objects are
 rebuilt once, when needed, after upgrading. In a source checkout, run
 ``make stage`` after updating, before preparing or testing modules (#329).
 
-An import now retries instead of saving conflicting versions of a dependency
-in its module image when another thread reloads that dependency (#321).
-
-An import now retries, or reports a compile error, when another thread
-reloads a dependency before the module's image is attached, instead of using
-incompatible constructor tables that could return a wrong value (#323).
-
-Competing imports now bind and publish a module's image in one transaction.
-They no longer combine code from an unpublished attachment with dependencies
-from a later reload, which could return a wrong value (#328).
-
-A reload during another thread's import no longer discards that module's
-queued eager LLVM compilation. Its functions are compiled before the first
-evaluation, including when the reloaded module is unrelated (#327). The case
-of a third thread evaluating during the import is still open (#334).
+Competing imports now bind and publish a module's image in one transaction
+(#328).
 
 An import whose completed image preparation predates a reset now raises
 ``StaleError``, asking the caller to import again, instead of publishing
@@ -152,7 +113,7 @@ native symbols from the old session in a module of the new session (#325).
 
 The bootstrap used by ``curry.compile`` with ``interpret:off`` now protects
 its dependency view and temporary native module through rendering. A reset
-or reload waits for that module's retirement before entering the native
+waits for that module's retirement before entering the native
 gate; a stale view raises ``StaleError`` before binding (#331). An import or
 compilation whose plan fails after the interpreter was reset raises
 ``StaleError``, and the caller repeats the import or compilation.
@@ -301,10 +262,9 @@ and DefaultRules times out (#242).
   Interpreted reserved importers keep their interpreter's dependencies; compiled
   slots, C++ hot jobs and first-use compilation preserve the selected registry.
   Two constructor classes compare by identity. The work of the LLVM hot tier
-  belongs to the interpreter that made it: a reset or a reload drops that
-  interpreter's queued and posted work, a reload rearms the functions that
-  stay loaded, a step is installed only for the attachment it was compiled
-  for, and ``curry.reload`` refuses a module of another interpreter.
+  belongs to the interpreter that made it: a reset drops that
+  interpreter's queued and posted work, and a step is installed only
+  for the attachment it was compiled for.
 - Validate reusable products by content and publish complete generations:
   protect cache and JIT mappings, ICurry receipts, image inputs, exported
   files, precompiled headers and tiered adoption; require publication locks.
@@ -318,7 +278,7 @@ and DefaultRules times out (#242).
   Still open: property bindings do not apply their heap guards (#195); the
   ``icurry_is_jit`` race with native step/aux writers (#196).
 
-- Serve loaded modules from memory until reload or reset, without product
+- Serve loaded modules from memory until reset, without product
   snapshots; product-file readers verify the digests recorded at load.
 - Library modules follow Curry path order; only runtime builtin module names
   are reserved, allowing CurryCheck's EasyCheck dependency to load.

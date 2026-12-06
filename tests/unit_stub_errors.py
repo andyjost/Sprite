@@ -371,7 +371,7 @@ class TestStubErrors(cytest.TestCase):
       curry.compile('f :: Int\nf = 2', name='Same')
     self.assertEqual(
         str(caught.exception)
-      , "module 'Same' is loaded; curry.reload(curry.modules['Same'], text=...) replaces its code"
+      , "module 'Same' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module"
       )
 
   def test_missing_symbol_message(self):

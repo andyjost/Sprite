@@ -484,7 +484,7 @@ class TestFormatStamp(ToolchainTestCase):
     prereq = _findcurry.currentfile(plan, name, [self.srcdir])
     self.assertEqual(prereq, self.cached_file(name, '.so'))
     self.write_cpp(name, [self.IMPORTS, self.stamp(1), self.STALE])
-    with self.assertRaisesRegex(ValueError, 'changed since it was loaded; reload it'):
+    with self.assertRaisesRegex(ValueError, 'changed since it was loaded; reset the interpreter and import again'):
       _findcurry.currentfile(plan, name, [self.srcdir])
 
   def test_source_only_plan_refuses_a_stale_file(self):

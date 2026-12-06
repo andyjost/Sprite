@@ -218,7 +218,7 @@ class Interpreter(object):
     backend hands the tables of each module to the runtime
     (IBackend.module_unlinked), so a module of the same name made later
     runs its own code while an object of the old module is alive (issue
-    #114).  ``reset`` and ``reload`` call this.
+    #114).  ``reset`` and a Python package reload call this.
     '''
     for name, module in self.modules.copy().items():
       module = getHandle(module)

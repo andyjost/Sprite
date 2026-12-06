@@ -138,7 +138,7 @@ and ``args`` and it can go back into Curry.
 Record patterns use field names; positional constructors expose ``_0``,
 ``_1`` and so on.  Equality and hashing are structural; ordering uses
 Curry's compare when the type has an Ord instance.  Classes and values
-held across reload or reset become stale.  The public type's class lives
+held across reset become stale.  The public type's class lives
 in metadata, leaving a same-named constructor on the module.
 
 .. _logic-choices:
@@ -331,12 +331,13 @@ replace ``curry.path`` to change the search path.
 
 :ref:`04: Session <example-04>` demonstrates the complete workflow.
 ``compile`` registers source under ``name=``, its module header or a fresh
-``Interactive_N``.  ``reload`` updates the module in place and stales
-held terms:
+``Interactive_N``.  Reset the session and compile again after an edit;
+held terms become stale:
 
     >>> M = curry.compile('answer :: Int\nanswer = 41', name='Session')
     >>> old = M.answer
-    >>> _ = curry.reload(M, text='answer :: Int\nanswer = 42')
+    >>> curry.reset()
+    >>> M = curry.compile('answer :: Int\nanswer = 42', name='Session')
     >>> curry.eval(M.answer).one()
     42
     >>> try:
@@ -345,10 +346,10 @@ held terms:
     ...   print('build the term again from M')
     build the term again from M
 
-Loaded modules are served from memory until reload or reset.
-Text modules require ``text=`` on reload.  File modules reread their source
-when text is omitted; under ``interpret='off'`` a reload requires
-a new process or ``reset(interpret='new')`` before import.
+Loaded modules are served from memory until reset.
+After editing a file, call ``curry.reset()`` and run the import lines again.
+To compile another text module without resetting, leave out ``name=``
+and its module header to get a fresh name.
 ``wait(M)`` waits for the whole-module compile of ``M`` that the C++
 backend of the JIT runs in a child process; ``wait()`` joins all of them.
 Under LLVM there is nothing to wait for and both return at once.  ``reset(**flags)`` starts a new session,
@@ -514,7 +515,7 @@ Thus ``python -m curry`` works from the project root after installation,
 without ``cypm exec``.
 
 The first file on the Curry path defines a module, including a library module.
-A loaded module keeps its name until reset or reload; another import returns
+A loaded module keeps its name until reset; another import returns
 it, warning if an explicitly named file differs.
 Names implemented by the runtime are reserved: an outside file with such a
 name is refused with a message naming both files.

@@ -173,22 +173,6 @@ class TestReplLoadAfterEdit(EditedSourceTestCase):
     self.assertEqual(self.value(M.f), 1)
 
 
-class TestLoadedExpressionScope(EditedSourceTestCase):
-  def test_parse_keeps_loaded_scope_after_reload_refusal(self):
-    name = self.write_module(TEXT % 1)
-    module = curry.import_(name)
-    self.edit_module(name, 'module %(name)s where\nf = )\n')
-    if curry.flags['interpret'] in ('new', 'all'):
-      error = curry.CompileError
-    else:
-      error = curry.LoadError
-    with self.assertRaises(error):
-      curry.reload(module)
-    goal = curry.parse('f + 1', imports=[module])
-    self.assertEqual(curry.eval(goal).one(), 2)
-    self.assertEqual(curry.typeof(curry.parse('f', imports=[module])), 'Int')
-
-
 class TestSwapAfterEdit(EditedSourceTestCase):
   def setUp(self):
     super().setUp()
@@ -283,25 +267,3 @@ class TestSwapAfterEdit(EditedSourceTestCase):
     self.assertFalse(curryrt.icurry_is_interpreted(B.g.info))
     self.assertFalse(curryrt.icurry_is_interpreted(D.h.info))
     self.assertEqual(self.value(D.h, 1), 12)
-
-
-class TestReplacement(cytest.TestCase):
-  def test_frontend_refusal_keeps_the_current_module_usable(self):
-    module = curry.compile('f :: Int\nf = 1', name='RefusedReload')
-    old = module.f
-    with self.assertRaises(curry.CompileError):
-      curry.reload(module, text='f = )')
-    self.assertIs(curry.modules['RefusedReload'], module)
-    self.assertEqual(curry.eval(old).one(), 1)
-    self.assertEqual(curry.eval(module.f).one(), 1)
-
-  def test_text_reload_keeps_its_import_scope(self):
-    scope = curry.compile('helper :: Int\nhelper = 40', name='ReloadScope')
-    module = curry.compile('f :: Int\nf = helper + 1',
-        name='ReloadScoped', imports=[scope])
-    old = module.f
-    self.assertEqual(curry.eval(old).one(), 41)
-    curry.reload(module, text='f :: Int\nf = helper + 2')
-    self.assertEqual(curry.eval(module.f).one(), 42)
-    with self.assertRaises(curry.StaleError):
-      curry.eval(old).one()

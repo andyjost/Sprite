@@ -6,7 +6,6 @@ python-api-implementation-plan.md. Section 12 amends metadata access.
   test_import_example: lines 5783-5784; lane 5.
   test_compile_setup_example: lines 5797; lane 5.
   test_compile_result_example: lines 5797-5799; lane 5.
-  test_reload_example: lines 5817-5818; lane 5.
   test_reset_example: lines 5832-5833; lane 5.
   test_save_example: lines 5845; lane 5.
   test_load_example: lines 5856-5857; 6667-6677; lane 5.
@@ -21,9 +20,7 @@ python-api-implementation-plan.md. Section 12 amends metadata access.
   test_compile_imports_names: lines 5791-5792; lane 5.
   test_compile_loaded_name_is_rejected: lines 5792-5794; lane 5.
   test_compile_refusal_is_compile_error: lines 5794-5795; lane 1.
-  test_reload_text_updates_in_place_and_stales_terms: lines 5804-5809; lane 5.
-  test_reload_text_module_requires_text: lines 5804-5806; lane 5.
-  test_reload_file_limit_names_ways_out: lines 5810-5815; lane 5.
+  test_reset_text_and_stales_terms: lines 5804-5809; lane 5.
   test_reset_keeps_path_and_purges_import_hook: lines 5825-5827; lane 5.
   test_reset_stales_term: lines 5826-5828; lane 5.
   test_reset_stales_variable: lines 5826-5828; lane 5.
@@ -51,9 +48,10 @@ python-api-implementation-plan.md. Section 12 amends metadata access.
   test_environment_flag_validator_matches_reset: lines 5828-5830; 5877-5879; lane 5.
   test_import_literate_file: lines 5774-5777; lane 5.
   test_path_order_selects_first_module: lines 5872-5875; lane 5.
-  test_reload_reads_edited_source_in_place: lines 5804-5809; 5814-5815; lane 5.
+  test_reset_reads_edited_source: lines 5804-5809; 5814-5815; lane 5.
 
-Examples left out: none. Setup prompts have their own tests; result
+In-place-only examples are removed by the decision of 2026-12-05.
+Setup prompts have their own tests; result
 tests repeat their setup so they can run independently.
 The import example runs in the fixture directory. Save/load examples
 keep Coin.so literally, including on Python. Child processes save objects
@@ -112,10 +110,6 @@ class TestStubModules(cytest.TestCase):
     N = curry.compile('f :: Int -> Int\nf x = x + 1', name='N')
     self.assertEqual(list(curry.eval(N.f(1))), [2])
 
-  def test_reload_example(self):
-    curry.reset(interpret='new')
-    Coin = curry.import_('Coin')
-    self.assertIs(curry.reload(Coin), Coin)
 
   def test_reset_example(self):
     curry.import_('Coin')
@@ -204,29 +198,17 @@ class TestStubModules(cytest.TestCase):
     with self.assertRaises(curry.CompileError):
       curry.compile('f = )')
 
-  def test_reload_text_updates_in_place_and_stales_terms(self):
+  def test_reset_text_and_stales_terms(self):
+    curry.reset(interpret='all', jit='off')
     M = curry.compile('f :: Int\nf = 1', name='StubReload')
     old = M.f
-    self.assertIs(curry.reload(M, text='f :: Int\nf = 2'), M)
+    curry.reset()
+    M = curry.compile('f :: Int\nf = 2', name='StubReload')
     self.assertEqual(curry.eval(M.f).one(), 2)
     with self.assertRaises(curry.StaleError):
       curry.eval(old).one()
 
-  def test_reload_text_module_requires_text(self):
-    M = curry.compile('f :: Int\nf = 1')
-    with self.assertRaises(curry.LoadError) as caught:
-      curry.reload(M)
-    self.assertIn('text', str(caught.exception))
 
-  def test_reload_file_limit_names_ways_out(self):
-    Coin = curry.import_('Coin')
-    if curry.flags['backend'] == 'cxx' and curry.flags['interpret'] == 'off':
-      with self.assertRaises(curry.LoadError) as caught:
-        curry.reload(Coin)
-      self.assertIn("curry.reset(interpret='new')", str(caught.exception))
-      self.assertIn('process', str(caught.exception))
-    else:
-      self.assertIs(curry.reload(Coin), Coin)
 
   def test_reset_keeps_path_and_purges_import_hook(self):
     from curry.lib import Coin
@@ -428,15 +410,20 @@ class TestStubModules(cytest.TestCase):
       curry.path[:0] = [first, second]
       self.assertEqual(curry.eval(curry.import_('StubPathOrder').f).one(), 1)
 
-  def test_reload_reads_edited_source_in_place(self):
+  def test_reset_reads_edited_source(self):
     curry.reset(interpret='new')
     with tempfile.TemporaryDirectory() as work:
       source = Path(work) / 'Coin.curry'
       shutil.copyfile(Path(FLOW_PATH) / 'Coin.curry', source)
       M = curry.import_(source)
       old = M.inc(1)
+      before = source.stat().st_mtime_ns
       source.write_text(source.read_text().replace('inc x = x + 1', 'inc x = x + 2'))
-      self.assertIs(curry.reload(M), M)
+      stat = source.stat()
+      if stat.st_mtime_ns <= before:
+        os.utime(source, ns=(stat.st_atime_ns, before + 1))
+      curry.reset()
+      M = curry.import_(source)
       self.assertEqual(curry.eval(M.inc(1)).one(), 3)
       with self.assertRaises(curry.StaleError):
         curry.eval(old).one()

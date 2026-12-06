@@ -250,109 +250,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     assert first.eval(again.f(10)).one() == 12
 ''')
 
-  def test_llvm_cached_reload_during_resolution(self):
-    self._llvm_cached_reload_during_resolution(False)
 
-  def test_llvm_cached_reload_after_refused_publication(self):
-    self._llvm_cached_reload_during_resolution(True)
 
-  def _llvm_cached_reload_during_resolution(self, blocked):
-    try:
-      import llvmlite
-    except ImportError:
-      self.skipTest('llvmlite is unavailable')
-    self.run_child(r'''
-import logging, os, shutil, sys, tempfile
-from pathlib import Path
-from unittest import mock
-os.environ['SPRITE_JIT_THRESHOLD'] = '1000000000'
-from curry.interpreter import Interpreter, session
-from curry.backends.cxx import curryrtbindings as rt, llvmjit
-flags = {'interpret': 'all', 'jit': 'hot', 'jit_backend': 'llvm', 'inline_budget': 0}
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as work:
-    os.environ['SPRITE_JIT_CACHE'] = str(Path(work) / 'cache')
-    source = Path(work) / 'ReloadCached.curry'
-    refused = []
-    seeds = []
-    pinned = None
-    for value in (17, 29):
-        source.write_text('module ReloadCached where\nf :: Int -> Int\nf n = %d\n' % value)
-        fill = Interpreter(flags=flags)
-        fill.path.insert(0, work)
-        m = fill.import_('ReloadCached')
-        context = llvmjit._jit.modules[rt.icurry_address(m.f.info)]
-        replace = os.replace
-        def replace_unpinned(src, dst):
-            if BLOCKED and pinned is not None and dst == pinned.path:
-                assert not pinned.stream.closed
-                refused.append(dst)
-                raise PermissionError('open destination')
-            return replace(src, dst)
-        with mock.patch.object(os, 'replace', side_effect=replace_unpinned):
-            llvmjit.compile(m.f.info, 'ReloadCached.f')
-        # A refused local replacement publishes privately. Save that actual
-        # publication before the next fill can prune older private keys.
-        assert context.index is not None, 'cache was not published'
-        seed = Path(work) / ('%d.jit' % value)
-        shutil.copy2(context.index.path, seed)
-        seeds.append((seed, context.private, context.key))
-        if pinned is None:
-            pinned = context.index
-    if BLOCKED:
-        assert len(refused) == 1, refused
-        assert context.index.path == context.private
-    for seed, private, key in seeds:
-        Path(private).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(seed, private)
-        objects = llvmjit._read_cache(private, key)
-        try:
-            assert {records[0][0] for records, _ in objects} == {'ReloadCached.f'}
-        finally:
-            objects.close()
-    source.write_text('module ReloadCached where\nf :: Int -> Int\nf n = 17\n')
-    first = Interpreter(flags=flags)
-    first.path.insert(0, work)
-    m = first.import_('ReloadCached')
-    info = m.f.info
-    old = llvmjit._jit.modules[rt.icurry_address(info)]
-    assert 'ReloadCached.f' in old.cached and not old.resolved
-    seen = []
-    callback_errors = []
-    class Reload(logging.Handler):
-        def emit(self, record):
-            if seen or 'resolved ReloadCached.f' not in record.getMessage():
-                return
-            seen.append(record.getMessage())
-            try:
-                assert not llvmjit._lock.locked()
-                session.reload(first, m, text='f :: Int -> Int\nf n = 29\n')
-                assert rt.icurry_address(m.f.info) == rt.icurry_address(info)
-                new = llvmjit._jit.modules[rt.icurry_address(info)]
-                assert new is not old and 'ReloadCached.f' in new.cached
-            except Exception as exc:
-                # The native resolver treats callback exceptions as misses.
-                # Report fixture failures outside that exception boundary.
-                callback_errors.append(exc)
-    handler = Reload()
-    llvmjit.logger.addHandler(handler)
-    llvmjit.logger.setLevel(logging.INFO)
-    before = llvmjit.statistics().copy()
-    try:
-        value = first.eval(m.f(0)).one()
-    finally:
-        llvmjit.logger.removeHandler(handler)
-    if callback_errors:
-        raise callback_errors[0]
-    assert value == 29, 'old cached address was installed'
-    assert len(seen) == 1
-    new = llvmjit._jit.modules[rt.icurry_address(info)]
-    assert 'ReloadCached.f' in new.resolved, 'replacement trampoline was overwritten'
-    assert rt.icurry_is_jit(info)
-    after = llvmjit.statistics()
-    assert after['linked'] == before['linked'] + 2, (before, after)
-    assert after['functions'] == before['functions'], (before, after)
-    assert first.eval(m.f(0)).one() == 29
-'''.replace('BLOCKED', repr(blocked)))
 
   def test_llvm_direct_compile_refused_install_counts(self):
     try:
@@ -439,134 +338,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     assert not rt.icurry_is_jit(info)
 ''')
 
-  def test_reload_refuses_another_interpreters_module(self):
-    try:
-      import llvmlite
-    except ImportError:
-      self.skipTest('llvmlite is unavailable')
-    self.run_child(r'''
-import os, threading, time
-os.environ['SPRITE_JIT_THRESHOLD'] = '2'
-import curry
-from curry.interpreter import Interpreter, session
-from curry.utility.locking import native_metadata
-from curry.backends.cxx import curryrtbindings as rt, llvmjit
-flags = {'interpret': 'all', 'jit': 'hot', 'jit_backend': 'llvm', 'inline_budget': 0}
-first, second = Interpreter(flags=flags), Interpreter(flags=flags)
-curry._interpreter_ = second
-entered, release, done = threading.Event(), threading.Event(), threading.Event()
-original = llvmjit._compile_groups_locked
-def held(*args, **kw):
-    entered.set()
-    assert release.wait(30)
-    try:
-        return original(*args, **kw)
-    finally:
-        done.set()
-llvmjit._compile_groups_locked = held
-a = first.compile('f :: Int -> Int\nf n = 11\n', modulename='ForeignReload')
-b = second.compile('f :: Int -> Int\nf n = 22\n', modulename='ForeignReload')
-info = a.f.info
-for _ in range(2):
-    assert first.eval(a.f(0)).one() == 11
-assert entered.wait(30)
-tokens = [rt.icurry_work(m.f.info) for m in (a, b)]
-try:
-    for reload in (curry.reload, lambda m, **kw: session.reload(second, m, **kw),
-                   lambda m, **kw: native_metadata(session._replace_module)(
-                       second, m, None, kw['text'], ())):
-        try:
-            reload(a, text='g :: Int\ng = 33\n')
-        except curry.exceptions.StaleError as error:
-            assert 'another interpreter' in str(error), str(error)
-        else:
-            raise AssertionError('foreign module reload was accepted')
-        assert all(token.valid for token in tokens), 'reload mutated a generation'
-        assert first.modules['ForeignReload'] is a
-        assert second.modules['ForeignReload'] is b
-        assert first.eval(a.f(0)).one() == 11
-        assert second.eval(b.f(0)).one() == 22
-finally:
-    release.set()
-assert done.wait(30)
-deadline = time.monotonic() + 30
-while not rt.icurry_is_jit(info):
-    rt.icurry_apply_posted()
-    assert time.monotonic() < deadline, llvmjit.statistics()
-    time.sleep(.005)
-assert first.eval(a.f(0)).one() == 11
-assert second.modules['ForeignReload'] is b
-assert second.eval(b.f(0)).one() == 22
-''')
 
-  def test_llvm_reload_rearms_loaded_functions(self):
-    self._llvm_reload_rearms(False)
 
-  def test_llvm_reload_preserves_other_hot_work(self):
-    self._llvm_reload_rearms(True)
 
-  def _llvm_reload_rearms(self, other):
-    try:
-      import llvmlite
-    except ImportError:
-      self.skipTest('llvmlite is unavailable')
-    self.run_child(r'''
-import os, sys, tempfile, threading, time
-from pathlib import Path
-os.environ['SPRITE_JIT_THRESHOLD'] = '4'
-import curry
-from curry.interpreter import Interpreter
-from curry.backends.cxx import curryrtbindings as rt, llvmjit
-from curry.objects.handle import getHandle
-flags = {'interpret': 'all', 'jit': 'hot', 'jit_backend': 'llvm', 'inline_budget': 0}
-first = Interpreter(flags=flags)
-second = Interpreter(flags=flags) if %r else first
-curry._interpreter_ = first
-with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as work:
-    for name, body in [('ReloadRearmM', 'f :: Int\nf = 1\n'),
-                       ('ReloadRearmN', 'g :: Int -> Int\ng n = 17\nh :: Int -> Int\nh n = 23\nk :: Int -> Int\nk n = 29\n')]:
-        (Path(work) / (name + '.curry')).write_text('module ' + name + ' where\n' + body)
-    first.path.insert(0, work)
-    if second is not first:
-        second.path.insert(0, work)
-    m = first.import_('ReloadRearmM')
-    n = second.import_('ReloadRearmN')
-    def call(function, value, count):
-        for _ in range(count):
-            assert second.eval(function(0)).one() == value
-    def swapped(function):
-        deadline = time.monotonic() + 3
-        while not rt.icurry_is_jit(function.info):
-            rt.icurry_apply_posted()
-            assert time.monotonic() < deadline, (function, llvmjit.statistics())
-            time.sleep(0.005)
-    call(n.g, 17, 4)
-    swapped(n.g)
-    # Hold taken work without making the reload caller own a JIT lock.
-    entered, release = threading.Event(), threading.Event()
-    original = llvmjit._compile_groups_locked
-    def held(*args, **kw):
-        entered.set()
-        assert release.wait(10)
-        return original(*args, **kw)
-    llvmjit._compile_groups_locked = held
-    call(n.k, 29, 5)
-    assert entered.wait(3), llvmjit.statistics()
-    old = rt.icurry_work(n.h.info)
-    try:
-        curry.reload(m, text='f :: Int\nf = 2\n')
-        current = rt.icurry_work(n.h.info)
-        assert old.valid == (second is not first)
-        assert rt.icurry_is_jit(n.g.info), 'reload discarded compiled code'
-    finally:
-        release.set()
-    call(n.h, 23, 5)
-    swapped(n.h)
-    assert current.valid, 'still-loaded bytecode retained a stale generation'
-    call(n.k, 29, 4)
-    swapped(n.k)
-    assert second.eval(n.g(0)).one() == 17
-''' % other)
 
   def test_llvm_reset_discards_taken_work(self):
     self._llvm_reset_work(False)
@@ -586,14 +360,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
   def test_llvm_lazy_cross_interpreter_after_reset(self):
     self._llvm_reset_work(False, lazy=True)
 
-  def test_llvm_reload_discards_taken_work(self):
-    self._llvm_reset_work(False, reload=True)
 
-  def test_llvm_reload_discards_posted_work(self):
-    self._llvm_reset_work(False, reload=True, posted=True)
 
   def _llvm_reset_work(self, between, cross=False, hard=False, lazy=False,
-                       reload=False, posted=False):
+                       posted=False):
     try:
       import llvmlite
     except ImportError:
@@ -607,7 +377,7 @@ from curry.interpreter import Interpreter
 from curry.backends.cxx import curryrtbindings as rt, llvmjit
 flags = {'interpret': 'all', 'jit': 'hot', 'jit_backend': 'llvm', 'inline_budget': 0}
 first, second = Interpreter(flags=flags), Interpreter(flags=flags)
-cross, hard, lazy, reload, posted = %r, %r, %r, %r, %r
+cross, hard, lazy, posted = %r, %r, %r, %r
 if hard:
     curry._interpreter_ = first
 entered, release, done = threading.Event(), threading.Event(), threading.Event()
@@ -697,11 +467,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
             assert first.eval(a.f33(0)).one() == 11
     owner = first._its.registry_id
     try:
-        if reload:
-            curry._interpreter_ = first
-            again = curry.reload(a, text='g :: Int -> Int\ng n = 33\n')
-            assert again is a and not hasattr(again, 'f0')
-        elif hard:
+        if hard:
             if hard == 'helper':
                 from curry.interpreter import reload as hard_reload
                 hard_reload('curry', flags)
@@ -715,8 +481,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         remaining = rt.icurry_take_hot()
         assert all(ticket.owner != owner for ticket in remaining)
         write(33)
-        if not reload:
-            again = first.import_('RetiredHot')
+        again = first.import_('RetiredHot')
     finally:
         release.set()
     assert done.wait(30)
@@ -730,12 +495,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     assert len(compiled) == (2 if between else 1 if posted else 0), ('stale batches compiled', len(compiled))
     if not between and not posted:
         assert not posts, ('retired steps posted', posts)
-    assert first.eval((again.g if reload else again.f0)(0)).one() == 33
+    assert first.eval(again.f0(0)).one() == 33
     assert second.eval(b.f(0)).one() == 22
     assert logged.wait(30), logs
     if not between and not posted:
         assert not any('jit hot: compiled RetiredHot.' in line for line in logs), logs
-''' % (lazy, cross, hard, lazy, reload, posted, between))
+''' % (lazy, cross, hard, lazy, posted, between))
 
   def test_eager_reset_preserves_other_cxx_hot_threshold(self):
     self.run_child(r'''

@@ -308,7 +308,7 @@ print(json.dumps(dict(before=list(before.imports), after=list(raw.imports),
     top = TOP.replace('chooseTop b = pick True b', 'chooseTop b = wrapped b && b')
     self.check_symbols(mid, top, 'R')
 
-  def test_public_reload_image_in_fresh_process(self):
+  def test_public_replacement_image_in_fresh_process(self):
     with tempfile.TemporaryDirectory() as directory:
       root = pathlib.Path(directory)
       self.fixture(root)
@@ -318,7 +318,9 @@ dep = curry.modules['Dep329']
 old_mid = getHandle(mid).icurry
 old_version = getattr(mid, '.version')
 assert curry.eval(mid.pick(True, True)).one() is True
-curry.reload(dep, text=%r)
+curry.reset()
+dep = curry.compile(%r, name='Dep329')
+mid = curry.import_('Mid329')
 assert curry.modules['Mid329'] is mid
 assert getattr(mid, '.version') is not old_version
 assert getHandle(mid).icurry is not old_mid
@@ -329,7 +331,7 @@ assert not pathlib.Path(image.filename(str(source))).exists()
 top = curry.import_(source)
 raw = getHandle(top).icurry
 assert pathlib.Path(raw._loaded_generation.image) == pathlib.Path(image.filename(str(source)))
-# Reload rebuilds Mid (#326), so specialization uses the new Dep generation.
+# Import rebuilds Mid, so specialization uses the new Dep generation.
 value = curry.eval(top.chooseTop(top.makeTop)).one()
 assert value is True, value
 assert 'Dep329' not in _loadcurry.loadicurry(raw.filename).imports

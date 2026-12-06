@@ -112,7 +112,7 @@ class TestSurface(cytest.TestCase):
       self.assertNotIn(flag, curry.flags)
 
   def test_session_signatures(self):
-    for name in ('import_', 'compile', 'reload', 'save', 'load', 'wait'):
+    for name in ('import_', 'compile', 'save', 'load', 'wait'):
       self.assertIn(name, self.names)
     self.assertEqual(list(inspect.signature(curry.wait).parameters), ['module'])
     self.assertEqual(list(inspect.signature(curry.reset).parameters), ['flags'])

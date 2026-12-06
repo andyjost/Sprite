@@ -2,7 +2,7 @@
 anonymous module -> Interactive_0 ['Interactive_0', 'Prelude']
 natFromInt 3 -> [I (I (I O))]
 'Named' in curry.modules -> True
-the same name again !! ModuleExistsError: module 'Named' is loaded; curry.reload(curry.modules['Named'], text=...) replaces its code
+the same name again !! ModuleExistsError: module 'Named' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module
 five -> [I (I (I (I (I O))))]
 imports=['Data.List'] -> [1, 2]
 the import line of the text -> [1, 2]

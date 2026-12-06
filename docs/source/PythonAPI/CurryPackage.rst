@@ -37,8 +37,7 @@ Interpreter flags
 The environment variable ``SPRITE_INTERPRETER_FLAGS`` sets the initial
 flags of a process (``interpret:off,rotation:steps:65536``).  Use
 ``curry.reset(**flags)`` to start a new session with other flags.  Reset retains ``curry.path`` and makes earlier
-terms stale.  ``curry.reload(module, text=...)`` replaces a module's code;
-it does not set interpreter flags.  The docstring of ``curry.interpreter.flags``
+terms stale.  After an edit, call ``curry.reset()`` and import again.  The docstring of ``curry.interpreter.flags``
 (``help(curry.interpreter.flags)``) describes every flag at length; the table names them with their defaults.
 
 .. list-table::

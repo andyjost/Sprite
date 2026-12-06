@@ -23,69 +23,72 @@ def load(repl, arg):
   Loads the module that the file name or module name ``arg`` names, as
   :load does.  Sets ``repl.module`` and ``repl.loaded``.
   '''
-  # :load accepts a local source basename even when CPM's path contains
-  # only package source directories. Import it through the file API.
-  source = arg if arg.endswith('.curry') else arg + '.curry'
-  target = os.path.abspath(source) if os.path.isfile(source) else arg
-  if os.path.isfile(source):
-    # Named transitive imports also need the local program's search root.
-    dirname = os.path.dirname(target)
-    if dirname not in curry.path:
-      curry.path.insert(0, dirname)
-  repl.module = curry.import_(target)
+  if repl.module is None and repl.reload_pending:
+    # A failed recovery may have left no usable session at all.
+    repl.set_flags(_loading=True)
+  module, target = load_program(arg)
+  repl.module = module
+  repl.loaded_target = target
   repl.added = []
+  repl.added_names = []
+  repl.reload_pending = False
   curry.program_name = curry.info(repl.module).name
   repl.loaded = arg
   repl.loaded_name = repl.module.__name__
   filename = curry.info(repl.module).file
+  repl.loaded_source = filename
   if filename is not None:
     dirname = os.path.dirname(os.path.abspath(filename))
     if dirname not in curry.path:
       curry.path.insert(0, dirname)
 
 
+def load_program(arg):
+  """Import a :load argument and return its stable selection for a restart."""
+  # A local basename is also a file selection. Keep its absolute path so
+  # later changes of directory or search path cannot select another file.
+  source = arg if arg.endswith('.curry') else arg + '.curry'
+  is_file = arg.endswith(('.curry', '.lcurry')) or os.sep in arg \
+      or bool(os.altsep and os.altsep in arg)
+  selection = os.path.abspath(source) if os.path.isfile(source) else arg
+  # Anchor explicit files without folding link/.. or resolving links. The
+  # first import keeps master's spelling; a restart keeps its location.
+  target = (os.path.join(os.getcwd(), selection) if is_file else selection)
+  if os.path.isfile(source):
+    dirname = os.path.dirname(selection)
+    if dirname not in curry.path:
+      curry.path.insert(0, dirname)
+  return curry.import_(selection), target
+
+
 def cmdReload(repl):
-  """Read the current module's source again, in place."""
+  """Start a new session and load the remembered program and :add scope again."""
   if repl.args:
     raise ValueError("':reload' takes no arguments")
-  if repl.module is None:
-    raise ValueError('No module loaded')
-  from ...objects.terms import check_module
-  try:
-    curry.reload(repl.module)
-  except BaseException:
-    try:
-      check_module(repl.module)
-    except curry.StaleError:
-      # Reset invalidated the whole expression scope. Keep the prompt usable
-      # even when reset itself failed before loading a new Prelude.
-      repl.module = None
-      repl.added = []
-      repl.loaded = repl.loaded_name = None
-      if 'Prelude' in curry.modules:
-        prelude = curry.modules['Prelude']
-        try:
-          check_module(prelude)
-        except curry.StaleError:
-          pass
-        else:
-          repl.module = prelude
-          repl.loaded = repl.loaded_name = 'Prelude'
-          curry.program_name = 'Prelude'
-    raise
+  if repl.loaded is None or (repl.loaded_name == 'Prelude' and not repl.added_names):
+    raise curry.exceptions.LoadError('No program loaded')
+  if curry.flags['interpret'] == 'off':
+    raise curry.exceptions.LoadError(
+        "cannot reload under interpret:off; use :set interpret new")
+  repl.set_flags()
 
 
 def cmdAdd(repl):
   """Add a module to the expression scope, retaining the loaded program."""
   if len(repl.args) != 1:
     raise ValueError(':add expects one module')
+  if repl.reload_pending:
+    raise ValueError('Reload is incomplete; use :reload before :add')
   module = curry.import_(repl.args[0])
   if module not in repl.added:
     repl.added.append(module)
+    repl.added_names.append(module.__name__)
 
 
 def imports(repl):
   '''The modules in scope at the prompt: the loaded module.'''
+  if repl.module is None and repl.reload_pending:
+    raise ValueError('Session is unavailable; use :reload or :load to retry')
   return ([] if repl.module is None else [repl.module]) + repl.added
 
 def cmdEval(repl):
@@ -204,6 +207,8 @@ def cmdSave(repl):
   """Save an executable named after the loaded module in the current directory."""
   if repl.loaded is None:
     raise ValueError('No module loaded')
+  if repl.reload_pending:
+    raise ValueError('Reload is incomplete; use :reload before :save')
   expression = ' '.join(repl.args) if repl.args else 'main'
   module = repl.module
   goal = expression

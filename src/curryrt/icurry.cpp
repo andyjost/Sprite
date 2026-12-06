@@ -12,6 +12,7 @@
 #include <new>
 #include <stdexcept>
 #include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include "curryrt/builtins.hpp"
 #include "curryrt/currylib/setfunctions.hpp"
@@ -38,6 +39,52 @@ namespace curryrt
     // Every bytecode lives as long as the process, like the info tables of
     // a loaded module.
     std::deque<std::unique_ptr<Bytecode>> g_functions;
+    // A reused table can attach the same body again after reset. Keep its
+    // constants at their original addresses: cached native code can name them.
+    std::unordered_map<InfoTable const *, Bytecode *> g_latest_functions;
+
+    bool same_valueset(ValueSetData const & a, ValueSetData const & b)
+    {
+      if(a.set.kind != b.set.kind || a.args.size() != b.args.size()) return false;
+      for(size_t i = 0; i < a.args.size(); ++i)
+        switch(a.set.kind)
+        {
+          case 'i': if(a.args[i].ub_int != b.args[i].ub_int) return false; break;
+          case 'c': if(a.args[i].ub_char != b.args[i].ub_char) return false; break;
+          case 'p': if(a.args[i].node != b.args[i].node) return false; break;
+          case 'f':
+            if(std::memcmp(&a.args[i].ub_float, &b.args[i].ub_float,
+                           sizeof(unboxed_float_type))) return false;
+            break;
+          default: return false;
+        }
+      return true;
+    }
+
+    bool same_bytecode(Bytecode const & a, Bytecode const & b)
+    {
+      if(a.owner != b.owner || a.code != b.code || a.nregs != b.nregs
+          || a.nvars != b.nvars || a.nstack != b.nstack
+          || a.consts.size() != b.consts.size() || a.strings != b.strings
+          || a.valuesets.size() != b.valuesets.size()) return false;
+      // Only owned strings and value sets may differ in address. All other
+      // constants must still name precisely the same node, table or type.
+      std::unordered_map<void const *, void const *> owned;
+      for(size_t i = 0; i < a.strings.size(); ++i)
+        owned[b.strings[i].c_str()] = a.strings[i].c_str();
+      for(size_t i = 0; i < a.valuesets.size(); ++i)
+      {
+        if(!same_valueset(a.valuesets[i], b.valuesets[i])) return false;
+        owned[&b.valuesets[i].set] = &a.valuesets[i].set;
+      }
+      for(size_t i = 0; i < a.consts.size(); ++i)
+      {
+        auto found = owned.find(b.consts[i]);
+        auto constant = found == owned.end() ? b.consts[i] : found->second;
+        if(a.consts[i] != constant) return false;
+      }
+      return true;
+    }
 
     char const * const OPCODE_NAMES[NUM_OPCODES] = {
         "LOAD_ROOT_SUCC", "LOAD_VAR_SUCC", "BIND_ROOT", "BIND_VAR"
@@ -565,8 +612,19 @@ namespace curryrt
         );
     code->owner = owner.storage;
     code->generation = owner.storage->generation.load();
+    auto previous = g_latest_functions.find(info);
+    if(previous != g_latest_functions.end() && same_bytecode(*previous->second, *code))
+    {
+      auto kept = previous->second;
+      kept->generation = code->generation;
+      kept->calls = 0;
+      info->aux = kept;
+      info->step = &icurry_step;
+      return;
+    }
     info->aux = code.get();
     info->step = &icurry_step;
+    g_latest_functions[info] = code.get();
     g_functions.push_back(std::move(code));
   }
 

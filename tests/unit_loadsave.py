@@ -58,7 +58,7 @@ if curry.flags['interpret'] == 'off':
   try:
     curry._interpreter_.load(saved)
   except ValueError as exc:
-    assert str(exc) == 'the products of module SaveLoadFresh changed since it was loaded; reload it', str(exc)
+    assert str(exc) == 'the products of module SaveLoadFresh changed since it was loaded; reset the interpreter and import again', str(exc)
   else:
     raise AssertionError('replaced loaded object accepted')
   M2 = M

@@ -92,36 +92,25 @@ if action != 'unbuilt':
   build(saved=action == 'saved')
 with warnings.catch_warnings(record=True) as notices:
   warnings.simplefilter('always', curry.CurryWarning)
-  if action in ('reload', 'consumer_before', 'consumer_after'):
-    curry.reload(dep)
-    check_current(interp, dep)
-    assert getHandle(dep).sofilename is not None
-  if action == 'failed':
-    state = interp._session
-    failure = RuntimeError('injected after retirement')
-    publish = session._publish_replacement
-    def failing(*args, **kwds):
-      publish(*args, **kwds)
-      raise failure
-    with mock.patch.object(session, '_publish_replacement', failing):
-      try:
-        curry.reload(dep)
-      except curry.LoadError as error:
-        assert error.__cause__ is failure
-        assert 'the interpreter was reset' in str(error), str(error)
-      else:
-        raise AssertionError('reload did not fail')
-    assert interp._session is not state
-  elif action == 'second':
+  if action == 'reset_then_off':
+    curry.reset(interpret='new', jit='off')
+    adopted = curry.import_(source)
+    check_current(interp, adopted)
+    assert getHandle(adopted).sofilename is not None
+  if action == 'second':
     interp = Interpreter(flags={'interpret': mode, 'jit': 'off'})
     interp.path.insert(0, directory)
-  elif action != 'consumer_before':
+  else:
     curry.reset(interpret=mode, jit='off')
   current = (curry.load(payload) if action == 'saved'
              else session.import_(interp, source))
   check_current(interp, current)
   assert getHandle(current).backend_handle is not old_native
   assert (getHandle(current).sofilename is None) == (action == 'unbuilt')
+  if action == 'consumer_after':
+    curry.reset(interpret=mode, jit='off')
+    current = curry.import_(source)
+    check_current(interp, current)
   if action.startswith('consumer'):
     # Build only after adoption, then exercise the compiled consumer's own
     # pattern match against both constructors of the current dependency.
@@ -136,7 +125,7 @@ with warnings.catch_warnings(record=True) as notices:
     assert curry.eval(reader.chooseRead(current.Blue)).one() is False
     assert curry.eval(reader.chooseRead(current.make)).one() is True
   assert not notices, [str(notice.message) for notice in notices]
-  if action in ('reload', 'failed', 'consumer_after'):
+  if action in ('reset_then_off', 'consumer_after'):
     assert loader._objects['Dep343'] == (
         mapped[0], loader.hashlib.sha256(pathlib.Path(mapped[0]).read_bytes()).hexdigest())
 print('ok:', action, 'revision 2; compiled:', action != 'unbuilt', '; no warning')
@@ -155,10 +144,6 @@ with warnings.catch_warnings(record=True) as notices:
     text = (NEW if revision == 2 else OLD.replace('revision = 1', 'revision = 3'))
     source.write_text(text, encoding='ascii')
     build()
-    if action == 'revisions_reload':
-      curry.reload(dep)
-      check_current(interp, dep, revision)
-      assert getHandle(dep).sofilename is not None
     curry.reset(interpret='new', jit='off')
     dep = curry.import_(source)
     check_current(interp, dep, revision)
@@ -208,29 +193,21 @@ class TestOldObject(cytest.TestCase):
         print(result.stdout, end='')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-  @cytest.posix_only('replaces a compiled object while this process maps it')
-  def test_reload_then_reset_adopts_current_object_without_warning(self):
-    self.scenario('reload')
-
-  @cytest.posix_only('replaces a compiled object while this process maps it')
-  def test_reload_then_reset_interpret_off_adopts_current_object(self):
-    self.scenario('reload', mode='off')
-
-  @cytest.posix_only('replaces a compiled object while this process maps it')
-  def test_failed_reload_reset_adopts_current_object(self):
-    self.scenario('failed')
 
   @cytest.posix_only('replaces a compiled object while this process maps it')
   def test_compiled_consumer_after_reset_agrees_with_adopted_dependency(self):
     self.scenario('consumer_after')
 
+
   @cytest.posix_only('replaces a compiled object while this process maps it')
   def test_compiled_consumer_before_reset_agrees_with_adopted_dependency(self):
     self.scenario('consumer_before')
 
+
   @cytest.posix_only('replaces a compiled object while this process maps it')
-  def test_three_revisions_with_reloads_stay_compiled_and_current(self):
-    self.scenario('revisions_reload')
+  def test_reset_interpret_off_adopts_current_object(self):
+    self.scenario('reset_then_off', mode='off')
+
 
   @cytest.posix_only('replaces a compiled object while this process maps it')
   def test_three_revisions_without_reloads_stay_compiled_and_current(self):
@@ -309,7 +286,8 @@ sofile = pathlib.Path(getHandle(dep).sofilename)
 first_bytes = sofile.read_bytes()
 source.write_text(NEW)
 build()
-curry.reload(dep)
+curry.reset(interpret='new', jit='off')
+dep = curry.import_(source)
 check_current(curry._interpreter_, dep, 2)
 assert getHandle(dep).sofilename is not None
 curry.reset(interpret='new', jit='off')

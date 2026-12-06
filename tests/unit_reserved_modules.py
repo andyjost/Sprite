@@ -86,7 +86,7 @@ try:
     else:
         shutil.copyfile(replacement, temporary)
     os.replace(temporary, product)
-    message = 'the products of module Leaf changed since it was loaded; reload it'
+    message = 'the products of module Leaf changed since it was loaded; reset the interpreter and import again'
     step = toolchain.Cpp2So(curry._interpreter_)
     # Save and loaded-object lookup read the object directly. The stamp
     # subcase checks readers that consume the stamp as a link input.
@@ -154,7 +154,7 @@ obj = Path(getHandle(leaf).sofilename)
 cpp = obj.with_suffix('.cpp')
 stamp = Path(str(obj) + '.abi')
 step = toolchain.Cpp2So(curry._interpreter_)
-message = 'the products of module Leaf changed since it was loaded; reload it'
+message = 'the products of module Leaf changed since it was loaded; reset the interpreter and import again'
 plan = plans.makeplan(curry._interpreter_, plans.MAKE_ALL)
 checks = [(cpp, [lambda: step._moduleName(str(cpp)),
                  lambda: step._importedModules(str(cpp)),
@@ -260,10 +260,8 @@ with _findcurry.resolving(curry._interpreter_):
              for f in (cache.import_closure, _productcache.import_closure)]
 assert before == after, (before, after)
 assert list(curry.eval(curry.import_(probe).goal)) == [1]
-if %r == 'new':
-    curry.reload(module)
-else:
-    curry.reset(interpret='all', jit='off')
+curry.reset(interpret=%r, jit='off')
+module = curry.import_(source)
 nextprobe = probe.with_name('ProbeAfter.curry')
 nextprobe.write_text(probe.read_text().replace('module Probe ', 'module ProbeAfter '))
 assert list(curry.eval(curry.import_(nextprobe).goal)) == [%d]
@@ -313,7 +311,7 @@ try:
     try:
         curry.inspect.getimpl(module.f)
     except ValueError as exc:
-        assert str(exc) == 'the products of module Frozen changed since it was loaded; reload it', str(exc)
+        assert str(exc) == 'the products of module Frozen changed since it was loaded; reset the interpreter and import again', str(exc)
     else:
         raise AssertionError('changed generated code accepted')
     assert list(curry.eval(module.f(1))) == [2]
@@ -386,7 +384,7 @@ child = subprocess.run([sys.executable, '-c',
     "import curry; curry.reset(interpret='all', jit='off'); curry.path.insert(0, %%r); curry.import_('Leaf')" %% str(root)],
     capture_output=True, text=True, timeout=90)
 assert child.returncode == 0, child.stdout + child.stderr
-message = 'the products of module Leaf changed since it was loaded; reload it'
+message = 'the products of module Leaf changed since it was loaded; reset the interpreter and import again'
 for read in (lambda: curry.inspect.geticurryfile(leaf),
              lambda: curry.inspect.geticurry(leaf),
              lambda: compilable_icurry(curry._interpreter_, leaf, getHandle(leaf).icurry)):
@@ -509,7 +507,8 @@ else:
     probe.write_text('module Probe where\nimport Leaf\ngoal :: (Int,Int)\ngoal = (answer,answer)\n')
     assert curry.show(curry.eval(curry.import_(probe).goal).one()) == '(1,1)'
 if %r == 'new':
-    curry.reload(leaf)
+    curry.reset()
+    leaf = curry.import_(source)
 else:
     curry.reset(interpret='all', jit='off')
 leaf = curry.import_('Leaf')
