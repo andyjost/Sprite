@@ -12,6 +12,13 @@ and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
 outputs, and saved-module loads use that selection and keep source products
 beside the source. Windows keeps its native path normalization (#367, #376).
 
+The term and iterator records that told versions of a module apart within
+a session are removed with ``curry.reload``; immutable module tokens still
+check selected instances, their resolved dictionary owners and symbol-map
+cache keys across an import rollback and retry. Held-object errors and their
+texts after a reset are unchanged. Dictionary-selection and symbol-publication
+errors now name ``curry.reset()`` (decided 2026-12-05).
+
 After a reset, the LLVM JIT checks the constants of cached native code
 against the current bytecode before reusing a link. An edited dependency
 that changes those constants now causes the cached object to be linked

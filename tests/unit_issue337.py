@@ -1,4 +1,4 @@
-'''Issue #337: implicit dictionaries carry their module generations.'''
+'''Issue #337: implicit dictionaries keep their conversion behavior.'''
 import cytest # from ./lib; must be first
 import curry
 
@@ -39,24 +39,19 @@ class TestImplicitOwners(cytest.TestCase):
 
   def test_item_conversion_keeps_existing_source_record(self):
     held, owner, text = self.sibling_fixture()
-    records = held._dictionary_records
-    before = tuple(dict(record._entries) for record in records)
     combined = curry.term(iter([(held, 3)]),
         type='[(([Bool], Int), Number337.Number)]')
     value = curry.eval(combined).one()
     self.assertEqual(value[0][0], ([True], 1))
     self.assertEqual(value[0][1].args, (4,))
-    self.assertEqual(tuple(dict(record._entries) for record in records), before)
+    self.assertEqual(curry.eval(curry.term(held, type='([Bool], Int)')).one(), ([True], 1))
 
   def test_dropped_enclosing_term_leaves_source_record_unchanged(self):
     held, owner, text = self.sibling_fixture()
-    records = held._dictionary_records
-    before = tuple(dict(record._entries) for record in records)
     combined = curry.term((held, 3),
         type='(([Bool], Int), Number337.Number)')
     del combined
-    self.assertEqual(held._dictionary_records, records)
-    self.assertEqual(tuple(dict(record._entries) for record in records), before)
+    self.assertEqual(curry.eval(curry.term(held, type='([Bool], Int)')).one(), ([True], 1))
 
 
   def test_first_instance_load_is_accepted(self):
@@ -107,27 +102,28 @@ class TestImplicitOwners(cytest.TestCase):
         '  score xs = score (head xs)\n', name='List337', imports=[base])
     held = base.score([base.Token])
     self.assertEqual(curry.eval(held).one(), 7)
-    self.assertTrue({'Class337', 'Instance337', 'List337'}.issubset(
-        {m.__name__ for m, _ in held._dependencies}))
+    curry.reset()
+    with self.assertRaisesRegex(curry.StaleError, 'reset'):
+      curry.eval(held)
 
   def test_deferred_defaulting_keeps_concrete_instance(self):
     base, owner = self.fixture()
     prelude = curry.import_('Prelude')
-    from curry.objects.terms import Term, _convert, dependencies
+    from curry.objects.terms import Term, _convert
     interp = cytest.raw.interp()
     form = ([base.score.symbol._info, _convert(interp, base.Token)],
         [prelude.read.symbol._info, _convert(interp, '1')])
-    self.assertNotIn('Instance337', [m.__name__ for m, _ in dependencies(form)])
     held = Term(interp, form)
     self.assertIsNone(held._defaulted)
-    self.assertIn('Instance337', [m.__name__ for m, _ in held._dependencies])
     self.assertEqual(curry.eval(curry.term(held, type='(Int, Int)')).one(), (7, 1))
 
   def test_literal_conversion_records_instance(self):
     base, owner, text = self.numeric_fixture()
     held = curry.term(3, type='Number337.Number')
     self.assertEqual(curry.eval(held).one().args, (4,))
-    self.assertIn('Numeric337', [m.__name__ for m, _ in held._dependencies])
+    curry.reset()
+    with self.assertRaisesRegex(curry.StaleError, 'reset'):
+      curry.eval(held)
 
   def test_float_conversion_and_specialization(self):
     base, owner, text = self.numeric_fixture()
@@ -137,16 +133,19 @@ class TestImplicitOwners(cytest.TestCase):
     held = Term(cytest.raw.interp(), 1.5, annotation='Number337.Number')
     specialized = curry.term(curry.term(3), type='Number337.Number')
     self.assertEqual(curry.eval(held).one().args, (9,))
-    self.assertIn('Fraction337', [m.__name__ for m, _ in held._dependencies])
-    self.assertIn('Numeric337', [m.__name__ for m, _ in specialized._dependencies])
+    self.assertEqual(curry.eval(specialized).one().args, (4,))
 
   def test_free_dictionary_and_reuse(self):
     base, owner = self.fixture()
     free = curry.free('token', type='Class337.Token')
     first = curry.term([free])
     second = curry.term((free, free))
+    self.assertEqual(len(curry.eval(first).one()), 1)
+    self.assertEqual(len(curry.eval(second).one()), 2)
+    curry.reset()
     for held in (free, first, second):
-      self.assertIn('Class337', [m.__name__ for m, _ in held._dependencies])
+      with self.assertRaisesRegex(curry.StaleError, 'reset'):
+        curry.eval(held)
 
   def test_evaluated_partial_function_keeps_dictionary_owner(self):
     curry.reset(interpret='all', jit='off')

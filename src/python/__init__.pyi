@@ -796,5 +796,5 @@ class _ModuleInfo:
 # show(answer) per line, with bindings. No value: *** No value found! (2).
 # EvaluationError: ERROR: msg (1). Suspension: *** Evaluation suspended! (1).
 # IO () has no result line. CompileError prints its first error line (1).
-# The REPL offers :load, :reload, :eval, :type, :set and :quit; :set uses
-# the reset flags. Errors at the prompt keep the session.
+# REPL evaluation and :load errors keep the session. A failed restart after
+# :reload or a flag change leaves the prompt at Prelude.

@@ -121,6 +121,9 @@ class TestJIT(cytest.TestCase):
       with mock.patch.dict(os.environ, {'SPRITE_JIT_THRESHOLD': '5'}):
         curry.reset(backend='cxx', interpret='new', inline_budget=0, jit='hot', jit_backend='llvm')
         M = curry.compile(PROGRAM)
+      held_term = M.fib(15)
+      held_symbol = curry.info(M).symbols['fib']
+      held_type = curry.info(curry.import_('Prelude')).types['Bool']
       before = llvmjit.statistics()['hot']
       self.assertEqual(curry.eval(M.fib(15)).one(), 610)
       # The thread compiles the hot functions; the swap is applied at a
@@ -131,6 +134,9 @@ class TestJIT(cytest.TestCase):
       self.assertGreater(llvmjit.statistics()['hot'], before)
       self.assertEqual(curry.eval(M.fib(15)).one(), 610)
       self.assertTrue(curryrt.icurry_is_jit(M.fib.info))
+      self.assertEqual(curry.eval(held_term).one(), 610)
+      self.assertEqual(held_symbol.name, 'fib')
+      self.assertEqual(held_type.name, 'Bool')
 
   @cytest.hardreset
   def test_unavailable_jit_leaves_the_function_interpreted(self):

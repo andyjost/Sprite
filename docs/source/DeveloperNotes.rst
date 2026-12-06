@@ -16,7 +16,7 @@ of Chars becomes a String. Unsupported subterms, including user constructors,
 functions, free variables and partial lists, use the Python ``ToPython``
 converter. ``ToPython(native=False)`` forces that reference path for parity
 tests. Expression-symbol tables are shared within a session and invalidated
-when a module is loaded, reloaded or parsed, and at reset.
+when a module is loaded or parsed, and at reset.
 
 Logging
 ========
@@ -109,9 +109,9 @@ Audit of shared state
      - ``__init__.py; interpreter.__init__``
      - Public functions resolve the interpreter once per call; flags/modules are live read-only views. Hard reload retires/publishes under a native metadata transaction and passes flags explicitly, without changing the environment. Initial imports use Python import serialization.
 
-   * - Session, reset, reload and flags
+   * - Session, reset and flags
      - ``interpreter/{__init__,session,flags}.py``
-     - Reset and reload native/publication phases share the existing heap gate, with tiered waits outside. Settings are validated privately and published as a new dict. Reload builds privately and updates complete metadata without clearing mandatory slots; it retains module identity. Tokens/versions enforce the stale rule. FLAG_INFO/defaulting tables are immutable after initialization.
+     - Reset native/publication phases use the existing heap gate, with tiered waits outside. Settings are validated privately and published as a new dict. Session tokens enforce the stale rule. FLAG_INFO/defaulting tables are immutable after initialization.
 
    * - Paths and streams
      - ``interpreter/session.py; config.py; toolchain/_system.py``
@@ -179,7 +179,7 @@ Audit of shared state
 
    * - Module wrappers and constructor classes
      - ``objects/terms.py; classes.py``
-     - ModuleInfo cache locks cover cache inspection and version-checked publication. Native term construction and nullary computation copies run after releasing the lock. Classes/fields finish before module publication and are immutable for that version. Reload prepares complete replacements and updates owner references before publication. Raw-symbol selection remains a ContextVar.
+     - ModuleInfo cache locks cover cache inspection and session-checked publication. Native term construction and nullary computation copies run after releasing the lock. Classes/fields finish before module publication and are immutable for that session. Raw-symbol selection remains a ContextVar.
 
    * - Shared free variables and iterator payloads
      - ``expressions.py; typecheck/builder.py; objects/terms.py``
@@ -261,7 +261,7 @@ completion manifest.
 The ICurry cache keys a compile by the source and dependency inputs before
 and after it, refusing storage when an existing input differs; only previously
 missing interfaces may enter the resulting key. An edit reverted while the
-compile runs is outside the rules, like editing a loaded module without reload.
+compile runs is outside the rules, like editing a loaded module without resetting.
 An edit during a load or a compile that keeps the file's size and modification
 time is outside the rules.
 Import scanning shares the comment-aware header tokenizer, including comments
@@ -355,7 +355,7 @@ Readers retry a failed open when the product snapshot changed, with at most
 three attempts. Tiered publication tries the product lock without blocking;
 a busy lock leaves the private object in use and the publication to the
 holder of the lock.
-A foreground reload on POSIX uses a distinct spelling of the canonical path,
+A foreground load after reset on POSIX uses a distinct spelling of the canonical path,
 so that ``dlopen`` opens the new file instead of returning the old mapping;
 it creates no link and no copy. Windows normalizes that spelling. An
 unchanged DLL rejoins its existing registry entry on reload. A background
@@ -551,23 +551,23 @@ invariant checker still visit all retained free variables.
 Loaded modules and their files
 ==============================
 
-An interpreter serves a loaded module from memory until reload or reset.
+An interpreter serves a loaded module from memory until reset.
 It retains the interface bytes, loaded ICurry and runtime image, source
 provenance and product digests read at load, and references to its imports.
 Loading creates no product snapshots. Optimizer summaries and import
 fingerprints use the loaded declarations and recorded digests, including
 the object digest for a source-free object.
 
-Editing or rebuilding a loaded module's files without reload or reset is
+Editing or rebuilding a loaded module's files without reset is
 outside the module rules; behavior in that process is undefined. This is
-the loaded-module boundary. The next reload, reset or process reads the
+the loaded-module boundary. The next import after reset, or a new process, reads the
 changed files. Three guarantees still
 hold: importers and runtime paths never write the installation, except
 for the documented LLVM cache slot beside its attached image; inlining uses
 the loaded bodies; and tools that need product files verify their digests
 against the load record. Inspection and saved-program reconstruction
 refuse changed products
-with an error naming the module and asking for reload. Background compilation
+with an error naming the module and asking for reset and import again. Background compilation
 skips a module with changed inputs, logs one INFO message and leaves it
 interpreted. Compile jobs and importer private rebuilds create files in the
 background compiler's temporary root.
@@ -656,9 +656,10 @@ ordinary open for a rebuilt object (#360), another process publishes
 between hashing and opening (#361), and a path first mapped by an adoption
 has no ordinary-open record (#362).
 
-Reload drops that interpreter's queued and posted LLVM hot work, refreshes
-the attachment generation of still-loaded interpreted functions, and resets
-their bytecode call counters; already compiled LLVM steps keep their code.
+Reset invalidates the interpreter's queued and posted LLVM hot work before
+retiring its modules. An idle child after a fork refreshes its inherited
+interpreted functions and their bytecode call counters before evaluation;
+already compiled LLVM steps keep their code.
 
 CPM support rule
 ================
@@ -817,7 +818,7 @@ The importer owns an image attachment from binding through publication.
 ``loadcurry`` returns an image preparation: its path, header, dependency
 witness, source and session, without native material. The importer uses the
 header's name and imports to prepare parent packages and dependencies before
-taking ``native_metadata``, the reentrant gate also used by reload and reset.
+taking ``native_metadata``, the reentrant gate also used by reset.
 
 Inside one hold, the importer checks the session and returns an already
 published module of the same name without attaching again. Otherwise it checks
@@ -825,14 +826,14 @@ the witnessed ICurry objects and their native owners, binds the image, builds
 the ICurry and Python modules, loads symbols, classes and aliases, registers
 JIT work, calls ``module_loaded``, and publishes. A changed witness or image
 restarts preparation within the existing attempt limit; exhaustion raises
-``CompileError``. A retry releases only its own hold: an inner import of a
-reload, or the compiled loader's fallback, retains the outer hold. Ordinary
+``CompileError``. A retry releases only its own hold: an inner import of the
+compiled loader's fallback retains the outer hold. Ordinary
 image preparation and dependency imports precede the finish. As before,
 ``module_loaded`` can acquire product locks, write files and wait for a C++
 compilation inside the finish. The lock orders remain heap before directory,
 and product before directory.
 
-A compiled load records the module objects, versions, loaded generations and
+A compiled load records the module objects, loaded generations and
 sessions of its dynamic imports and the dependencies named by its saved
 receipt or ABI stamp, following their loaded import closure. It captures
 these witnesses before checking the receipts. Inside ``_open_module``, under
@@ -848,19 +849,19 @@ reset raises ``StaleError`` instead of opening into the new session, including
 when preparation fails before the gate. This reset classification applies to
 public loads, import plans, saved programs and direct loader calls. A restarted
 preparation can capture the new session. The same hold covers the
-bill-of-materials import and publication, including nested imports; reload and
-reset use that gate too. The hold excludes replacement by another thread. It
+bill-of-materials import and publication, including nested imports;
+reset uses that gate too. The hold excludes replacement by another thread. It
 does not prevent same-thread reentry through logging or warning callbacks
 (#355). A completed tiered adoption returns its already published module
 without opening the object again; a concurrent reset can leave that returned
 wrapper stale, as on other already-loaded fast paths.
 
 The importer registers eager LLVM work once from the bound tables, just
-before ``module_loaded`` flushes it. A reload of either a dependency or an
-unrelated module cannot enter between that registration and publication. A
+before ``module_loaded`` flushes it. A reset cannot enter between that
+registration and publication. A
 second importer returns the published module without queuing its work again.
 A third thread evaluating during the import can still take that work from
-the shared queue before publication; a later reload can drop it (#334).
+the shared queue before publication.
 
 Before the transaction commits, a failure rolls back every publication store
 and retires the attachment; after it commits, an interrupt leaves the complete
@@ -892,7 +893,7 @@ Removal by name need not rediscover actionable LLVM attachment records that
 A completed preparation from an earlier session raises ``StaleError``, asking
 the caller to import again. An image preparation that restarts after reset
 captures the new session and can succeed. A retained loaded descriptor is
-checked again under the gate against the Python module, its retirement state
+checked again under the gate against the Python module, its descriptor
 and its native owner; removal without a new session also raises ``StaleError``.
 At image binding, a private registry retained across reset cannot certify
 current native ownership.
@@ -901,12 +902,12 @@ The generic emitter captures its request session under the gate before
 importing dependencies. It snapshots the registry and prepares a receipt
 covering only the translation's dependencies: the closure of its imports,
 following the loaded descriptors. It certifies their symbols before the hold,
-so a concurrent reload can finish during that preparation. Under the gate it
+so a concurrent reset can finish during that preparation. Under the gate it
 captures and validates its private view, then checks the receipt. One hold
 covers raw materialization, image writing, rendering and target source
 publication. A reset before this hold raises
 ``StaleError``; a retained private view must agree with the current session
-and native owners. A reset, reload or competing native import arriving during
+and native owners. A reset or competing native import arriving during
 rendering waits until the temporary owner has been retired and its parent
 bindings restored. An already published module is rendered without retiring
 its owner. Rendering and its file writes now extend the heap hold; C++
@@ -914,7 +915,7 @@ compilation after emission remains outside this added hold. In five local
 measurements on a synthetic module with Prelude's function count, the hold
 lasted 1.488 to 2.443 seconds. This is a measurement, not a bound: the emitter
 can wait there for a product lock held by another process, with no timeout.
-Evaluations, imports, resets and reloads wait behind the process-wide gate,
+Evaluations, imports and resets wait behind the process-wide gate,
 including those of another interpreter in the process. There is no
 temporary native owner left for a later image import to reuse (#331). If the
 remaining build plan fails after a reset, ``loadcurry`` reports ``StaleError``
@@ -923,116 +924,23 @@ prerequisite errors from dependency reads. A plan that successfully prepares
 again in the new session can still finish; the request's first session alone
 does not reject that new preparation.
 
-Reload's inner import nests under the same gate and publishes into its private
-view; the outer reload publishes the replacement to other threads. The
-compiled loader already holds this gate from native opening or tiered adoption
+The compiled loader holds this gate from native opening or tiered adoption
 through its nested import and publication. Its image fallback uses the same
 preparation hand-off. Provisional children can still be read through a shared
 parent before publication (#335).
 
-Reload rebuilds every loaded direct or indirect importer of its target in
-import order (#326). The reverse closure uses each loaded generation's
-imports (ICurry imports without a generation), including references added
-by optimization and recorded in the image (#329). It belongs to the current
-interpreter only. A registry snapshot is checked again when replacement
-takes the gate; a changed module or a newly loaded importer restarts the
-check before retirement, with a bound of four attempts. Exhaustion raises
-``LoadError`` and asks the caller to retry when imports and reloads finish.
-Preflight orders affected modules through the complete replacement dependency
-graph, including paths through newly required modules.
-It refuses cycles, uncertifiable graphs and orders incompatible with
-replacing the target first, naming the conflicting modules in ``LoadError``
-and asking for reset and import again.
-A reserved runtime target or importer is refused with ``LoadError`` before
-retirement; reset the interpreter and import again.
-
-Preflight copies the target and importer sources into a temporary root,
-removes their old generations from a private registry view, and translates
-all of them against the replacement sources. File importers read their
-original files again and retain the modification time of the bytes checked,
-so an edit during replacement is still reported as an edit. Text importers
-keep the supplied string and imports
-on the module; the string costs its retained storage and one reference.
-A front-end refusal names the importer and leaves all old code usable.
-Valid derived files and cache entries may remain after a refusal; the
-unchanged-session promise does not cover those files.
-Preflight checks translation, not native attachment or publication.
-
-One hold of ``native_metadata`` covers the target through the last importer.
-Public affected modules remain retired until the batch is complete, including
-restoration of each file importer's source metadata. Both fresh ``curry.info``
-calls and reads of retained metadata records reject a module of the batch in
-progress with the reload ``StaleError``. Each record read checks liveness
-before and after reading and rejects a changed version; a retained record
-follows the same module object's current metadata after successful reload,
-and rejects it after reset. A kept data-type record belongs to one module
-generation: its metadata reads raise ``StaleError`` during and after reload
-or after reset, including a removed type. Reads check liveness before and
-after and reject a changed version; equality and hash keep descriptor
-identity. Typed construction records the generations of implicit
-instance dictionaries, including their contexts and the dictionaries that late
-conversions materialize; a term holding such a conversion is stale after a
-recorded module is reloaded. A conversion that has not selected from a module
-yet takes its current generation.
-Each replacement unlinks its old generation
-and imports privately; later importers bind to private fresh objects of the
-final generations. Only additions to that private view are published beside
-the affected modules, whose Python objects keep their identity. Earlier terms
-of
-every rebuilt module become stale. Affected expression modules retire rather
-than rebuild, so a previously parsed expression over an importer is stale
-too. Expression transfer and filtering share the state lock; an expression
-awaiting transfer is recorded before its attachment and is
-retired if affected. Transfer takes no native gate, so an import capturing
-receipts can await it. Unaffected modules and expressions remain usable.
-Queued and posted LLVM
-work is invalidated once; the existing refresh rearms surviving interpreted
-functions, and rebuilt importers acquire new work on attachment. The C++
-tiered wait stays outside the hold. Work can arrive between that wait and
-the hold: C++ jobs carry reusable table pointers, so reload cancels this
-interpreter's queued, finished and armed C++ jobs inside the hold and rearms
-current modules and retained expressions after publication. The modules and
-their effective paths are captured once each under the filtering and transfer
-lock; native rearming runs after that lock is released. Cancellation,
-invalidation and refresh follow the first retirement inside recovery.
-Fresh translations attach as bytecode and follow the selected JIT backend's
-normal eligibility rules. Process-owned compiled registrations still survive
-reset. Later imports apply the changed-object check described above.
-
-Successful reload costs translation and attachment for the target and its
-loaded importers, plus a scan of the registry and imports. Even without
-importers, reload checks the registry twice and, with C++ tiering enabled,
-cancels and rearms surviving eligible modules. Work per importer still grows
-with the number of loaded modules (#340).
-
-A reload refused before retirement keeps the old module usable. For a failure
-or interrupt from the first retirement through the last importer publication,
-recovery restores the caller's context and resets the session. It does not
-repair state left by a helper's own interrupted exit, such as a product lock,
-which an interrupted plain import leaves in the same way (#345). Recovery
-attempts to reset the interpreter using the public reset's session steps,
-with its current flags and
-a new Prelude, inside the replacement's existing hold of ``native_metadata``.
-The replacement runs in a copy of the caller's context; recovery runs in the
-caller's own context, including any enclosing private view. The shared reset
-records its completed session before returning, so an interrupt after its
-return still receives cleanup and a reset note. Code can be held outside
-module-owner records, so recovery uses the same session invalidation as public
-reset; process-owned compiled registrations and stored products retain their
-existing lifetimes, with the same changed-object check on a later import.
-Recovery can wait without a bound for a Prelude product
-lock inside the hold, as public reset and reload's own import can.
-After releasing the hold, reload runs the public reset's Python import-hook
-cleanup; another thread can enter the new session during this cleanup, as
-with public reset.
-``LoadError`` names the module, says its previous code was already retired and
-the interpreter was reset, and asks for every module to be imported or
-compiled again; the original exception is its cause. A ``BaseException``
-outside ``Exception``, such as ``KeyboardInterrupt``, is raised again with a
-reset note. If reset itself fails, its failure propagates with the reload
-failure as context; a later public reset retries the cleanup. The final
-signature-table clear follows complete publication: a failure there propagates
-with both registries holding the new module, without resetting the session.
+A successfully published module is not replaced in place before a reset;
+an import of its name returns it. A held module, term or
+checked metadata record becomes stale when its session token no longer
+matches the interpreter's token; the held-object reset errors and their texts
+are unchanged. The decision of 2026-12-05 removed in-place module replacement
+and the term version checks, dictionary-version certificates and importer
+rebuild and recovery machinery. An immutable module token still checks
+selected instances, their resolved dictionary owners and symbol-map cache
+keys: a failed import can publish, roll back and retry within one session.
+Cached symbol terms also check their module's session. Module ownership
+used to find an infix operator remains, as do the session checks on iterator
+conversion and metadata reads.
 
 Persistent LLVM objects
 =======================
