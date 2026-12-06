@@ -83,6 +83,8 @@ class Interpreter(object):
     self._module_view = contextvars.ContextVar('sprite_module_view', default=None)
     self._path_view = contextvars.ContextVar('sprite_path_view', default=None)
     self._state_lock = _SpriteRLock()
+    self._edit_notice_lock = threading.Lock()
+    self._edit_notice_next_scan = 0.0
     self._expression_pending = {}
     self._path = list(config.currypath(reset=True))
     # The steps and forks of the evaluations of this interpreter; see stats.

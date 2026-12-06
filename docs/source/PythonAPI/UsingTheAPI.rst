@@ -324,8 +324,9 @@ import the owning module as needed.
     'Prelude.=:='
 
 ``import_`` returns a registered module unchanged; an edited source emits
-``CurryWarning`` once per edit, naming ``curry.reset()``
-and the import again (in the REPL, ``:reload``).  A PathLike or a string with a
+``CurryWarning`` at an import or an evaluation of a goal built in Python,
+once per edit, naming ``curry.reset()`` and the import again (in the REPL,
+``:reload``).  A PathLike or a string with a
 source suffix or path separator names a file; other strings name modules on
 ``curry.path``.
 ``curry.modules`` and ``curry.flags`` are read-only mappings.  Edit or

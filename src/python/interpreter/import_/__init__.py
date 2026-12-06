@@ -6,7 +6,7 @@ from ...objects.handle import getHandle
 from ...toolchain import plans, _filenames, _findcurry, _loadcurry
 from ...utility.binding import binding
 from ...utility import curryname, formatDocstring, visitation
-import collections.abc, contextlib, logging, os, warnings
+import collections.abc, contextlib, logging, os, time, warnings
 from ...exceptions import CurryWarning, StaleError
 from ...utility.locking import native_metadata
 
@@ -435,6 +435,29 @@ def missing_symbol_message(moduleobj, name):
                 'and import again to read the edited file.')
   return message
 
+def warn_edited_modules(interp):
+  '''Check loaded sources at most once per second per interpreter.'''
+  # The immutable float is a safe attribute snapshot without the GIL. This
+  # is only a fast rejection; the locked recheck alone claims the next scan.
+  now = time.monotonic()
+  if now < interp._edit_notice_next_scan:
+    return
+  with interp._edit_notice_lock:
+    now = time.monotonic()
+    if now < interp._edit_notice_next_scan:
+      return
+    interp._edit_notice_next_scan = now + 1.0
+  # Do not hold the notice mutex over metadata access or user log handlers.
+  with interp._state_lock:
+    modules = tuple(interp.modules.values())
+  for moduleobj in modules:
+    try:
+      warn_edited(moduleobj)
+    except Exception:
+      # Notices are advisory, including with warning filters set to error
+      # or a user log handler that raises. Keep evaluating the loaded code.
+      pass
+
 def warn_edited(moduleobj, always=False):
   '''
   Logs a warning when the source of a loaded module changed after the
@@ -451,7 +474,7 @@ def warn_edited(moduleobj, always=False):
   filename, mtime = change
   h = getHandle(moduleobj)
   interp = getattr(moduleobj, '.interp')
-  with interp._state_lock:
+  with interp._edit_notice_lock:
     emit = always or h.warned_mtime != mtime
     if emit:
       h.warned_mtime = mtime
