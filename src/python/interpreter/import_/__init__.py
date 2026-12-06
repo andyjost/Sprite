@@ -9,6 +9,7 @@ from ...utility import curryname, formatDocstring, visitation
 import collections.abc, contextlib, logging, os, time, warnings
 from ...exceptions import CurryWarning, StaleError
 from ...utility.locking import native_metadata
+from ...utility import locking
 
 logger = logging.getLogger(__name__)
 
@@ -439,24 +440,31 @@ def warn_edited_modules(interp):
   '''Check loaded sources at most once per second per interpreter.'''
   # The immutable float is a safe attribute snapshot without the GIL. This
   # is only a fast rejection; the locked recheck alone claims the next scan.
-  now = time.monotonic()
-  if now < interp._edit_notice_next_scan:
-    return
-  with interp._edit_notice_lock:
+  try:
     now = time.monotonic()
     if now < interp._edit_notice_next_scan:
       return
-    interp._edit_notice_next_scan = now + 1.0
-  # Do not hold the notice mutex over metadata access or user log handlers.
-  with interp._state_lock:
-    modules = tuple(interp.modules.values())
-  for moduleobj in modules:
-    try:
-      warn_edited(moduleobj)
-    except Exception:
-      # Notices are advisory, including with warning filters set to error
-      # or a user log handler that raises. Keep evaluating the loaded code.
-      pass
+    # A callback on a thread already inside Sprite must skip this advisory
+    # check, before attempting any mutex acquisition.
+    locking.check_entry()
+    with interp._edit_notice_lock:
+      now = time.monotonic()
+      if now < interp._edit_notice_next_scan:
+        return
+      interp._edit_notice_next_scan = now + 1.0
+    with interp._state_lock:
+      modules = interp.modules.copy()
+    for moduleobj in modules.values():
+      try:
+        warn_edited(moduleobj)
+      except Exception:
+        # A bad notice for one module must not hide the remaining notices.
+        pass
+  except Exception:
+    # The entire scan is advisory, including snapshot and re-entry errors.
+    # BaseException (notably KeyboardInterrupt and SystemExit) still leaves
+    # the evaluation so cancellation and process exit retain their meaning.
+    pass
 
 def warn_edited(moduleobj, always=False):
   '''
@@ -465,16 +473,16 @@ def warn_edited(moduleobj, always=False):
   the file again.  The warning is logged once per edit of a module object
   (Handle.warned_mtime), so that the imports of other modules, and the
   expression module of every evaluation, do not repeat it; with ``always``
-  it is logged on every call (the :load of the REPL prints it once per
-  :load).  Returns the source file, or None when the file did not change.
+  it is logged on every call. Current callers share the per-edit record.
+  Returns the source file, or None when the file did not change.
   '''
-  change = _source_change(moduleobj)
-  if change is None:
-    return None
-  filename, mtime = change
-  h = getHandle(moduleobj)
   interp = getattr(moduleobj, '.interp')
   with interp._edit_notice_lock:
+    change = _source_change(moduleobj)
+    if change is None:
+      return None
+    filename, mtime = change
+    h = getHandle(moduleobj)
     emit = always or h.warned_mtime != mtime
     if emit:
       h.warned_mtime = mtime

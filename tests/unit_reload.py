@@ -206,11 +206,14 @@ class TestSwapAfterEdit(EditedSourceTestCase):
         + '\n\nh :: Int -> Int\nh x = g x + %d\n'
         ) % n
     dep = self.write_module(dep_text(10))
+    os.utime(self.source(dep), (1000000000, 1000000000))
     D = curry.import_(dep)
     B = curry.import_(base)
     self.assertTrue(tiered.pending(dep))
     before = tiered.status()
-    self.edit_module(dep, dep_text(20))
+    with open(self.source(dep), 'w') as stream:
+      stream.write(dep_text(20) % {'name': dep})
+    os.utime(self.source(dep), (1000000002, 1000000002))
     with curry._interpreter_._edit_notice_lock:
       curry._interpreter_._edit_notice_next_scan = 0.0
     with capture_log(IMPORT_LOGGER) as notices:

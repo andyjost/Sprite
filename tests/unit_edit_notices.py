@@ -41,12 +41,13 @@ class NoticeCase(cytest.TestCase):
     self.write_file(path, text)
 
   def write_file(self, path, text):
-    before = path.stat().st_mtime_ns if path.exists() else None
+    # Whole seconds well in the past are representable on coarse clocks.
+    stamps = self.__dict__.setdefault('_fixture_stamps', {})
+    stamp = stamps.get(path, 1000000000) + 2
+    stamps[path] = stamp
     path.write_text(text, encoding='ascii')
-    if before is not None:
-      stat = path.stat()
-      os.utime(path, ns=(stat.st_atime_ns, max(stat.st_mtime_ns, before + 1)))
-      self.assertGreater(path.stat().st_mtime_ns, before)
+    os.utime(path, (stamp, stamp))
+    self.assertEqual(path.stat().st_mtime, stamp)
 
   def value(self):
     return curry.eval(self.module.side).one()
@@ -332,6 +333,122 @@ class TestEvaluationNotices(NoticeCase):
       with mock.patch.object(interp, '_edit_notice_lock') as lock:
         importer.warn_edited_modules(interp)
       lock.__enter__.assert_not_called()
+
+  def test_callback_reentry_skips_scan(self):
+    from curry.utility import locking
+    interp = curry._interpreter_
+    self.due()
+    original = interp._edit_notice_lock
+    errors, callbacks, recursive_attempts = [], [], []
+    local = threading.local()
+    class CallbackLock:
+      def __enter__(self):
+        # Guard the old plain mutex against hanging the regression process.
+        if getattr(local, 'inside', False):
+          recursive_attempts.append('recursive acquisition')
+          raise RuntimeError('notice mutex recursively acquired')
+        original.__enter__()
+        local.inside = True
+        try:
+          callbacks.append('callback')
+          importer.warn_edited_modules(interp)
+        except Exception as error:
+          errors.append(error)
+        return self
+      def __exit__(self, *exc):
+        local.inside = False
+        return original.__exit__(*exc)
+    # The callback runs after acquisition and before deadline publication.
+    with mock.patch.object(interp, '_edit_notice_lock', CallbackLock()):
+      self.assertEqual(self.value(), 1)
+    self.assertEqual(errors, [])
+    self.assertEqual(recursive_attempts, [])
+    self.assertTrue(callbacks)
+    self.assertIsInstance(original, locking.Lock)
+
+  def test_snapshot_copies_before_iteration(self):
+    interp = curry._interpreter_
+    class ChangingRegistry(dict):
+      def values(self):
+        raise RuntimeError('dictionary changed size during iteration')
+    self.due()
+    with mock.patch.object(interp, '_modules', ChangingRegistry(interp.modules)):
+      self.assertEqual(self.value(), 1)
+
+  def test_snapshot_failure_is_advisory(self):
+    interp = curry._interpreter_
+    class BrokenRegistry(dict):
+      def copy(self):
+        raise ValueError('snapshot unavailable')
+      def values(self):
+        raise ValueError('snapshot unavailable')
+    self.due()
+    with mock.patch.object(interp, '_modules', BrokenRegistry(interp.modules)):
+      self.assertEqual(self.value(), 1)
+
+  def test_scan_preserves_interrupt_and_exit(self):
+    for error in (KeyboardInterrupt, SystemExit):
+      self.due()
+      with mock.patch.object(importer, 'warn_edited', side_effect=error):
+        with self.assertRaises(error):
+          self.value()
+
+  def test_successive_observations_are_serialized(self):
+    interp = curry._interpreter_
+    lock = interp._edit_notice_lock
+    first_read, second_attempt = threading.Event(), threading.Event()
+    errors = []
+    original = importer._source_change
+    first_stamp = getHandle(self.module).source_mtime + 2000000000
+    second_stamp = first_stamp + 2000000000
+    def observe(module):
+      if module is not self.module:
+        return original(module)
+      if threading.current_thread() is first:
+        first_read.set()
+        if not second_attempt.wait(30):
+          raise AssertionError('second observation did not start')
+        return ('NoticeTile.curry', first_stamp)
+      return ('NoticeTile.curry', second_stamp)
+    class OrderedLock:
+      def __enter__(self):
+        if threading.current_thread() is second:
+          # On the old code B has already read T2 and owns the mutex
+          # before A can record T1. On the fix B waits behind A's read.
+          if lock.acquire(False):
+            second_attempt.set()
+            return self
+          second_attempt.set()
+        lock.acquire()
+        return self
+      def __exit__(self, *exc):
+        lock.release()
+    def run():
+      try:
+        importer.warn_edited(self.module)
+      except BaseException as error:
+        errors.append(error)
+    first = threading.Thread(target=run)
+    second = threading.Thread(target=run)
+    with mock.patch.object(importer, '_source_change', side_effect=observe), \
+         mock.patch.object(interp, '_edit_notice_lock', OrderedLock()), \
+         capture_log(LOGGER) as log:
+      first.start()
+      try:
+        self.assertTrue(first_read.wait(30))
+        second.start()
+      finally:
+        if second.ident is None:
+          second_attempt.set()
+        first.join(30)
+        if second.ident is not None:
+          second.join(30)
+      self.assertFalse(first.is_alive())
+      self.assertFalse(second.is_alive())
+      importer.warn_edited(self.module)
+    self.assertEqual(errors, [])
+    self.assertEqual(getHandle(self.module).warned_mtime, second_stamp)
+    self.assertEqual(len(log.data[logging.WARNING]), 2)
 
   def test_warning_error_does_not_fail_evaluation(self):
     self.write(2)
