@@ -8,7 +8,7 @@ recorded command header when present. Each row names its flip lane.
   test_parse_in_module_scope: alt.py 17; output 3; lane 4.
   test_duplicate_module_name: alt.py 18; output 4; lane 5.
   test_cached_import_after_edit: alt.py 19-22; output 5-7; lane 5.
-  test_reload_file_and_old_term: alt.py 23-24; output 8-9 (py: 8-9); lane 5.
+  test_reset_file_and_old_term: alt.py 23-24; output 8-9 (py: 8-9); lane 5.
   test_wait_for_compile: alt.py appendix 5860-5866; output decision (c); lane 5.
   test_reset_and_import_hook: alt.py 25-30; output 10-13; lane 5.
   test_save_and_load: alt.py 31-34; output 14-16 (py: 14-16); lane 5.
@@ -20,7 +20,8 @@ observation is asserted. The fixture Peano is byte-identical to the existing roo
 fixture and is not copied.
 
 Departures and rules: Decisions (c)-(d), Appendix A 5802-5819 and 5860-5866: wait names
-compile completion and reload refusal depends on interpret, not timing. The save/load
+compile completion, independent of timing. The reset edit loop follows the
+owner's decision of 2026-12-05. The save/load
 approximation in the facade README is replaced by Appendix A 5848-5857: a name loaded
 from another file raises LoadError on both backends. This departs from py output 15;
 listed as an open point. An edited source must warn through CurryWarning (Appendix A
@@ -56,10 +57,14 @@ class TestFlowF10(cytest.TestCase):
     curry.path.insert(0, self.work)
 
   def edit_source(self):
+    before = os.stat(self.source).st_mtime_ns
     with open(self.source, encoding='utf-8') as stream:
       text = stream.read()
     with open(self.source, 'w', encoding='utf-8') as stream:
       stream.write(text.replace('main = add (S O) (S O)', 'main = S O'))
+    stat = os.stat(self.source)
+    if stat.st_mtime_ns <= before:
+      os.utime(self.source, ns=(stat.st_atime_ns, before + 1))
 
   def test_import_by_name_and_file(self):
     M = curry.import_('Peano')
@@ -88,18 +93,15 @@ class TestFlowF10(cytest.TestCase):
       self.assertIs(curry.import_('Peano'), M)
     self.assertEqual(str(curry.eval(M.main).one()), 'S (S O)')
 
-  def test_reload_file_and_old_term(self):
+  def test_reset_file_and_old_term(self):
+    curry.reset(interpret='all', jit='off')
     M = curry.import_('Peano'); old = M.main
     self.edit_source()
-    if curry.flags['backend'] == 'cxx' and curry.flags['interpret'] == 'off':
-      with self.assertRaises(curry.LoadError):
-        curry.reload(M)
-      self.assertEqual(str(curry.eval(old).one()), 'S (S O)')
-    else:
-      self.assertIs(curry.reload(M), M)
-      self.assertEqual(str(curry.eval(M.main).one()), 'S O')
-      with self.assertRaises(curry.StaleError):
-        curry.eval(old).one()
+    curry.reset()
+    M = curry.import_('Peano')
+    self.assertEqual(str(curry.eval(M.main).one()), 'S O')
+    with self.assertRaisesRegex(curry.StaleError, 'reset'):
+      curry.eval(old).one()
 
   def test_wait_for_compile(self):
     M = curry.import_('Peano')

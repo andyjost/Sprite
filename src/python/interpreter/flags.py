@@ -403,7 +403,7 @@ def getflags(flags={}, weakflags={}):
   interprets them as Python values, and then combines them with the ones
   supplied to this function.  The environment variable SPRITE_ROTATION sets
   the flag ``rotation`` alone; an empty value counts as unset.  The global
-  interpreter, ``curry.reload`` and ``Interpreter(flags)`` all start from
+  interpreter and ``Interpreter(flags)`` both start from
   this merge, so every interpreter follows the environment of the process
   below the flags it was given.
 

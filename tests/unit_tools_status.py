@@ -142,12 +142,16 @@ class TestToolsStatus(cytest.TestCase):
     self.check(proc, 1, '', "ERROR: 'bad' is not a value for flag "
         "'inline_budget'; expected an integer\n")
 
-  def test_reload_reads_edits_and_keeps_code_after_refusal(self):
+  def test_reload_reads_edits_and_restarts_after_error(self):
     with tempfile.TemporaryDirectory() as directory:
       source = os.path.join(directory, 'ReloadTool.curry')
       def write(body):
+        before = os.stat(source).st_mtime_ns if os.path.exists(source) else 0
         with open(source, 'w') as stream:
           stream.write('module ReloadTool where\nvalue :: Int\n' + body + '\n')
+        stat = os.stat(source)
+        if before and stat.st_mtime_ns <= before:
+          os.utime(source, ns=(stat.st_atime_ns, before + 1))
       write('value = 1')
       proc = subprocess.Popen([sys.executable, '-m', 'curry.tools.repl'],
           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -187,13 +191,14 @@ class TestToolsStatus(cytest.TestCase):
         self.assertEqual(prompt(), '2\nReloadTool> ')
         write('value = )')
         out, err = proc.communicate(b':reload\n:eval value\n:quit\n', timeout=TIMEOUT)
-        self.assertEqual(proc.returncode, 0, err.decode())
-        self.assertEqual(out.decode().replace('\r\n', '\n'), 'ReloadTool> 2\nReloadTool> ')
+        self.assertEqual(proc.returncode, 1, err.decode())
+        self.assertEqual(out.decode().replace('\r\n', '\n'), 'Prelude> Prelude> ')
         diagnostics = [line for line in err.decode().splitlines()
             if line.startswith(('ERROR:', 'WARNING:'))]
         self.assertEqual(len(diagnostics), 2, diagnostics)
         self.assertRegex(diagnostics[0], r'^ERROR: ReloadTool.curry:\d+:\d+.*Error:')
-        self.assertTrue(diagnostics[1].startswith("WARNING: module 'ReloadTool' was not read again:"))
+        self.assertIn('value', diagnostics[1])
+        self.assertRegex(diagnostics[1].lower(), r'^error:.*undefined')
         self.assertNotIn(directory, err.decode())
       finally:
         if proc.poll() is None:

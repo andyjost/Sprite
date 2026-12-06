@@ -823,7 +823,7 @@ class TestSwap(TieredTestCase):
 
   @cytest.hardreset
   def test_edited_module_made_again_after_a_reload(self):
-    # The same across the hard reset of curry.reload, which unlinks the
+    # The same across the hard reset of the Python package, which unlinks the
     # modules of the interpreter it replaces, the first module object alive.
 
     name = self.write_module(self.EDITED % 1)
@@ -1279,7 +1279,7 @@ subprocess.run(
 try:
   M2 = curry._interpreter_.load(os.path.join('.curry', %(subdir)r, %(name)r + curry.config.module_object_suffix()))
 except ValueError as exc:
-  assert str(exc) == 'the products of module %%s changed since it was loaded; reload it' %% %(name)r, str(exc)
+  assert str(exc) == 'the products of module %%s changed since it was loaded; reset the interpreter and import again' %% %(name)r, str(exc)
   M2 = M
 print(M2 is M)
 print(next(curry.eval((M.bump)(1))))

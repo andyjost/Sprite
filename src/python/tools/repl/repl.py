@@ -38,9 +38,13 @@ class REPL(object):
     self.args = None
     self.module = None
     self.added = []
+    self.added_names = []
+    self.reload_pending = False
     # The last load, retained across a reset or an unsuccessful retry.
     self.loaded = None
     self.loaded_name = None
+    self.loaded_source = None
+    self.loaded_target = None
     self.action = kwds.pop('action', cls.defaultaction)
     self.options = options.Options(self)
     return self
@@ -82,7 +86,7 @@ class REPL(object):
     # Settings alone configure a session whose commands arrive on stdin.
     self.batch = any(resolve(command, commands.COMMANDS, 'command') != ':set'
                      for command, _ in cmds)
-    if self.module is None:
+    if self.loaded is None:
       self.command = ':load'
       self.args = ['Prelude']
       self.eval()
@@ -112,29 +116,67 @@ class REPL(object):
     else:
       commands.eval(self.command, self)
 
-  def set_flags(self, **flags):
+  def set_flags(self, *, _loading=False, **flags):
     """Reset with validated flags, then import the session's module again."""
     from ...interpreter.flags import get_default_flags, getflags
     defaults = dict(get_default_flags(), **getflags())
-    flags = dict({name: value for name, value in self.options.values.items()
+    settings = dict({name: value for name, value in curry.flags.items()
         if value != defaults[name]}, **flags)
-    curry.reset(**flags)
-    self.options.values.update(curry.flags)
-    self.options.values.update(flags)
-    loaded = self.loaded
-    loaded_name = self.loaded_name
-    added = [module.__name__ for module in self.added]
-    if loaded is None:
-      return
+    program_name = curry.program_name
+    program_arguments = list(curry.program_arguments)
+    # Remember names separately from live modules: a failed restart has no
+    # expression scope, but the next restart must try the entire program.
+    reset_done = False
     try:
-      commands.load(self, loaded_name)
-      self.added = [curry.import_(name) for name in added]
-      self.loaded = loaded
-    except Exception:
-      commands.load(self, 'Prelude')
-      self.loaded = loaded
-      self.loaded_name = loaded_name
+      self.reload_pending = self.loaded is not None
+      self.module = None
+      self.added = []
+      curry.reset(**settings)
+      reset_done = True
+      self.options.values.update(curry.flags)
+      module, _ = commands.load_program(
+          'Prelude' if _loading else self.loaded_target or 'Prelude')
+      added = [] if _loading else [curry.import_(name) for name in self.added_names]
+      self.module, self.added = module, added
+      self.reload_pending = _loading and self.loaded is not None
+    except (Exception, KeyboardInterrupt) as failure:
+      self.reload_pending = self.loaded is not None
+      # An ordinary load error already has a new session with a Prelude.
+      # Complete another reset if reset or an import was interrupted.
+      needs_reset = not reset_done or isinstance(failure, KeyboardInterrupt)
+      interrupted = None
+      while True:
+        try:
+          self.module, self.added = None, []
+          if needs_reset:
+            curry.reset(**settings)
+          self.options.values.update(curry.flags)
+          self.module = curry.import_('Prelude')
+          break
+        except KeyboardInterrupt as error:
+          # Finish recovery even if the interrupt arrived while handling
+          # a load error. Report the interrupt once the prompt is usable.
+          interrupted = error
+          needs_reset = True
+        except Exception as recovery:
+          # reset can fail after establishing Prelude. Use only the current
+          # registry, never a module from the discarded session.
+          self.module = curry.modules.get('Prelude')
+          if self.module is not None:
+            try:
+              curry.info(self.module)
+            except Exception:
+              self.module = None
+          recovery.add_note('while recovering from %s: %s' %
+              (type(failure).__name__, failure))
+          raise
+      if interrupted is not None:
+        raise interrupted
       raise
+    finally:
+      self.options.values.update(curry.flags)
+      curry.program_name = program_name
+      curry.program_arguments = program_arguments
 
   def defaultaction(self, value):
     '''The default handler for values.'''

@@ -57,7 +57,7 @@ def _view(outdir, loaded_only, sources=False):
         data = Path(sourcefile).read_bytes()
         if generation is not None and generation.source_info is not None and \
             hashlib.sha256(data).hexdigest() != generation.source_info.digest:
-          raise ValueError('the source of module %s changed since it was loaded; reload it' % name)
+          raise ValueError('the source of module %s changed since it was loaded; reset the interpreter and import again' % name)
         products.append((name, '.curry', data, 0, hashlib.sha256(data).digest()))
     if generation is not None:
       for suffix in ('.fint', '.icurry'):

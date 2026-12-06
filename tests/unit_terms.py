@@ -37,18 +37,6 @@ class TestTerms(cytest.TestCase):
     self.assertEqual(curry.eval(term).one().args, ([1],))
     self.assertEqual(drawn, [1])
 
-  def test_reload_stales_constructor_classes_and_instances(self):
-    M = curry.compile('data Named = Named { first :: Int }')
-    old, oldtype, value = M.Named, curry.info(M).types['Named'].cls, M.Named(1)
-    curry.reload(M, text='data Named = Named { second :: Int }')
-    self.assertFalse(isinstance(M.Named(2), old))
-    self.assertFalse(isinstance(M.Named(2), oldtype))
-    self.assertEqual(M.Named.__match_args__, ('second',))
-    self.assertEqual(M.Named(2).second, 2)
-    self.assertIs(M.Named.datatype.module, M)
-    for use in (lambda: old(1), lambda: curry.term(old), lambda: curry.eval(value).one()):
-      with self.assertRaises(curry.StaleError):
-        use()
 
   def test_reset_stales_constructor_classes_and_instances(self):
     P = curry.import_('Prelude')

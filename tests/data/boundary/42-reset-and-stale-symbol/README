@@ -2,7 +2,7 @@ Reset and stale symbols
 =======================
 
 Seam: A reset makes old modules stale; new modules use their own code.
-The landed curry.reload still replaces the interpreter; lane 5 changes it.
+Reset the interpreter and compile again to replace the program.
 
 Run ./run after make stage, or run unit_boundary.py from tests/.
 The run script selects the staged Python and the session backend.

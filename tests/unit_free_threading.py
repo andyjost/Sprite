@@ -664,7 +664,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
   try:
     toolchain.Cpp2So(interp).stamp_is_current(sofile)
   except ValueError as exc:
-    assert str(exc) == 'the products of module ThreadRecompile changed since it was loaded; reload it', str(exc)
+    assert str(exc) == 'the products of module ThreadRecompile changed since it was loaded; reset the interpreter and import again', str(exc)
   else:
     raise AssertionError('rebuilt loaded object accepted')
   module = interp.modules['ThreadRecompile']

@@ -255,7 +255,7 @@ def generation_for_source(source, interp=None):
 def verify_product(generation, filename, identity=None):
   from ..backends.cxx.image import digest
   if digest(filename) != generation.digests.get(os.path.realpath(filename if identity is None else identity)):
-    raise ValueError('the products of module %s changed since it was loaded; reload it'
+    raise ValueError('the products of module %s changed since it was loaded; reset the interpreter and import again'
         % generation.name)
   return filename
 

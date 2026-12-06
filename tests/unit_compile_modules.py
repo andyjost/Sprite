@@ -18,7 +18,7 @@ REFUSED_UNDER_OFF = unittest.skipIf(
 
 
 class TestCompileModules(cytest.TestCase):
-  def test_dotted_header_and_reload(self):
+  def test_dotted_header_and_reset(self):
     module = curry.compile('module TextPackage.Child where\nf :: Int\nf = 7')
     self.assertEqual(curry.info(module).name, 'TextPackage.Child')
     self.assertIs(curry.modules['TextPackage.Child'], module)
@@ -27,7 +27,9 @@ class TestCompileModules(cytest.TestCase):
     self.assertIs(TextPackage.Child, module)
     old = module.f
     self.assertEqual(curry.eval(old).one(), 7)
-    self.assertIs(curry.reload(module, text='f :: Int\nf = 8'), module)
+    curry.reset()
+    module = curry.compile('module TextPackage.Child where\nf :: Int\nf = 8')
+    from curry.lib import TextPackage
     self.assertEqual(curry.eval(module.f).one(), 8)
     self.assertIs(TextPackage.Child, module)
     with self.assertRaises(curry.StaleError):
@@ -116,7 +118,7 @@ class TestCompileModules(cytest.TestCase):
   @cytest.hardreset
   def testSameNameAfterReloadWhileFirstAlive(self):
     '''
-    The hard reset of curry.reload unlinks the modules of the interpreter
+    The hard reset of the Python package unlinks the modules of the interpreter
     it replaces, so the same holds across a reload (issue #114).
     '''
     first = curry.compile('f :: Int\nf = 1', name='SameNameReload')

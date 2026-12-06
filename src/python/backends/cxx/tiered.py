@@ -39,7 +39,7 @@ module of the same name made after a reset (Module::create_infotable for a
 module interpreted again, Module::bind_infotable for one loaded from its
 object; the reset hands them over at once through Module::retire, whether
 or not a Python object of the module is alive, issue #114), so a table
-keeps its address across a reload.  This module records the modules whose
+keeps its address across a reset.  This module records the modules whose
 tables the interpreter made (_register_binding, has_binding): the loader
 adopts an object of such a module through the swap, which keeps the object
 with the tables.  The object of an earlier incarnation of a module stays
@@ -115,7 +115,7 @@ applied at a safepoint are logged by the next poll: before and after an
 evaluation, by wait, and at the exit of the process.  Interpreter.stats
 reports the functions swapped and the compiles that failed.
 
-Cancel. A reset or reload cancels the owning interpreter's jobs. Process
+Cancel. A reset cancels the owning interpreter's jobs. Process
 shutdown (finish, which sprite-exec --stats calls before its line of statistics)
 cancels every job, so a short program never waits for compilation.  The object of a program that ends before its
 compile is not written; sprite-make --so writes it.
@@ -296,7 +296,7 @@ def _copy_inputs(imodule):
       stem = _filenames.icurryfilename(item.source_spelling)[:-4]
       verify_product(item, stem + '.icy')
       if item.source_info is not None and digest(item.source) != item.source_info.digest:
-        raise ValueError('the products of module %s changed since it was loaded; reload it' % item.name)
+        raise ValueError('the products of module %s changed since it was loaded; reset the interpreter and import again' % item.name)
       for suffix, data in item.texts.items():
         try:
           with open(stem + suffix, 'rb') as stream:
@@ -304,7 +304,7 @@ def _copy_inputs(imodule):
         except OSError:
           current = None
         if current != data:
-          raise ValueError('the products of module %s changed since it was loaded; reload it' % item.name)
+          raise ValueError('the products of module %s changed since it was loaded; reset the interpreter and import again' % item.name)
     if item.image:
       verify_product(item, item.image)
     if item.object:

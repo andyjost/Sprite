@@ -73,7 +73,7 @@ class IBackend(metaclass=abc.ABCMeta):
   def module_unlinked(self, interp, moduleobj):
     '''
     Called when a module leaves the interpreter (Handle.unlink: a reset, or
-    the hard reset of ``reload``), after its name left ``interp.modules``.
+    the hard reset of the Python package), after its name left ``interp.modules``.
     The module object may stay alive in the hands of the user.  The C++
     backend hands the tables of the module to the kept store of the
     runtime, so a module of the same name made later runs its own code
@@ -196,4 +196,3 @@ class Node(metaclass=abc.ABCMeta):
 # Each backend must provide an InfoTable object and register it with this class.
 class InfoTable(metaclass=abc.ABCMeta):
   pass
-

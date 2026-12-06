@@ -627,8 +627,8 @@ class TestReplSession(cytest.TestCase):
     self.assertEqual(repl.options['backend'], this)
     real_import = curry.import_
     def failing_import(name, *args, **kwds):
-      if name == MODULE:
-        raise ImportError('no %s on this backend' % name)
+      if name in (MODULE, os.path.abspath(MODULE_FILE)):
+        raise ImportError('no %s on this backend' % MODULE)
       return real_import(name, *args, **kwds)
     repl.command, repl.args = ':set', ['backend', other]
     with mock.patch.object(curry, 'reset') as reload:

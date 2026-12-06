@@ -40,7 +40,7 @@ Tour: 00 to 09
     view of compiler products.
 
 04-static-compile
-    Compile, reload, recognize stale terms, reset, save, load and wait for
+    Compile, reset, recognize stale terms, save, load and wait for
     background compilation.
 
 05-trees

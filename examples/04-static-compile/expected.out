@@ -2,7 +2,7 @@
 Hello, session!
 background compilation finished
 41
-StaleError the term of module Session was built before curry.reload(Session); build it again from Session
+StaleError the term of module Session was built before curry.reset(); build it again from Session
 42
 after reset: ['Prelude']
 loaded: 42

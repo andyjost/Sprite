@@ -74,56 +74,17 @@ def loading():
       loaded = curry.load(payload)
   except curry.StaleError as error:
     print(type(error).__name__ + ': ' + str(error))
-    assert action != 'reload', str(error)
     assert str(error) == 'the interpreter was reset during an import; import again'
     assert 'Reader323' not in interp.modules
     return
-  except curry.LoadError as error:
-    print(type(error).__name__ + ': ' + str(error))
-    assert action == 'reload' and route == 'saved_missing', str(error)
-    assert 'saved object dependencies changed; save it again' in str(error)
-    assert 'Reader323' not in interp.modules
-    return
-  assert action in ('reload', 'refused_reload'), 'compiled object entered the reset session'
-  current = interp.modules['Dep323']
-  value = curry.eval(loaded.choose(current.Red)).one()
-  print('choose current Red:', value)
-  assert value is True, 'saved payload bound old code'
-  assert curry.eval(loaded.choose(current.Blue)).one() is False
-  assert curry.eval(loaded.choose(loaded.make)).one() is True
-  assert route != 'saved_missing', 'saved object accepted changed receipts'
+  raise AssertionError('compiled object entered the reset session')
 
 def replacing():
   assert ready.wait(60), 'compiled loader did not reach gate'
   try:
     assert 'Reader323' not in interp.modules
-    if action == 'refused_reload':
-      try:
-        curry.reload(dep)
-      except curry.LoadError as error:
-        assert "use curry.reset(interpret='new') or a new process" in str(error), str(error)
-        print('interpret:off reload refused before retirement')
-      else:
-        raise AssertionError('compiled reload under interpret:off was accepted')
-    elif action == 'reset':
-      curry.reset()
-    else:
-      replacement = 'module Dep323 where\ndata Color = Blue | Red\n'
-      dep_source.write_text(replacement, encoding='ascii')
-      if action == 'failed_reload':
-        failure = RuntimeError('injected after retirement')
-        with mock.patch.object(interp.sigtable, 'clear', side_effect=[failure, None]):
-          try:
-            curry.reload(dep, text=replacement)
-          except curry.LoadError as error:
-            assert error.__cause__ is failure
-            assert 'the interpreter was reset' in str(error), str(error)
-          else:
-            raise AssertionError('reload did not fail')
-      else:
-        curry.reload(dep, text=replacement)
-        assert interp.modules['Dep323'] is dep
-    assert (interp._session is old_session) == (action in ('reload', 'refused_reload'))
+    curry.reset()
+    assert interp._session is not old_session
   finally:
     resume.set()
 
@@ -185,7 +146,7 @@ print('ok')
 
 @unittest.skipIf(config.cxx_tool() is None, 'no C++ compiler is installed')
 class TestCompiledWitness(cytest.TestCase):
-  def scenario(self, route='saved', action='reload', mode='new', gate=False, pause='gate'):
+  def scenario(self, route='saved', action='reset', mode='new', gate=False, pause='gate'):
     # Both children exit before cleanup, including on Windows with mapped DLLs.
     with tempfile.TemporaryDirectory() as directory:
       prefix = CHILD + FIXTURE + '\ndirectory = %r\n' % directory
@@ -197,26 +158,14 @@ class TestCompiledWitness(cytest.TestCase):
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
       self.assertEqual(result.stdout.splitlines()[-1], 'ok')
 
-  def test_receipt_saved_reload(self):
-    self.scenario(pause='receipt')
-
-  def test_receipt_saved_reload_without_source(self):
-    self.scenario(route='saved_missing', pause='receipt')
-
-  def test_receipt_plan_reload(self):
-    self.scenario(route='plan', pause='receipt')
 
   def test_receipt_saved_reset(self):
     self.scenario(action='reset', pause='receipt')
 
-  def test_receipt_saved_failed_reload_resets(self):
-    self.scenario(action='failed_reload', pause='receipt')
 
   def test_receipt_plan_reset(self):
     self.scenario(route='plan', action='reset', pause='receipt')
 
-  def test_receipt_plan_failed_reload_resets(self):
-    self.scenario(route='plan', action='failed_reload', pause='receipt')
 
   def test_preparation_error_after_reset_is_stale_for_every_caller(self):
     # The saved-program route uses the exact entry point of its launcher.
@@ -224,17 +173,6 @@ class TestCompiledWitness(cytest.TestCase):
       with self.subTest(route=route):
         self.scenario(route=route, action='reset', pause='preparation_error')
 
-  def test_saved_reload(self):
-    self.scenario()
-
-  def test_saved_reload_without_source(self):
-    self.scenario(route='saved_missing')
-
-  def test_plan_new_reload(self):
-    self.scenario(route='plan')
-
-  def test_plan_off_reload_is_refused(self):
-    self.scenario(route='plan', action='refused_reload', mode='off')
 
   def test_plan_off_reset(self):
     self.scenario(route='plan', action='reset', mode='off')
@@ -245,14 +183,9 @@ class TestCompiledWitness(cytest.TestCase):
   def test_saved_reset(self):
     self.scenario(action='reset')
 
-  def test_saved_failed_reload_resets(self):
-    self.scenario(action='failed_reload')
 
   def test_plan_reset(self):
     self.scenario(route='plan', action='reset')
-
-  def test_plan_failed_reload_resets(self):
-    self.scenario(route='plan', action='failed_reload')
 
 
 class TestWitnessRetry(cytest.TestCase):
