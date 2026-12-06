@@ -2,6 +2,7 @@ from ..utility.locking import Lock as _SpriteLock
 from .. import config, exceptions
 from . import plans, _filenames, _findcurry, _productlock, _frontend, _productcache
 from ..utility import formatDocstring
+from ..utility.filesys import absolute_path
 from ..utility.procfork import work as fork_work
 import contextlib, importlib.util, logging, os, shutil, sys, time, threading
 
@@ -193,7 +194,7 @@ class ToolchainContext(object):
   def __init__(self, currentfile=None, tidy=False, output=None):
     self.currentfile = currentfile
     self.intermediates = []
-    self.output = output
+    self.output = absolute_path(output) if output is not None else None
     self.tidy = tidy
 
   def __enter__(self):
@@ -213,7 +214,7 @@ class ToolchainContext(object):
           if canonical:
             from ..backends.cxx.toolchain import Cpp2So
             Cpp2So.remove_stamp(self.output)
-          _productcache._place(self.currentfile, os.path.abspath(self.output),
+          _productcache._place(self.currentfile, self.output,
               link=False, publish=True)
         if self.currentfile not in self.intermediates:
           self.intermediates.append(self.currentfile)

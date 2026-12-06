@@ -52,8 +52,9 @@ def load_program(arg):
   is_file = arg.endswith(('.curry', '.lcurry')) or os.sep in arg \
       or bool(os.altsep and os.altsep in arg)
   selection = absolute_path(source) if os.path.isfile(source) else arg
-  # Anchor explicit files without folding link/.. or resolving links. The
-  # first import keeps master's spelling; a restart keeps its location.
+  # Existing sources use the platform's absolute selection above. Anchor
+  # other explicit file spellings without folding them, so a restart keeps
+  # the selection even after the working directory changes.
   target = (os.path.join(os.getcwd(), selection) if is_file else selection)
   if os.path.isfile(source):
     dirname = os.path.dirname(selection)

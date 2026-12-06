@@ -11,12 +11,15 @@ __all__ = [
   ]
 
 def absolute_path(path):
-  """Like abspath, but step out of a symlink through its target directory.
+  """Like abspath; on POSIX step out of links to existing directories.
 
   Resolve only prefixes whose last component is a link followed by '..'.
   Ordinary paths, including links without that step, keep abspath's spelling.
-  Missing components remain allowed, as they are for output file arguments.
+  Windows always uses native abspath. Missing components and links that do
+  not lead to a directory retain abspath's lexical parent steps.
   """
+  if os.name == 'nt':
+    return os.path.abspath(path)
   path = os.fspath(path)
   if os.altsep:
     path = path.replace(os.altsep, os.sep)
@@ -24,19 +27,19 @@ def absolute_path(path):
     return os.path.abspath(path)
   drive, tail = os.path.splitdrive(path)
   if tail.startswith(os.sep):
-    # POSIX preserves exactly two initial slashes; Windows splits UNC roots
-    # into the drive. Keep both rules without resolving an ordinary prefix.
+    # POSIX preserves exactly two initial slashes. Keep that spelling
+    # without resolving an ordinary prefix.
     double = not drive and tail.startswith(os.sep * 2) \
         and not tail.startswith(os.sep * 3)
     current = os.path.abspath(drive + os.sep * (2 if double else 1))
   else:
-    # This also anchors Windows drive-relative paths in that drive's cwd.
+    # Anchor relative paths without resolving an ordinary prefix.
     current = os.path.abspath(drive + os.curdir)
   for part in tail.split(os.sep):
     if part in ('', os.curdir):
       continue
     if part == os.pardir:
-      if os.path.islink(current):
+      if os.path.islink(current) and os.path.isdir(current):
         current = os.path.realpath(current)
       current = os.path.dirname(current)
     else:

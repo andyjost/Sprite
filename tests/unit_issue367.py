@@ -1,9 +1,10 @@
-'''File arguments follow symbolic links before stepping to their parent.'''
+'''POSIX file arguments follow directory links before stepping to a parent.'''
 import cytest # from ./lib; must be first
-import os, pathlib, subprocess, sys, tempfile, unittest, warnings
+import os, pathlib, shutil, subprocess, sys, tempfile, unittest, warnings
+from unittest import mock
 import curry
 from curry import config, toolchain
-from curry.toolchain import _filenames, _frontend, plans
+from curry.toolchain import _destination, _filenames, _frontend, plans
 from curry.tools.repl.repl import REPL
 from curry.utility import filesys
 
@@ -56,6 +57,7 @@ class PathCase(cytest.TestCase):
     return process.stdout
 
 
+@cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
 class TestSourcePaths(PathCase):
   def check_import(self, absolute=False):
     self.link()
@@ -142,6 +144,8 @@ class TestSourcePaths(PathCase):
     self.write(dependency=True)
     self.assertEqual(self.cli('execute', '-g', 'answer', self.argument()).strip(), '7')
 
+  @unittest.skipUnless(config.cxx_tool() is not None,
+      'the shared object needs the C++ compiler of the installation')
   def test_sprite_make_products(self):
     self.link()
     source = self.write()
@@ -151,6 +155,8 @@ class TestSourcePaths(PathCase):
       self.assertTrue(icy.with_suffix(suffix).is_file(), suffix)
     self.assertFalse((self.root / 'work' / '.curry').exists())
 
+  @unittest.skipUnless(config.cxx_tool() is not None,
+      'the shared object needs the C++ compiler of the installation')
   def test_save_and_load(self):
     self.link()
     # Loading an object intentionally refuses interpret:all.
@@ -165,6 +171,40 @@ class TestSourcePaths(PathCase):
     loaded = curry.load(path)
     self.assertEqual(curry.eval(loaded.answer).one(), 7)
     self.assertIs(curry.load(self.root / 'target' / os.path.basename(path)), loaded)
+
+  def test_standalone_image_input(self):
+    self.link()
+    source = self.write()
+    self.cli('make', '--icy', str(source))
+    icy = self.root / 'target' / 'Program.icy'
+    product = pathlib.Path(_filenames.icurryfilename(str(source)))
+    shutil.copyfile(product, icy)
+    shutil.copyfile(str(product) + '.imports', str(icy) + '.imports')
+    for suffix in ('.fint', '.icurry'):
+      shutil.copyfile(product.with_suffix(suffix), icy.with_suffix(suffix))
+    self.cli('make', '--image', self.argument('.icy'))
+    self.assertTrue(icy.with_suffix('.img').is_file())
+    self.assertFalse((self.root / 'work' / 'Program.img').exists())
+
+  def test_source_output(self):
+    self.link()
+    source = self.write()
+    self.cli('make', '--icy', str(source), '-o',
+        os.path.join('link', '..', 'Saved.icy'))
+    saved = self.root / 'target' / 'Saved.icy'
+    self.assertEqual(saved.read_bytes(),
+        pathlib.Path(_filenames.icurryfilename(str(source))).read_bytes())
+    self.assertFalse((self.root / 'work' / 'Saved.icy').exists())
+
+  def test_standalone_output(self):
+    self.link()
+    source = self.write()
+    self.cli('make', '--icy', str(source))
+    # These names compare equal under abspath but name different files.
+    shutil.copyfile(_filenames.icurryfilename(str(source)), 'Program.icy')
+    self.cli('make', '--icy', 'Program.icy', '-o', self.argument('.icy'))
+    self.assertEqual((self.root / 'target' / 'Program.icy').read_bytes(),
+        pathlib.Path('Program.icy').read_bytes())
 
   def test_currentfile(self):
     self.link()
@@ -189,6 +229,60 @@ class TestSourcePaths(PathCase):
 
 
 class TestAbsolutePath(PathCase):
+  @cytest.posix_only('POSIX trailing separators on a file alias')
+  def test_product_alias_spelling(self):
+    pathlib.Path('Target.icy').write_text('unused', encoding='ascii')
+    self.link('Alias.icy', 'Target.icy')
+    self.assertEqual(_destination.canonical('Alias.icy' + os.sep),
+        os.path.abspath('Alias.icy'))
+    self.assertEqual(_destination.canonical('Alias.icy'),
+        os.path.realpath('Target.icy'))
+
+  def test_abspath_table(self):
+    root = pathlib.Path(os.getcwd()).anchor
+    for path in ('plain/Program.curry', './a/./b', 'a' + os.sep,
+        os.path.join('a', '..', 'b'), os.sep * 2 + 'a/b',
+        os.path.join(root, '..', '..', 'b'), 'missing/child', '',
+        pathlib.Path('a') / '..' / 'b', 'a/../Program.curry.',
+        'a/../Program.curry ', 'a/../NUL'):
+      with self.subTest(path=path):
+        self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
+  def test_windows_rule(self):
+    paths = [self.argument(), pathlib.Path(self.argument()), '',
+        'a/../Program.curry.', 'a/../Program.curry ', 'a/../NUL']
+    expected = [os.path.abspath(path) for path in paths]
+    # Exercise the native branch on every platform without requiring
+    # permission to create a link or permitting any component walk.
+    with mock.patch.object(filesys.os, 'name', 'nt'), \
+        mock.patch.object(filesys.os.path, 'islink',
+            side_effect=AssertionError('Windows must not walk components')):
+      for path, result in zip(paths, expected):
+        with self.subTest(path=path):
+          self.assertEqual(filesys.absolute_path(path), result)
+
+  def test_native_file_selection(self):
+    self.link()
+    target = self.write()
+    beside_link = self.root / 'work' / 'Program.curry'
+    beside_link.write_text('module Program where\nanswer :: Int\nanswer = 9\n',
+        encoding='ascii')
+    expected = beside_link if os.name == 'nt' else target
+    self.assertEqual(pathlib.Path(self.argument()).read_bytes(), expected.read_bytes())
+    module = curry.import_(self.argument())
+    self.assertEqual(curry.eval(module.answer).one(), 9 if os.name == 'nt' else 7)
+    self.assertEqual(module.__file__,
+        os.path.abspath(expected) if os.name == 'nt' else os.path.realpath(expected))
+
+  def test_links_without_directory_targets(self):
+    self.link('dangling', os.path.join('..', 'target', 'missing'))
+    self.link('loop_a', 'loop_b')
+    self.link('loop_b', 'loop_a')
+    for name in ('dangling', 'loop_a'):
+      path = os.path.join(name, '..', 'Program.curry')
+      with self.subTest(path=path):
+        self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
   def test_no_link(self):
     for path in ('', '.', '../target/./sub/../Program.curry',
         str(self.root / 'target' / 'Program.curry')):
@@ -200,17 +294,20 @@ class TestAbsolutePath(PathCase):
     path = os.path.join('link', '.', 'Program.curry')
     self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
 
+  @cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
   def test_link_parent(self):
     self.link()
     self.assertEqual(filesys.absolute_path(self.argument()),
         os.path.realpath(self.root / 'target' / 'Program.curry'))
 
+  @cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
   def test_two_links(self):
     self.link()
     self.link('second', 'link')
     self.assertEqual(filesys.absolute_path(os.path.join('second', '..', 'Program.curry')),
         os.path.realpath(self.root / 'target' / 'Program.curry'))
 
+  @cytest.posix_only("Windows resolves 'link\\..' by the text of the path")
   def test_nested_parent(self):
     self.link()
     (self.root / 'target' / 'sub' / 'child').mkdir()

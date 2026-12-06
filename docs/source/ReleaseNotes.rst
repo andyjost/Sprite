@@ -5,10 +5,11 @@ Release Notes
 Unreleased
 ==========
 
-File arguments containing a symbolic link followed by ``..`` now select
-its target's parent directory. Imports, the REPL, command-line tools and
-saved-module loads find the file named by the file system and keep source
-products beside it (#367).
+On POSIX, file arguments and Curry path entries that step out of a symbolic
+link to an existing directory now select its target's parent. Imports, the
+REPL, command-line inputs and outputs, and saved-module loads use that
+selection and keep source products beside the source. Windows keeps its
+native path normalization (#367, #376).
 
 The warning for an edited source now names ``curry.reset()`` and the
 import again (in the REPL, ``:reload``). An evaluation of a goal built
