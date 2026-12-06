@@ -7,9 +7,10 @@ Unreleased
 
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for
-``curry.reset()`` and another compile, or omitting ``name=`` for a fresh
-module. Errors for changed loaded products or sources now ask to reset the
-interpreter and import again (decided 2026-12-05; #330, #334, #349, #350, #351, #353, #358, #363).
+``curry.reset()`` and another compile, or omitting ``name=`` and the module
+header for a fresh module. Errors for changed loaded products or sources now
+ask to reset the interpreter and import again (decided 2026-12-05; #330,
+#334, #349, #350, #351, #353, #358, #363).
 
 The REPL's ``:reload`` starts a new session and loads the program again,
 reading every edited module of the program, including imported modules.
@@ -30,6 +31,9 @@ and asks the caller to import again (#336).
 Reads of a kept ``curry.info`` record's ``name``, ``file``, ``symbols``
 and ``types`` raise ``StaleError`` after a reset, as a new ``curry.info``
 call does (#326).
+
+A kept data-type record refuses its reads after a reset and keeps its
+equality and its hash (#348).
 
 Concurrent type resolution no longer raises a missing-module error when
 expression compilation removes its temporary module, and an instance scan
@@ -70,7 +74,7 @@ and modules with an unimplemented external function (#298).
 An explicitly compiled ``Interactive_`` module now stays registered so its
 instances remain usable by typed calls, and compiling under that name again
 raises ``ModuleExistsError``; reset and compile again, or omit ``name=``
-for a fresh module (#316).
+and the module header for a fresh module (#316).
 
 On a case-insensitive volume, a path that spells the installation in another
 case is now recognized as the installed library, so an import no longer writes
@@ -86,8 +90,8 @@ missing dependency or parent package when another thread resets the
 interpreter, instead of raising a bare ``KeyError`` (#322).
 
 Module images now track indirectly imported constructors, preventing wrong
-results when an image written against a changed dependency is reused in a later
-process; existing module images and ordinary compiled module objects are
+results when an image written against a changed dependency is reused in a
+later process; existing module images and ordinary compiled module objects are
 rebuilt once, when needed, after upgrading. In a source checkout, run
 ``make stage`` after updating, before preparing or testing modules (#329).
 

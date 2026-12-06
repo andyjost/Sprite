@@ -92,6 +92,11 @@ if action != 'unbuilt':
   build(saved=action == 'saved')
 with warnings.catch_warnings(record=True) as notices:
   warnings.simplefilter('always', curry.CurryWarning)
+  if action == 'reset_then_off':
+    curry.reset(interpret='new', jit='off')
+    adopted = curry.import_(source)
+    check_current(interp, adopted)
+    assert getHandle(adopted).sofilename is not None
   if action == 'second':
     interp = Interpreter(flags={'interpret': mode, 'jit': 'off'})
     interp.path.insert(0, directory)
@@ -102,7 +107,27 @@ with warnings.catch_warnings(record=True) as notices:
   check_current(interp, current)
   assert getHandle(current).backend_handle is not old_native
   assert (getHandle(current).sofilename is None) == (action == 'unbuilt')
+  if action == 'consumer_after':
+    curry.reset(interpret=mode, jit='off')
+    current = curry.import_(source)
+    check_current(interp, current)
+  if action.startswith('consumer'):
+    # Build only after adoption, then exercise the compiled consumer's own
+    # pattern match against both constructors of the current dependency.
+    build('Reader343.curry')
+    from curry.toolchain import _filenames
+    sofile = _filenames.replacesuffix(str(consumer), config.module_object_suffix())
+    assert 'Dep343' in loader.needed_modules(sofile)
+    reader = curry.import_(consumer)
+    assert getHandle(reader).sofilename is not None
+    assert curry.eval(reader.revisionRead).one() == 2
+    assert curry.eval(reader.chooseRead(current.Red)).one() is True
+    assert curry.eval(reader.chooseRead(current.Blue)).one() is False
+    assert curry.eval(reader.chooseRead(current.make)).one() is True
   assert not notices, [str(notice.message) for notice in notices]
+  if action in ('reset_then_off', 'consumer_after'):
+    assert loader._objects['Dep343'] == (
+        mapped[0], loader.hashlib.sha256(pathlib.Path(mapped[0]).read_bytes()).hexdigest())
 print('ok:', action, 'revision 2; compiled:', action != 'unbuilt', '; no warning')
 '''
 
@@ -170,6 +195,21 @@ class TestOldObject(cytest.TestCase):
 
 
   @cytest.posix_only('replaces a compiled object while this process maps it')
+  def test_compiled_consumer_after_reset_agrees_with_adopted_dependency(self):
+    self.scenario('consumer_after')
+
+
+  @cytest.posix_only('replaces a compiled object while this process maps it')
+  def test_compiled_consumer_before_reset_agrees_with_adopted_dependency(self):
+    self.scenario('consumer_before')
+
+
+  @cytest.posix_only('replaces a compiled object while this process maps it')
+  def test_reset_interpret_off_adopts_current_object(self):
+    self.scenario('reset_then_off', mode='off')
+
+
+  @cytest.posix_only('replaces a compiled object while this process maps it')
   def test_three_revisions_without_reloads_stay_compiled_and_current(self):
     self.scenario('revisions_reset')
 
@@ -234,6 +274,48 @@ for index, (path, expected) in enumerate(((a, 1), (payload, 2), (payload, 2))):
     assert adopted.call_count == 0, 'unchanged B should take the ordinary open'
 '''
 
+RETURN_TO_FIRST = r'''
+import hashlib
+curry.reset(interpret='new', jit='off')
+curry.path.insert(0, directory)
+source.write_text(OLD)
+build()
+dep = curry.import_(source)
+check_current(curry._interpreter_, dep, 1)
+sofile = pathlib.Path(getHandle(dep).sofilename)
+first_bytes = sofile.read_bytes()
+source.write_text(NEW)
+build()
+curry.reset(interpret='new', jit='off')
+dep = curry.import_(source)
+check_current(curry._interpreter_, dep, 2)
+assert getHandle(dep).sofilename is not None
+curry.reset(interpret='new', jit='off')
+source.write_text(OLD)
+build()
+# Restore the exact first object bytes by replacement after rebuilding its
+# source products. Never write into an inode that this process has mapped.
+pending = sofile.with_name('returning' + sofile.suffix)
+pending.write_bytes(first_bytes)
+pending.replace(sofile)
+assert hashlib.sha256(sofile.read_bytes()).digest() == hashlib.sha256(first_bytes).digest()
+with warnings.catch_warnings(record=True) as notices:
+  warnings.simplefilter('always', curry.CurryWarning)
+  dep = curry.import_(source)
+  check_current(curry._interpreter_, dep, 1)
+  assert getHandle(dep).sofilename is not None
+  print('return to first bytes: compiled revision 1', flush=True)
+  curry.reset(interpret='new', jit='off')
+  source.write_text(NEW)
+  build()
+  dep = curry.import_(source)
+  check_current(curry._interpreter_, dep, 2)
+  assert getHandle(dep).sofilename is not None
+  print('second bytes again: compiled revision 2', flush=True)
+  assert not notices, notices
+'''
+
+
 @unittest.skipIf(config.cxx_tool() is None, 'no C++ compiler is installed')
 class TestReviewedOldObject(cytest.TestCase):
   def scenario(self, code, action='', mode='new'):
@@ -253,3 +335,7 @@ class TestReviewedOldObject(cytest.TestCase):
 
   def test_saved_a_b_b_reuses_unchanged_b_by_ordinary_open(self):
     self.scenario(SAVED_ABB)
+
+  @cytest.posix_only('replaces a compiled object while this process maps it')
+  def test_return_to_first_bytes_then_second_stays_compiled_and_current(self):
+    self.scenario(RETURN_TO_FIRST)

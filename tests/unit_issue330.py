@@ -88,6 +88,22 @@ def at_line(fragment, error, last=False, function=None, when=None):
   assert reached == [True], reached
 
 
+@contextlib.contextmanager
+def at_import_cleanup(action):
+  # Backend selection can import optional packages during the session reset.
+  # Intercept only the tracked name requested directly by import cleanup.
+  from importlib import _bootstrap
+  get_lock = _bootstrap._get_module_lock
+  reached = []
+  def lock(name):
+    if (name == 'curry.lib.Dep330'
+        and sys._getframe(1).f_code is session._reset_imports.__code__):
+      reached.append(name)
+      action()
+    return get_lock(name)
+  with mock.patch.object(_bootstrap, '_get_module_lock', lock):
+    yield
+  assert reached == ['curry.lib.Dep330'], reached
 '''
 
 
@@ -129,6 +145,101 @@ print('ok')
 
   def test_repl_interrupt(self):
     self.repl_failure(True)
+
+
+  def test_cleanup_interval_matches_public_reset(self):
+    self.child(FIXTURE + r'''
+from curry.utility.locking import native_metadata
+with fixture() as data:
+  interp = data[0]
+  importlib.import_module('curry.lib.Dep330')
+  cleanup, observed = threading.Event(), threading.Event()
+  def outside():
+    cleanup.set()
+    assert observed.wait(60), 'new session was not visible during cleanup'
+  def observe():
+    assert cleanup.wait(60), 'cleanup not reached'
+    def inspect_state():
+      assert interp._session is not data[6]
+      assert set(interp.modules) == {'Prelude'}
+      assert set(rt.Module.getall(interp._its)) == {'Prelude'}
+    native_metadata(inspect_state)()
+    observed.set()
+  with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    future = pool.submit(observe)
+    try:
+      with at_import_cleanup(outside):
+        curry.reset()
+    finally:
+      cleanup.set()
+    future.result(timeout=60)
+  assert 'curry.lib.Dep330' not in sys.modules
+  assert 'lib' not in vars(curry)
+print('ok')
+''')
+
+
+  def test_pending_search_matches_public_reset(self):
+    self.child(FIXTURE + r'''
+with fixture() as data:
+  ready, changed = threading.Event(), threading.Event()
+  outcome = []
+  def searching():
+    pending = curry.eval(data[3].value)
+    started = curry.eval(curry.choice(True, False))
+    assert next(started) in (True, False)
+    ready.set()
+    assert changed.wait(60), 'reset never completed'
+    for stream in (pending, started):
+      try:
+        outcome.append(('value', next(stream)))
+      except BaseException as error:
+        outcome.append((type(error).__name__, str(error)))
+  with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+    future = pool.submit(searching)
+    try:
+      assert ready.wait(60), 'search never paused'
+      curry.reset()
+    finally:
+      changed.set()
+    future.result(timeout=60)
+assert all(kind == 'StaleError' for kind, _ in outcome), outcome
+print('ok')
+''')
+
+
+  def test_import_in_flight_matches_public_reset(self):
+    self.child(FIXTURE + r'''
+importer = importlib.import_module('curry.interpreter.import_')
+with fixture() as data:
+  ready, changed = threading.Event(), threading.Event()
+  decorate = importer.native_metadata
+  def gate(action):
+    wrapped = decorate(action)
+    def call(*args, **kwargs):
+      if action.__name__ == '_finish_image' and args[0].fullname == 'After330':
+        ready.set()
+        assert changed.wait(60), 'reset never completed'
+      return wrapped(*args, **kwargs)
+    return call
+  def importing():
+    try:
+      curry.import_(data[2][1])
+    except BaseException as error:
+      return type(error).__name__, str(error)
+    return 'loaded', None
+  with mock.patch.object(importer, 'native_metadata', gate):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+      future = pool.submit(importing)
+      try:
+        assert ready.wait(60), 'import never reached gate'
+        curry.reset()
+      finally:
+        changed.set()
+      outcome = future.result(timeout=60)
+assert outcome[0] == 'StaleError', outcome
+print('ok')
+''')
 
 
 if __name__ == '__main__':

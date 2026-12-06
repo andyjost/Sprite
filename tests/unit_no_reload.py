@@ -48,7 +48,13 @@ class TestNoReload(cytest.TestCase):
     with self.assertRaises(curry.ModuleExistsError) as caught:
       curry.compile('f :: Int\nf = 2', name='TextSession')
     self.assertEqual(str(caught.exception),
-        "module 'TextSession' is loaded; call curry.reset() and compile again, or omit name= for a fresh module")
+        "module 'TextSession' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module")
+    header = 'module TextHeader where\nf :: Int\nf = 1\n'
+    curry.compile(header)
+    with self.assertRaises(curry.ModuleExistsError) as named_by_header:
+      curry.compile(header)
+    self.assertEqual(str(named_by_header.exception),
+        "module 'TextHeader' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module")
     self.assertEqual(curry.eval(first.f).one(), 1)
     curry.reset()
     current = curry.compile('f :: Int\nf = 2', name='TextSession')
@@ -112,8 +118,11 @@ with mock.patch.object(image, 'digest', side_effect=changed):
       data = interface.read_bytes()
       try:
         interface.write_bytes(data + b'\n')
-        with self.assertRaises(ValueError) as caught:
-          tiered._private_copy(raw)
+        with mock.patch.object(tiered.tempfile, 'mkdtemp',
+            side_effect=AssertionError('private copy was created')) as made:
+          with self.assertRaises(ValueError) as caught:
+            tiered._private_copy(raw)
+        made.assert_not_called()
         self.assertEqual(str(caught.exception),
             'the products of module ChangedInputs ' + REMEDY)
       finally:

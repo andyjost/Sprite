@@ -742,7 +742,7 @@ class ModuleLookupError(CurryError, ModuleNotFoundError):
   """No module of that name on ``curry.path``, or no such file; ``from curry.lib import X`` raises it as an ``ImportError``."""
 
 class ModuleExistsError(CurryError, ValueError):
-  """``compile`` was given the name of a loaded module: ``module 'Same' is loaded; call curry.reset() and compile again, or omit name= for a fresh module``."""
+  """``compile`` was given the name of a loaded module: ``module 'Same' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module``."""
 
 class SymbolLookupError(CurryError, AttributeError):
   """The module has no symbol of that name: ``module 'Tools' has no symbol 'nosuch'``; for a type, ``'Item' is a type: Items.types['Item']``."""

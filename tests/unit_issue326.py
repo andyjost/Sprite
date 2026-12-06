@@ -66,5 +66,26 @@ class TestReloadImporters(cytest.TestCase):
         imports=commands.imports(prompt)))), '[Blue]')
 
 
+  def test_retained_metadata_after_reset_is_stale(self):
+    self.write('Reader326', READER)
+    reader = curry.import_('Reader326')
+    records = [curry.info(module) for module in (self.dep, reader)]
+    curry.reset(interpret='all', jit='off')
+    for record in records:
+      for field in ('symbols', 'types', 'name', 'file'):
+        with self.subTest(field=field):
+          with self.assertRaisesRegex(curry.StaleError, 'reset'):
+            getattr(record, field)
+
+
+  def test_inlined_importer(self):
+    self.write('Reader326', READER)
+    reader = curry.import_('Reader326')
+    impl = curry.inspect.getimpl(reader.colors)
+    self.assertIn('<Red>', impl)
+    self.assertNotIn('<make>', impl)
+    self.assertEqual(curry.show(self.value(reader.colors)), '[Red]')
+
+
 if __name__ == '__main__':
   unittest.main()

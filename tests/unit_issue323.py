@@ -56,6 +56,18 @@ with tempfile.TemporaryDirectory() as directory:
     assert raw._image_inputs['Dep323'] is getHandle(dep).icurry
     module = interp._import_(raw)
     assert curry.eval(module.choose(module.make)).one() is True
+  elif route == 'generation_without_witness':
+    module = curry.import_(source)
+    raw = getHandle(module).icurry
+    generation = raw._loaded_generation
+    assert generation.image is not None
+    del raw._image_inputs
+    with mock.patch.object(image, '_witness', wraps=image._witness) as walked:
+      retained_path, retained = image.ensure(interp, icyfile, [directory], importing=True)
+    assert walked.call_count == 1
+    assert retained_path == generation.image
+    assert retained.inputs['Dep323'] is getHandle(dep).icurry
+    assert image.attach(interp, str(source), retained_path, retained).fullname == 'Reader323'
   elif route == 'witness_without_generation':
     module = curry.import_(source)
     raw = getHandle(module).icurry
@@ -83,6 +95,12 @@ class TestIssue323(cytest.TestCase):
   def test_witness_without_generation_records_none(self):
     self.assertEqual(run_scenario(self,
         "route = 'witness_without_generation'\n" + AUDIT_SCENARIO), ['ok'])
+
+
+  def test_generation_image_without_retained_witness(self):
+    self.assertEqual(run_scenario(self,
+        "route = 'generation_without_witness'\n" + AUDIT_SCENARIO), ['ok'])
+
 
 
 if __name__ == '__main__':

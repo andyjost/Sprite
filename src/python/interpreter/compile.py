@@ -39,7 +39,7 @@ def compile(interp, string, imports=None, modulename=None):
       modulename = config.interactive_modname() + str(_next_module())
   if modulename in interp.modules:
     raise exceptions.ModuleExistsError(
-        "module %r is loaded; call curry.reset() and compile again, or omit name= for a fresh module"
+        "module %r is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module"
         % modulename)
   string = _module_source(string, modulename, stmts)
   moduleobj, icur = toolchain.str2module(
