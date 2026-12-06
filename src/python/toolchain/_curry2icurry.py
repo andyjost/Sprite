@@ -521,6 +521,7 @@ class Curry2ICurryConverter(object):
   @_system.updateCheck
   def convert(self, file_in, currypath):
     from . import _destination
+    file_in = filesys.absolute_path(file_in)
     file_in = _destination.select(file_in,
         _destination.interfaces(file_in, currypath))
     from . import _productlock

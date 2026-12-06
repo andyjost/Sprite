@@ -1,6 +1,7 @@
 '''The public module and session operations.'''
 
 from .. import config, exceptions
+from ..utility.filesys import absolute_path
 from ..objects import CurryPackage
 from ..objects.handle import getHandle
 from ..objects.terms import check_live, check_module, Term
@@ -42,6 +43,12 @@ def import_(interp, name, *, path=None):
   name = os.fspath(name)
   isfile = isfile or name.endswith(('.curry', '.lcurry')) or os.sep in name \
       or bool(os.altsep and os.altsep in name)
+  if isfile:
+    resolved = absolute_path(name)
+    if resolved != os.path.abspath(name):
+      # Resolve link/.. before text reads and cached-module comparisons too.
+      # Keep ordinary arguments unchanged, including their diagnostic text.
+      name = resolved
   if isfile and not name.endswith('.curry'):
     try:
       text = _source_text(name)
@@ -63,11 +70,11 @@ def import_(interp, name, *, path=None):
       if source is None or os.path.realpath(source) != os.path.realpath(name):
         warn_other_file(module, name)
       return module
-    search = [os.path.dirname(os.path.abspath(name))] + list(
+    search = [os.path.dirname(absolute_path(name))] + list(
         interp.path if path is None else path)
     with interp._using_path(search):
       module = compile(interp, text, name=modulename)
-    setattr(module, '.source_file', os.path.abspath(name))
+    setattr(module, '.source_file', absolute_path(name))
     from .import_ import record_source
     record_source(module)
     return module
@@ -348,7 +355,7 @@ def _load_saved(interp, path):
 
 
 def _load_object(interp, path, _saved_payload=False):
-  path = os.path.abspath(os.fspath(path))
+  path = absolute_path(path)
   backend = interp.flags['backend']
   try:
     from ..toolchain import _findcurry

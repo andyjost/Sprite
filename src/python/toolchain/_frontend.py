@@ -94,7 +94,7 @@ from ..exceptions import CompileError, CurryWarning
 from contextlib import contextmanager
 from contextvars import ContextVar
 import warnings
-from ..utility import curryname
+from ..utility import curryname, filesys
 from ..utility.procfork import work as fork_work
 import logging, os, re, shlex, sys, time
 
@@ -169,9 +169,9 @@ def frontend_warnings():
 def source_root(file_in):
   '''The declared hierarchy root, or the directory of a misplaced source.'''
   from ._filenames import module_name
-  source = os.path.abspath(file_in)
+  source = filesys.absolute_path(file_in)
   directory = os.path.dirname(source)
-  parts = module_name(file_in).split('.')
+  parts = module_name(source).split('.')
   root = directory
   for _ in parts[:-1]:
     root = os.path.dirname(root)
@@ -217,7 +217,7 @@ def searchdirs(file_in, currypath):
 def flatcurryfile(file_in):
   '''The FlatCurry file that the front end writes for ``file_in``.'''
   root = source_root(file_in)
-  name = os.path.relpath(os.path.abspath(file_in), root)
+  name = os.path.relpath(filesys.absolute_path(file_in), root)
   assert name.endswith('.curry')
   return os.path.join(
       root, '.curry', config.frontend_subdir(), name[:-len('.curry')] + '.fcy'
@@ -285,7 +285,7 @@ def command(file_in, currypath, quiet=False, search=None, library=None):
         'no Curry front end found; set SPRITE_FRONTEND or put '
         'pakcs-frontend on PATH'
       )
-  name = os.path.relpath(os.path.abspath(file_in), source_root(file_in))
+  name = os.path.relpath(filesys.absolute_path(file_in), source_root(file_in))
   assert name.endswith('.curry')
   cmd = [
       config.curry_frontend(), '--flat'
@@ -331,7 +331,7 @@ def protected_translation(file_in, currypath, quiet=False, rewrite=True, externa
   """Resolve only this translation's private prerequisites and interface view."""
   from . import _destination, _findcurry
   from ._interfaceview import interface_view, loaded_interface_view
-  original = os.path.abspath(file_in)
+  original = filesys.absolute_path(file_in)
   selected = _destination.select(original,
       _destination.interfaces(original, currypath, source_imports=True))
   if selected == original and _findcurry._installed_library_file(selected) \
@@ -413,7 +413,7 @@ def _run_frontend(file_in, currypath, quiet=False, rewrite=True,
   # A misplaced explicit file needs its physical spelling for output layout.
   from ._filenames import module_name
   declared = module_name(file_in).replace('.', os.sep)
-  relative = os.path.relpath(os.path.abspath(file_in), moduledir)[:-6]
+  relative = os.path.relpath(filesys.absolute_path(file_in), moduledir)[:-6]
   if relative != declared:
     stdout, stderr = _system.pexec(
         cmd, cwd=moduledir, with_stderr=True, env=frontend_environment())

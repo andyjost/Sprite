@@ -1,3 +1,4 @@
+from ...utility.filesys import absolute_path
 from ..evaluation import evaluate
 from . import options
 from .resolve import resolve
@@ -50,7 +51,7 @@ def load_program(arg):
   source = arg if arg.endswith('.curry') else arg + '.curry'
   is_file = arg.endswith(('.curry', '.lcurry')) or os.sep in arg \
       or bool(os.altsep and os.altsep in arg)
-  selection = os.path.abspath(source) if os.path.isfile(source) else arg
+  selection = absolute_path(source) if os.path.isfile(source) else arg
   # Anchor explicit files without folding link/.. or resolving links. The
   # first import keeps master's spelling; a restart keeps its location.
   target = (os.path.join(os.getcwd(), selection) if is_file else selection)

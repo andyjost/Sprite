@@ -1,0 +1,232 @@
+'''File arguments follow symbolic links before stepping to their parent.'''
+import cytest # from ./lib; must be first
+import os, pathlib, subprocess, sys, tempfile, unittest, warnings
+import curry
+from curry import config, toolchain
+from curry.toolchain import _filenames, _frontend, plans
+from curry.tools.repl.repl import REPL
+from curry.utility import filesys
+
+
+class PathCase(cytest.TestCase):
+  def setUp(self):
+    self.directory = tempfile.TemporaryDirectory()
+    self.addCleanup(self.directory.cleanup)
+    self.root = pathlib.Path(self.directory.name)
+    self.cwd = os.getcwd()
+    self.addCleanup(os.chdir, self.cwd)
+    (self.root / 'target' / 'sub').mkdir(parents=True)
+    (self.root / 'work').mkdir()
+    os.chdir(self.root / 'work')
+
+  def link(self, name='link', target=None):
+    if target is None:
+      target = os.path.join('..', 'target', 'sub')
+    try:
+      os.symlink(target, name, target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+      self.skipTest('directory symlinks unavailable: %s' % error)
+
+  def write(self, suffix='.curry', value=7, dependency=False):
+    text = 'module Program where\n'
+    if dependency:
+      text += 'import Helper\n'
+      (self.root / 'target' / 'Helper.curry').write_text(
+          'module Helper where\nvalue :: Int\nvalue = 7\n', encoding='ascii')
+    text += 'answer :: Int\nanswer = %s\n' % ('value' if dependency else value)
+    if suffix == '.lcurry':
+      text = ''.join('> ' + line + '\n' for line in text.splitlines())
+    source = self.root / 'target' / ('Program' + suffix)
+    source.write_text(text, encoding='ascii')
+    # Fixed past times make edit notices independent of clock resolution.
+    stamp = 1000000000 + value * 2
+    os.utime(source, (stamp, stamp))
+    return source
+
+  def argument(self, suffix='.curry'):
+    return os.path.join('link', '..', 'Program' + suffix)
+
+  def cli(self, entry, *args):
+    # Use the installed console entry point with the same Python on Windows.
+    process = subprocess.run([sys.executable, '-c',
+        'from curry.tools.entrypoints import %s; %s()' % (entry, entry),
+        *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        timeout=120)
+    self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+    return process.stdout
+
+
+class TestSourcePaths(PathCase):
+  def check_import(self, absolute=False):
+    self.link()
+    source = self.write(dependency=True)
+    path = self.argument()
+    if absolute:
+      # abspath would erase the very step this test exercises.
+      path = os.path.join(os.getcwd(), path)
+    self.assertTrue(source.is_file())
+    module = curry.import_(path)
+    self.assertEqual(curry.eval(module.answer).one(), 7)
+    self.assertEqual(os.path.realpath(module.__file__), os.path.realpath(source))
+    products = pathlib.Path(_filenames.icurryfilename(str(source)))
+    self.assertTrue(products.is_file())
+    self.assertTrue(products.with_suffix('.img').is_file())
+    self.assertFalse((self.root / 'work' / '.curry').exists())
+
+  def test_relative_import(self):
+    self.check_import()
+
+  def test_absolute_import(self):
+    self.check_import(absolute=True)
+
+  def test_same_module_and_edit_notice(self):
+    self.link()
+    source = self.write()
+    module = curry.import_(self.argument())
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter('always', curry.CurryWarning)
+      self.assertIs(curry.import_(source), module)
+      self.assertEqual(caught, [])
+      self.write(value=8)
+      self.assertIs(curry.import_(self.argument()), module)
+      self.assertEqual(len(caught), 1)
+      self.assertIn('curry.reset()', str(caught[0].message))
+      self.assertNotIn('another file', str(caught[0].message))
+
+  def test_direct_then_link(self):
+    self.link()
+    module = curry.import_(self.write())
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter('always', curry.CurryWarning)
+      self.assertIs(curry.import_(self.argument()), module)
+      self.assertEqual(caught, [])
+
+  def check_text_source(self, suffix):
+    self.link()
+    source = self.write(suffix, dependency=True)
+    module = curry.import_(self.argument(suffix))
+    self.assertEqual(curry.eval(module.answer).one(), 7)
+    self.assertEqual(getattr(module, '.source_file'), os.path.realpath(source))
+    with warnings.catch_warnings(record=True) as caught:
+      warnings.simplefilter('always', curry.CurryWarning)
+      self.assertIs(curry.import_(source), module)
+      self.assertEqual(caught, [])
+      self.write(suffix, value=8)
+      self.assertIs(curry.import_(self.argument(suffix)), module)
+      self.assertEqual(len(caught), 1)
+      self.assertIn('curry.reset()', str(caught[0].message))
+
+  def test_suffixless(self):
+    self.check_text_source('')
+
+  def test_literate(self):
+    self.check_text_source('.lcurry')
+
+  def test_repl_load_reload(self):
+    self.link()
+    self.write()
+    # :reload intentionally refuses interpret:off; test its supported mode.
+    self.addCleanup(curry.reset, **dict(curry.flags))
+    curry.reset(interpret='new', jit='off')
+    repl = REPL([':load', self.argument()])
+    self.assertEqual(curry.eval(repl.module.answer).one(), 7)
+    self.write(value=8)
+    os.chdir(self.root)
+    repl.command, repl.args = ':reload', []
+    repl.eval()
+    self.assertEqual(curry.eval(repl.module.answer).one(), 8)
+    self.assertIn(os.path.realpath(self.root / 'target'), curry.path)
+
+  def test_sprite_exec(self):
+    self.link()
+    self.write(dependency=True)
+    self.assertEqual(self.cli('execute', '-g', 'answer', self.argument()).strip(), '7')
+
+  def test_sprite_make_products(self):
+    self.link()
+    source = self.write()
+    self.cli('make', '--so', self.argument())
+    icy = pathlib.Path(_filenames.icurryfilename(str(source)))
+    for suffix in ('.icy', '.img', '.cpp', config.module_object_suffix()):
+      self.assertTrue(icy.with_suffix(suffix).is_file(), suffix)
+    self.assertFalse((self.root / 'work' / '.curry').exists())
+
+  def test_save_and_load(self):
+    self.link()
+    # Loading an object intentionally refuses interpret:all.
+    self.addCleanup(curry.reset, **dict(curry.flags))
+    curry.reset(interpret='new', jit='off')
+    module = curry.import_(self.write())
+    path = os.path.join('link', '..', 'Saved' + config.module_object_suffix())
+    # Save by its direct spelling; this test exercises the loader's argument.
+    curry.save(module, self.root / 'target' / os.path.basename(path))
+    self.assertTrue((self.root / 'target' / os.path.basename(path)).is_file())
+    curry.reset()
+    loaded = curry.load(path)
+    self.assertEqual(curry.eval(loaded.answer).one(), 7)
+    self.assertIs(curry.load(self.root / 'target' / os.path.basename(path)), loaded)
+
+  def test_currentfile(self):
+    self.link()
+    source = self.write()
+    plan = plans.makeplan(curry._interpreter_, plans.MAKE_ICURRY)
+    self.assertEqual(toolchain.currentfile(plan, self.argument(), curry.path,
+        is_sourcefile=True), os.path.realpath(source))
+
+  def test_frontend(self):
+    self.link()
+    source = self.write(dependency=True)
+    product = _frontend.curry2flat(self.argument(), curry.path)
+    self.assertEqual(product, _frontend.flatcurryfile(os.path.realpath(source)))
+    self.assertTrue(os.path.isfile(product))
+
+  def test_curry2icurry(self):
+    self.link()
+    source = self.write(dependency=True)
+    product = toolchain.curry2icurry(self.argument(), curry.path)
+    self.assertEqual(product, _filenames.icurryfilename(os.path.realpath(source)))
+    self.assertTrue(os.path.isfile(product))
+
+
+class TestAbsolutePath(PathCase):
+  def test_no_link(self):
+    for path in ('', '.', '../target/./sub/../Program.curry',
+        str(self.root / 'target' / 'Program.curry')):
+      with self.subTest(path=path):
+        self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
+  def test_link_without_parent(self):
+    self.link()
+    path = os.path.join('link', '.', 'Program.curry')
+    self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
+  def test_link_parent(self):
+    self.link()
+    self.assertEqual(filesys.absolute_path(self.argument()),
+        os.path.realpath(self.root / 'target' / 'Program.curry'))
+
+  def test_two_links(self):
+    self.link()
+    self.link('second', 'link')
+    self.assertEqual(filesys.absolute_path(os.path.join('second', '..', 'Program.curry')),
+        os.path.realpath(self.root / 'target' / 'Program.curry'))
+
+  def test_nested_parent(self):
+    self.link()
+    (self.root / 'target' / 'sub' / 'child').mkdir()
+    path = os.path.join('link', 'child', '..', '..', 'Program.curry')
+    self.assertEqual(filesys.absolute_path(path),
+        os.path.realpath(self.root / 'target' / 'Program.curry'))
+
+  def test_above_root(self):
+    for root in (pathlib.Path(os.getcwd()).anchor, os.sep):
+      path = os.path.join(root, '..', '..', 'Program.curry')
+      self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
+  def test_missing_path(self):
+    path = os.path.join('missing', '..', 'Program.curry')
+    self.assertEqual(filesys.absolute_path(path), os.path.abspath(path))
+
+
+if __name__ == '__main__':
+  unittest.main()
