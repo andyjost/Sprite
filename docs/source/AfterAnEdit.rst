@@ -3,17 +3,20 @@ After an edit
 =============
 
 This page shows how to read an edited Curry file in a running REPL or Python
-session, and how to use data that changes while a program runs.
+session, and how to use data that changes while a program runs. To read an
+edited file, use ``:reload`` in the REPL. In Python, call ``curry.reset()``,
+repeat the imports, and build the terms again.
 
-A session begins at process start or at ``curry.reset()`` and lasts until the
-next reset. Within a session, Sprite loads a module only once under its name.
-Importing that name again returns the loaded module, so start a new session to
-read an edited file. Modules, terms, variables, and open evaluations held from
-the previous session then raise ``StaleError`` when used.
+Both start a new session. A session begins at process start or at
+``curry.reset()`` and lasts until the next reset. Within a session, Sprite
+loads a module only once under its name, and importing that name again
+returns the loaded module, so only a new session reads an edited file.
+Modules, terms, variables, and open evaluations held from the session
+before raise ``StaleError`` when they are used.
 
-Sprite reads code from a file on the search path at import or from text
+Sprite reads code from a file on the search path at import, or from text
 passed to ``curry.compile``. Python supplies values through ``curry.term``
-or a symbol call.
+or as the arguments of a call to a Curry function.
 
 In the REPL
 ===========
@@ -50,7 +53,7 @@ file is repaired, ``:reload`` tries again.
 At a Python prompt
 ==================
 
-Start with the same file containing ``answer = 41``:
+Start Python in the same directory, with ``answer = 41`` in the file again:
 
     >>> import curry
     >>> curry.path.insert(0, '.')
@@ -59,17 +62,22 @@ Start with the same file containing ``answer = 41``:
     >>> curry.eval(old).one()
     41
 
-Edit it to ``answer = 42``. Importing the loaded name emits this warning
-(file locations are omitted with ``...``)::
+Edit it to ``answer = 42``. Sprite runs the program as it was loaded until
+a reset, and it warns once for each edit that it sees. It looks for edits
+when a loaded name is imported again and when an evaluation starts, at most
+once a second for evaluations. Here ``curry.import_('Answer')`` returns the
+loaded module and emits a ``CurryWarning`` with this text, where ``...``
+stands for the directory:
 
-   >>> Answer = curry.import_('Answer')
-   ...: CurryWarning: module 'Answer' was not read again: its source .../Answer.curry changed after the import; the module stays as it was loaded in this process, and curry.reset() followed by the import again reads the edited file (in the REPL, :reload); a new process reads the edited file as well
+.. code-block:: text
 
-Sprite also warns when it evaluates a goal built in Python. During
-evaluations, Sprite checks the files at most once a second. It reports each
-observed edit once across the import and evaluation checks. Until a reset,
-Sprite runs the program as it was loaded. Reset, import, and build the term
-again:
+   module 'Answer' was not read again: its source .../Answer.curry changed
+   after the import; the module stays as it was loaded in this process, and
+   curry.reset() followed by the import again reads the edited file (in the
+   REPL, :reload); a new process reads the edited file as well
+
+The term built before the edit still gives the old answer. Reset, import,
+and build the term again:
 
     >>> curry.eval(old).one()
     41
@@ -123,8 +131,9 @@ Facts that change
 =================
 
 Data that changes while a program runs is not an edit of the program.
-Pass the facts to the rules as a value, or compile a fresh module and pass
-its relation as a function. Here person ``i`` has parent ``(i-1)//3``. The
+Pass the facts to the rules as a table, or compile them into a fresh module
+and pass its ``parent`` function to the rules. Here person ``i`` has parent
+``(i-1)//3``. The
 query finds the grandchildren of ``p1``, and the change gives ``p13`` the
 parent ``p7``.
 
@@ -147,8 +156,8 @@ Here is a Curry module whose rules take a table as an argument:
 ``member`` has every element of a list as a value. ``childIn`` takes a
 pair of the table and keeps its child when its parent is the person asked
 for, and a grandchild is a child of a child. Save the module as
-``RulesArg.curry`` beside the Python code, then import it and convert the
-list of pairs to a Curry value:
+``RulesArg.curry`` in the directory where you run Python, then import it
+and convert the list of pairs to a Curry value:
 
 .. code-block:: python
 
@@ -167,7 +176,8 @@ list of pairs to a Curry value:
 ``curry.term`` converts the table when the facts change, and each query
 searches the list.
 
-The rule in ``RulesFn.curry`` takes the relation as a function:
+The rule in ``RulesFn.curry`` takes a function that returns the parent of
+a person:
 
 .. code-block:: haskell
 
@@ -177,8 +187,8 @@ The rule in ``RulesFn.curry`` takes the relation as a function:
    grandchildBy :: (String -> String) -> String -> String
    grandchildBy parent g | parent (parent c) =:= g = c where c free
 
-Save this module as ``RulesFn.curry`` beside the Python code, then compile
-the facts under a fresh name and pass their relation to the rule:
+Save this module as ``RulesFn.curry`` in the same directory, then compile
+the facts as a fresh module and pass its ``parent`` function to the rule:
 
 .. code-block:: python
 
@@ -228,8 +238,8 @@ are ready and from the start of a query until all answers are consumed.
 The table costs less to change, but the fresh module costs less to query.
 With these rules and measured times, the fresh module costs less in total
 from about 38 queries per change at 100 facts, or 33 at 1000 facts. These
-counts are estimates from the medians. Each fresh module stays in memory
-until a reset.
+counts are estimates from the medians. Each fresh module stays loaded
+until a reset, even when Python no longer refers to it.
 
 Facts that change with the program's source use the edit loop above. For
 larger programs that pass data as values, see :ref:`the dependency solver
