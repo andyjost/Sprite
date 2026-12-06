@@ -12,6 +12,11 @@ and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
 outputs, and saved-module loads use that selection and keep source products
 beside the source. Windows keeps its native path normalization (#367, #376).
 
+After a reset, the LLVM JIT checks the constants of cached native code
+against the current bytecode before reusing a link. An edited dependency
+that changes those constants now causes the cached object to be linked
+again, so an imported constructor keeps its current tag (#368).
+
 The warning for an edited source now names ``curry.reset()`` and the
 import again (in the REPL, ``:reload``). An evaluation of a goal built
 in Python warns too, once per edit. ``importlib.reload`` on a Curry
