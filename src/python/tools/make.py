@@ -4,6 +4,7 @@ from ..toolchain import (
     plans, _curry2icurry, _filenames, _findcurry, _loadcurry, _productcache
   )
 from ..toolchain._makecurry import Maker, ToolchainContext
+from ..utility.filesys import absolute_path
 from io import StringIO
 from .utility import handle_program_errors, unrst
 import argparse, os, pydoc, re, shutil, subprocess, sys, tempfile, time
@@ -483,7 +484,7 @@ def _convert_icy(program_name, name, args):
         config.currypath())
     if args.so:
       product = Cpp2So(_interpreter_)(product, config.currypath())
-  if args.output and os.path.abspath(args.output) != os.path.abspath(product):
+  if args.output and absolute_path(args.output) != absolute_path(product):
     _findcurry.verify_loaded_product(product, _interpreter_)
     with ToolchainContext(product, output=args.output):
       pass
