@@ -12,6 +12,10 @@ header for a fresh module. Errors for changed loaded products or sources now
 ask to reset the interpreter and import again (decided 2026-12-05; #330,
 #334, #349, #350, #351, #353, #358, #363).
 
+Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
+bytecode and image literals instead of retaining a new copy of the Prelude
+at every reset. Held objects still raise ``StaleError`` (#364).
+
 The REPL's ``:reload`` starts a new session and loads the program again,
 reading every edited module of the program, including imported modules.
 After a compile error the prompt is at Prelude, the old program does not
