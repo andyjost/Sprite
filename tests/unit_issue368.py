@@ -68,7 +68,10 @@ def await_native(info, evaluate):
     time.sleep(.01)
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as directory, \
-     contextlib.ExitStack() as patches:
+     contextlib.ExitStack() as patches, contextlib.ExitStack() as hot_tier:
+  if tier == 'hot':
+    # Finish publication before restoring patches or removing the products.
+    hot_tier.callback(llvmjit._stop_hot_tier)
   root = Path(directory)
   os.environ['SPRITE_JIT_CACHE'] = str(root / 'private')
   deptext, body = source(0)
