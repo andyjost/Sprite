@@ -1,12 +1,19 @@
+=============
 After an edit
 =============
 
-Use a new session to read an edited program, and pass changing data to its rules. A session
-runs from process start or ``curry.reset()`` until the next reset; a module name has one
-content in that session, and another import returns it. A session receives code from a file on
-the search path at import or from text passed to ``curry.compile``, and values from
-``curry.term`` or a symbol call. An edit reaches the session through a reset; held modules,
-terms, variables, and open evaluations then raise ``StaleError`` when used.
+This page shows how to read an edited Curry file in a running REPL or Python
+session, and how to use data that changes while a program runs.
+
+A session begins at process start or at ``curry.reset()`` and lasts until the
+next reset. Within a session, Sprite loads a module only once under its name.
+Importing that name again returns the loaded module, so start a new session to
+read an edited file. Modules, terms, variables, and open evaluations held from
+the previous session then raise ``StaleError`` when used.
+
+Sprite reads code from a file on the search path at import or from text
+passed to ``curry.compile``. Python supplies values through ``curry.term``
+or a symbol call.
 
 In the REPL
 ===========
@@ -31,10 +38,14 @@ Edit the file to say ``answer = 42``, then continue::
    Answer> answer
    42
 
-``:reload`` starts a session, repeats the original ``:load``, then the ``:add`` imports,
-reading edited imports too. It keeps the prompt, flags, path, and program arguments. If an
-edit does not compile, the prompt is at ``Prelude>`` and the old program does not answer. The
-program stays remembered, so repairing the file and calling ``:reload`` retries it.
+``:reload`` starts a new session and loads the program again as it was
+originally given to ``:load``. Sprite reads the edited imports too, and the
+REPL repeats the ``:add`` imports. The REPL keeps the prompt, flags, path, and
+program arguments.
+
+If an edit does not compile, the prompt returns to ``Prelude>`` and the old
+program no longer answers. The REPL remembers the program, so after the
+file is repaired, ``:reload`` tries again.
 
 At a Python prompt
 ==================
@@ -48,13 +59,17 @@ Start with the same file containing ``answer = 41``:
     >>> curry.eval(old).one()
     41
 
-Edit it to ``answer = 42``. An import of the loaded name emits the warning below (file
-locations are omitted with ``...``)::
+Edit it to ``answer = 42``. Importing the loaded name emits this warning
+(file locations are omitted with ``...``)::
 
    >>> Answer = curry.import_('Answer')
    ...: CurryWarning: module 'Answer' was not read again: its source .../Answer.curry changed after the import; the module stays as it was loaded in this process, and curry.reset() followed by the import again reads the edited file (in the REPL, :reload); a new process reads the edited file as well
 
-The loaded program still answers. Reset, import, and build the term again:
+Sprite also warns when it evaluates a goal built in Python. During
+evaluations, Sprite checks the files at most once a second. It reports each
+observed edit once across the import and evaluation checks. Until a reset,
+Sprite runs the program as it was loaded. Reset, import, and build the term
+again:
 
     >>> curry.eval(old).one()
     41
@@ -67,9 +82,9 @@ The loaded program still answers. Reset, import, and build the term again:
         ...
     curry.exceptions.StaleError: the term of module Answer was built before curry.reset(); build it again from Answer
 
-Evaluating a Python-built goal checks for edits at most once a second. Both checks share one
-warning per observed edit. Reset keeps the path and flags, and ends the previous session.
-Keep the import lines together to repeat the loop with one call:
+``curry.reset()`` keeps the path and flags when it ends the previous
+session. Put the import lines in a function so they can be repeated with
+one call:
 
 .. code-block:: python
 
@@ -77,13 +92,20 @@ Keep the import lines together to repeat the loop with one call:
        curry.reset()
        from curry.lib import Answer
        return Answer
+
+After an edit, this call starts a new session and imports the edited
+program:
+
+.. code-block:: python
+
    Answer = load_program()
 
 Curry text in a Python program
 ==============================
 
-Without ``name=`` or a module header, each compile gets a fresh ``Interactive_N`` name;
-earlier modules still answer without a reset:
+Each call to ``curry.compile`` without ``name=`` or a module header creates
+a module with a fresh ``Interactive_N`` name. Modules from earlier calls
+still answer, so no reset is needed:
 
     >>> A = curry.compile('answer :: Int\nanswer = 41')
     >>> B = curry.compile('answer :: Int\nanswer = 42')
@@ -100,11 +122,30 @@ A module header also fixes the name and gives the same refusal on reuse.
 Facts that change
 =================
 
-Data that changes while a program runs can be a value passed to the rules, or a fresh module
-whose relation is passed as a function. Here person ``i`` has parent ``(i-1)//3``. The query
-finds grandchildren of ``p1``; the change gives ``p13`` the parent ``p7``.
+Data that changes while a program runs is not an edit of the program.
+Pass the facts to the rules as a value, or compile a fresh module and pass
+its relation as a function. Here person ``i`` has parent ``(i-1)//3``. The
+query finds the grandchildren of ``p1``, and the change gives ``p13`` the
+parent ``p7``.
 
-For a table, save the rules below as ``RulesArg.curry`` and run this Python:
+Here is a Curry module whose rules take a table as an argument:
+
+.. code-block:: haskell
+
+   -- RulesArg.curry
+   module RulesArg where
+
+   member :: [a] -> a
+   member (x:xs) = x ? member xs
+
+   parentIn :: [(String, String)] -> String -> String
+   parentIn db c | c =:= c' = p where (c', p) = member db
+
+   grandchildIn :: [(String, String)] -> String -> String
+   grandchildIn db g | parentIn db (parentIn db c) =:= g = c where c free
+
+Save it as ``RulesArg.curry`` beside the Python code, then import it and
+convert the list of pairs to a Curry value:
 
 .. code-block:: python
 
@@ -120,20 +161,22 @@ For a table, save the rules below as ``RulesArg.curry`` and run this Python:
    print(sorted(curry.eval(RulesArg.grandchildIn(db, 'p1'))))
    # ['p14', 'p15', 'p16', 'p17', 'p18', 'p19', 'p20', 'p21']
 
+``curry.term`` converts the table when the facts change, and each query
+searches the list. A rule written for the direction of the query is
+faster.
+
+The rule in ``RulesFn.curry`` takes the relation as a function:
+
 .. code-block:: haskell
 
-   module RulesArg where
-   member (x:xs) = x ? member xs
-   parentIn :: [(String, String)] -> String -> String
-   parentIn db c | c =:= c' = p where (c', p) = member db
-   grandchildIn :: [(String, String)] -> String -> String
-   grandchildIn db g | parentIn db (parentIn db c) =:= g = c where c free
+   -- RulesFn.curry
+   module RulesFn where
 
-A change converts the table; each query searches the list. On one machine, five fresh processes
-with default flags gave median change/query times of 0.017/0.100 seconds at 100 facts and
-0.154/1.683 seconds at 1000. Change time ends at readiness; query time consumes all answers.
+   grandchildBy :: (String -> String) -> String -> String
+   grandchildBy parent g | parent (parent c) =:= g = c where c free
 
-For a fresh module, save ``RulesFn.curry`` below and run this Python:
+Save this module as ``RulesFn.curry`` beside the Python code, then compile
+the facts under a fresh name and pass their relation to the rule:
 
 .. code-block:: python
 
@@ -152,19 +195,39 @@ For a fresh module, save ``RulesFn.curry`` below and run this Python:
    new = facts(pairs)
    print(sorted(curry.eval(RulesFn.grandchildBy(new.parent, 'p1'))))
    # ['p14', 'p15', 'p16', 'p17', 'p18', 'p19', 'p20', 'p21']
-   print(len([first] + list(reader)))  # 9: the open reader finishes on old facts
+   # The open reader finishes on the old facts.
+   print(len([first] + list(reader)))  # 9
    print(len(list(curry.eval(RulesFn.grandchildBy(old.parent, 'p1')))))  # 9
 
-.. code-block:: haskell
+Sprite compiles the facts when they change, so each query runs their code.
+The figures below are medians of five runs in fresh processes on one
+machine with the default flags, in seconds from a change until the facts
+are ready and from the start of a query until all answers are consumed.
 
-   module RulesFn where
-   grandchildBy :: (String -> String) -> String -> String
-   grandchildBy parent g | parent (parent c) =:= g = c where c free
+.. list-table::
+   :header-rows: 1
 
-A change compiles the facts; the query runs their code. Measured the same way, median
-change/query times were 0.442/0.0026 seconds at 100 facts and 3.607/0.013 seconds at 1000
-facts. Using these medians, a fresh module costs less overall from about five queries per
-change at 100 facts, or three at 1000; these are estimates for these rules. The table costs
-less to change, while each fresh module stays in memory until reset. Facts edited as part of
-the program's source use the edit loop above. For larger programs that pass data as values,
-see :ref:`the dependency solver <example-15>` and :ref:`scheduling <example-16>`.
+   * - Route
+     - a change, 100 facts
+     - a query, 100 facts
+     - a change, 1000 facts
+     - a query, 1000 facts
+   * - Table
+     - 0.020
+     - 0.032
+     - 0.14
+     - 1.6
+   * - Fresh module
+     - 0.44
+     - 0.0026
+     - 3.6
+     - 0.013
+
+The table costs less to change, but the fresh module costs less to query. With
+these rules and measured times, the fresh module costs less in total from
+about 15 queries per change at 100 facts, or 3 at 1000 facts. These counts are
+estimates from the medians. Each fresh module stays in memory until a reset.
+
+Facts that change with the program's source use the edit loop above. For
+larger programs that pass data as values, see :ref:`the dependency solver
+<example-15>` and :ref:`scheduling <example-16>`.
