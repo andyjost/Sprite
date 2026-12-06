@@ -5,6 +5,11 @@ Release Notes
 Unreleased
 ==========
 
+After a reset, the LLVM JIT checks the constants of cached native code
+against the current bytecode before reusing a link. An edited dependency
+that changes those constants now causes the cached object to be linked
+again, so an imported constructor keeps its current tag (#368).
+
 After a compiled module that was loaded from its object is rebuilt and
 reloaded, an import after a reset now runs the object on disk from compiled
 code, where it previously ran the first object loaded (#343).
