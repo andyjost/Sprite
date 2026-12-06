@@ -1,10 +1,12 @@
 '''One content per name: retained public objects across session operations.'''
 import cytest # from ./lib; must be first
 import curry
+import gc
 import importlib
 import pathlib
 import tempfile
 import threading
+import weakref
 from unittest import mock
 
 
@@ -46,6 +48,25 @@ class TestOneContent(cytest.TestCase):
     held = self.fixture()
     importlib.reload(curry)
     self.assert_stale(held)
+
+  def test_cached_symbol_after_reset(self):
+    self.cached_symbol_after_restart(curry.reset)
+
+  def test_cached_symbol_after_package_reload(self):
+    self.cached_symbol_after_restart(lambda: importlib.reload(curry))
+
+  def cached_symbol_after_restart(self, restart):
+    curry.reset(interpret='all', jit='off')
+    module = curry.compile('f :: Int\nf = 1\n', name='CachedContent')
+    symbol = curry.info(module).symbols['f']
+    self.assertEqual(curry.eval(curry.term(symbol)).one(), 1)
+    self.assertIn('f', getattr(module, '.info')._terms)
+    restart()
+    with self.assertRaises(curry.StaleError) as caught:
+      curry.term(symbol)
+    self.assertEqual(str(caught.exception),
+        'module CachedContent was held before curry.reset(); '
+        'build it again from CachedContent')
 
   def test_failed_compile_and_load(self):
     held = self.fixture()
@@ -215,15 +236,30 @@ class TestOneContent(cytest.TestCase):
 
 
   def test_dictionary_selection_after_failed_publication(self):
+    self.dictionary_retry('selection')
+
+  def test_dictionary_owner_after_failed_publication(self):
+    self.dictionary_retry('predicates')
+
+  def test_dictionary_node_after_failed_publication(self):
+    self.dictionary_retry('node')
+
+  def dictionary_retry(self, pause):
     from curry.typecheck.builder import TypedBuilder
     from curry.utility.binding import Binding
     held = self.fixture()
-    base = curry.compile('data Number = Number Int\n', name='RetryType')
+    base = curry.compile('data Number = Number Int\n'
+        'pair :: Number -> a -> (Int, a)\npair _ x = (7, x)\n', name='RetryType')
     interp = curry._interpreter_
     session = interp._session
     published, selected, proceed = [threading.Event() for _ in range(3)]
     original_commit = Binding.commit
     original_symbol = TypedBuilder.dictionary_symbol
+    pair = base.pair
+    deferred = curry.import_('Prelude').read('1') if pause == 'predicates' else None
+    original_lookup = interp._symbol
+    original_node = TypedBuilder.dict_node
+    local = threading.local()
     failures, outcomes = [], []
     def commit(binding):
       original_commit(binding)
@@ -234,11 +270,29 @@ class TestOneContent(cytest.TestCase):
           raise AssertionError('inference did not select the provisional instance')
         raise MemoryError('injected publication failure')
     def symbol(builder, instance):
-      if instance.modulename == 'RetryOwner' and not selected.is_set():
-        selected.set()
-        if not proceed.wait(60):
-          raise AssertionError('replacement import did not finish')
+      if (pause == 'selection' and instance.modulename == 'RetryOwner'
+          and not selected.is_set()):
+        wait_for_retry()
       return original_symbol(builder, instance)
+    def wait_for_retry():
+      selected.set()
+      if not proceed.wait(60):
+        raise AssertionError('replacement import did not finish')
+    def lookup(name, *args, **kwds):
+      # dictionary_symbol already compared the selected token with A.
+      # Resume this name lookup only after rollback and publication of B.
+      phase = 'node' if getattr(local, 'in_node', False) else 'predicates'
+      if (pause == phase and name.startswith('RetryOwner.')
+          and threading.current_thread() is reader and not selected.is_set()):
+        wait_for_retry()
+      return original_lookup(name, *args, **kwds)
+    def node(builder, dictionary):
+      previous = getattr(local, 'in_node', False)
+      local.in_node = True
+      try:
+        return original_node(builder, dictionary)
+      finally:
+        local.in_node = previous
     def importing():
       try:
         curry.compile('instance Num Number where\n  fromInt n = Number n\n',
@@ -249,11 +303,16 @@ class TestOneContent(cytest.TestCase):
       try:
         if not published.wait(60):
           raise AssertionError('import did not publish')
-        outcomes.append(curry.term(1, type='RetryType.Number'))
+        if pause == 'predicates':
+          outcomes.append(pair(1, deferred))
+        else:
+          outcomes.append(curry.term(1, type='RetryType.Number'))
       except BaseException as error:
         outcomes.append(error)
     with mock.patch.object(Binding, 'commit', commit), \
-         mock.patch.object(TypedBuilder, 'dictionary_symbol', symbol):
+         mock.patch.object(TypedBuilder, 'dictionary_symbol', symbol), \
+         mock.patch.object(interp, '_symbol', lookup), \
+         mock.patch.object(TypedBuilder, 'dict_node', node):
       importer = threading.Thread(target=importing)
       reader = threading.Thread(target=constructing)
       importer.start()
@@ -275,6 +334,42 @@ class TestOneContent(cytest.TestCase):
     self.assertEqual(len(outcomes), 1)
     self.assertIsInstance(outcomes[0], curry.StaleError)
     self.assert_live(held)
+
+  def test_symbol_map_key_retains_module_token(self):
+    from curry.typecheck.builder import symbol_map
+    from curry.utility.binding import Binding
+    curry.reset(interpret='all', jit='off')
+    interp = curry._interpreter_
+    session = interp._session
+    commit = Binding.commit
+    captured = []
+    def fail(binding):
+      commit(binding)
+      if binding.mapping is interp._modules and binding.key == 'MapContent':
+        module = interp.modules['MapContent']
+        table = symbol_map(interp)
+        captured.append((weakref.ref(module), getattr(module, '.version'),
+            interp._info_symbols[0], table))
+        raise MemoryError('injected after caching provisional symbols')
+    with mock.patch.object(Binding, 'commit', fail):
+      with self.assertRaises(MemoryError):
+        curry.compile('f :: Int\nf = 1\n', name='MapContent')
+    self.assertNotIn('MapContent', interp.modules)
+    self.assertEqual(len(captured), 1)
+    old, token, key, table = captured.pop()
+    gc.collect()
+    self.assertIsNone(old())
+    module = curry.compile('f :: Int\nf = 2\n', name='MapContent')
+    self.assertIs(interp._session, session)
+    fresh = symbol_map(interp)
+    symbol = getattr(module, '.symbols')['f']
+    self.assertIs(fresh[id(symbol.info)].module, module)
+    self.assertIsNot(fresh, table)
+    # Allocator address reuse is not portable. Inspect the saved key: its
+    # immutable token must survive collection, independently of numeric id.
+    entry = next(entry for entry in key if entry[0] == 'MapContent')
+    self.assertTrue(any(part is token for part in entry),
+        'symbol-map key discarded the module token')
 
 
 import unittest

@@ -934,10 +934,12 @@ checked metadata record becomes stale when its session token no longer
 matches the interpreter's token; the held-object reset errors and their texts
 are unchanged. The decision of 2026-12-05 removed in-place module replacement
 and the term version checks, dictionary-version certificates and importer
-rebuild and recovery machinery. An immutable module token still stamps
-instance selection: a failed import can publish, roll back and retry within
-one session. Module ownership used to find an infix operator remains, as do
-the session checks on iterator conversion and metadata reads.
+rebuild and recovery machinery. An immutable module token still checks
+selected instances, their resolved dictionary owners and symbol-map cache
+keys: a failed import can publish, roll back and retry within one session.
+Cached symbol terms also check their module's session. Module ownership
+used to find an infix operator remains, as do the session checks on iterator
+conversion and metadata reads.
 
 Persistent LLVM objects
 =======================

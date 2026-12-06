@@ -226,7 +226,7 @@ def symbol_map(interp):
   loaded or released since the last call.
   '''
   modules = interp.modules.copy()
-  names = tuple((name, id(module))
+  names = tuple((name, id(module), getattr(module, '.version', None))
       for name, module in modules.items())
   cache = getattr(interp, '_info_symbols', None)
   if cache is None or cache[0] != names:
@@ -872,10 +872,15 @@ class TypedBuilder:
       surface.check_module(module)
     self.operator_modules[module] = None
 
-  def record_symbol(self, symbol):
-    modules = (symbol.module,) if symbol.module is not None else ()
+  def record_symbol(self, symbol, version):
+    owner = symbol.module
+    modules = (owner,) if owner is not None else ()
     for module in modules:
       self.record_module(module)
+      # The name lookup can now refer to a retry of the selected import.
+      if getattr(module, '.version') is not version:
+        raise exceptions.StaleError('the dictionary selection of module %s '
+            'changed; call curry.reset() and build it again' % module.__name__)
     return modules
 
   def dictionary_symbol(self, instance):
@@ -887,7 +892,7 @@ class TypedBuilder:
       if getattr(module, '.version') is not instance.version:
         raise exceptions.StaleError('the dictionary selection of module %s '
             'changed; call curry.reset() and build it again' % module.__name__)
-      return self.interp._symbol(instance.fullname)
+      return self.interp._symbol(instance.fullname), instance.version
     finally:
       surface.check_module(module)
 
@@ -902,8 +907,8 @@ class TypedBuilder:
       pred = pending.pop()
       if pred.instance is not None and id(pred) not in seen:
         seen.add(id(pred))
-        symbol = self.dictionary_symbol(pred.instance)
-        self.record_symbol(symbol)
+        symbol, version = self.dictionary_symbol(pred.instance)
+        self.record_symbol(symbol, version)
         pending.extend(pred.subpreds)
 
   def dict_node(self, d):
@@ -914,12 +919,12 @@ class TypedBuilder:
     '''
     node = self._dicts.get(d)
     if node is None:
-      symbol = self.dictionary_symbol(d.instance)
+      symbol, version = self.dictionary_symbol(d.instance)
       args = [self.dict_node(a) for a in d.args]
       @native_metadata
       def make():
         # Reset cannot retire the attachment between validation and make.
-        entries = self.record_symbol(symbol)
+        entries = self.record_symbol(symbol, version)
         self._dict_modules[d] = tuple(dict.fromkeys((*entries,
             *(entry for a in d.args for entry in self._dict_modules[a]))))
         return self._mknode(symbol, *args, partial_info=self.fsyms.PartApplic)

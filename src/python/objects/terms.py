@@ -419,6 +419,7 @@ class Term:
     metadata = getattr(module, '.info')
     name = info.name
     with metadata._cache_lock:
+      check_module(module)
       held = metadata._terms.get(name)
       if held is None or held.symbol._info is not info:
         sym = metadata._symbols.get(name)
