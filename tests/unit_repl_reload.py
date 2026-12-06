@@ -248,6 +248,43 @@ class TestREPLReload(cytest.TestCase):
     self.command(*command)
     self.assertEqual(self.ask('value'), ['2'])
 
+  def test_symlink_parent_extensionless_restart(self):
+    self.symlink_parent_restart('Program')
+
+  def test_symlink_parent_literate_restart(self):
+    self.symlink_parent_restart('Program.lcurry')
+
+  def symlink_parent_restart(self, filename):
+    work, target, second = [self.root / name
+        for name in ('work', 'target', 'second')]
+    work.mkdir()
+    (target / 'sub').mkdir(parents=True)
+    second.mkdir()
+    try:
+      (work / 'link').symlink_to(target / 'sub', target_is_directory=True)
+    except (OSError, NotImplementedError) as error:
+      self.skipTest('directory symbolic links unavailable: %s' % error)
+    path = target / filename
+    text = 'module Program where\nanswer :: Int\nanswer = %d\n'
+    if filename.endswith('.lcurry'):
+      text = ''.join('> ' + line + '\n' for line in text.splitlines())
+    argument = os.path.join('link', '..', filename)
+    for restart in ((':reload',), (':set', 'checker', 'True')):
+      for changed_directory in (False, True):
+        with self.subTest(restart=restart, changed_directory=changed_directory):
+          curry.reset(interpret='new', jit='off')
+          self.write_file(path, text % 1)
+          with contextlib.chdir(work):
+            self.command(':load', argument)
+            self.assertEqual(self.ask('answer'), ['1'])
+            self.assertEqual(self.repl.loaded_target,
+                os.path.join(str(work), argument))
+            self.write_file(path, text % 2)
+            with contextlib.chdir(second if changed_directory else work):
+              self.command(':set', 'path', str(second))
+              self.command(*restart)
+              self.assertEqual(self.ask('answer'), ['2'])
+
   def test_file_selection_survives_path_and_directory_change(self):
     second = self.root / 'second'
     second.mkdir()
