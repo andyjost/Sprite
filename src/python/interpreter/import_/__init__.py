@@ -386,8 +386,12 @@ def record_source(moduleobj):
   module without a source file, or whose file cannot be read, records
   nothing.
   '''
+  from ...toolchain._str2module import is_temporary
   h = getHandle(moduleobj)
   filename = getattr(moduleobj, '.source_file', None) or h.icurry.filename
+  if filename and is_temporary(filename):
+    h.source_mtime = None
+    return
   try:
     h.source_mtime = None if not filename else os.stat(filename).st_mtime_ns
   except OSError:
@@ -423,6 +427,14 @@ def edited_source(moduleobj):
   change = _source_change(moduleobj)
   return None if change is None else change[0]
 
+def missing_symbol_message(moduleobj, name):
+  '''Explain a missing symbol, consulting the source only on this error path.'''
+  message = 'module %r has no symbol %r' % (moduleobj.__name__, name)
+  if edited_source(moduleobj) is not None:
+    message += ('. Its source changed after the import; call curry.reset() '
+                'and import again to read the edited file.')
+  return message
+
 def warn_edited(moduleobj, always=False):
   '''
   Logs a warning when the source of a loaded module changed after the
@@ -438,12 +450,17 @@ def warn_edited(moduleobj, always=False):
     return None
   filename, mtime = change
   h = getHandle(moduleobj)
-  if always or h.warned_mtime != mtime:
-    h.warned_mtime = mtime
+  interp = getattr(moduleobj, '.interp')
+  with interp._state_lock:
+    emit = always or h.warned_mtime != mtime
+    if emit:
+      h.warned_mtime = mtime
+  if emit:
     _warn(
         'module %r was not read again: its source %s changed after the '
-        'import; the module stays as it was loaded in this process, and a '
-        'new process reads the edited file'
+        'import; the module stays as it was loaded in this process, and '
+        'curry.reset() followed by the import again reads the edited file '
+        '(in the REPL, :reload); a new process reads the edited file as well'
       , h.fullname, filename
       )
   return filename

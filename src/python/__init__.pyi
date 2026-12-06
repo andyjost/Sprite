@@ -745,7 +745,7 @@ class ModuleExistsError(CurryError, ValueError):
   """``compile`` was given the name of a loaded module: ``module 'Same' is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module``."""
 
 class SymbolLookupError(CurryError, AttributeError):
-  """The module has no symbol of that name: ``module 'Tools' has no symbol 'nosuch'``; for a type, ``'Item' is a type: Items.types['Item']``."""
+  """The module has no symbol of that name: ``module 'Tools' has no symbol 'nosuch'``; for a type, ``'Item' is a type: Items.types['Item']``. If the source changed after import, the message adds that ``curry.reset()`` and the import again read the edited file."""
 
 class TypeLookupError(CurryError, AttributeError):
   """``curry.type`` or ``info(module).types`` has no type of that name (A20)."""
@@ -777,7 +777,7 @@ class CurryIndexError(CurryError, IndexError):
   """An index past the successors of a raw node (A20, A23)."""
 
 class CurryWarning(UserWarning):
-  """The category of a warning of the front end (overlapping rules) or of the loader (an edited source not read again); ``warnings.filterwarnings`` filters it (A18)."""
+  """The category of a warning of the front end (overlapping rules) or of an edited source not read again (once per edit, naming ``curry.reset()`` and the import again, or ``:reload`` in the REPL); ``warnings.filterwarnings`` filters it (A18)."""
 
 # Submodules are outside this file's surface. The curry.lib import hook stays.
 class Reference(Term):
