@@ -5,6 +5,12 @@ Release Notes
 Unreleased
 ==========
 
+``curry.wait()`` now waits for LLVM hot compilation and cache publication
+of functions already hot at the call. ``curry.wait(module)`` selects that
+module's hot functions; queued work in a stopped tier or work without a live
+worker is left intact, and posted swaps take effect at a scheduler
+safepoint or the next evaluation (#372).
+
 The term and iterator records that told versions of a module apart within
 a session are removed with ``curry.reload``; immutable module tokens still
 check selected instances, their resolved dictionary owners and symbol-map
