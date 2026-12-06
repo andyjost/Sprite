@@ -929,7 +929,8 @@ through its nested import and publication. Its image fallback uses the same
 preparation hand-off. Provisional children can still be read through a shared
 parent before publication (#335).
 
-A module name has one content between two resets. A held module, term or
+A successfully published module is not replaced in place before a reset;
+an import of its name returns it. A held module, term or
 checked metadata record becomes stale when its session token no longer
 matches the interpreter's token; the held-object reset errors and their texts
 are unchanged. The decision of 2026-12-05 removed in-place module replacement

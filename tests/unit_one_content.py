@@ -244,7 +244,13 @@ class TestOneContent(cytest.TestCase):
   def test_dictionary_node_after_failed_publication(self):
     self.dictionary_retry('node')
 
-  def dictionary_retry(self, pause):
+  def test_dictionary_owner_after_collected_publication(self):
+    self.dictionary_retry('predicates', collect=True)
+
+  def test_dictionary_node_after_collected_publication(self):
+    self.dictionary_retry('node', collect=True)
+
+  def dictionary_retry(self, pause, collect=False):
     from curry.typecheck.builder import TypedBuilder
     from curry.utility.binding import Binding
     held = self.fixture()
@@ -253,6 +259,8 @@ class TestOneContent(cytest.TestCase):
     interp = curry._interpreter_
     session = interp._session
     published, selected, proceed = [threading.Event() for _ in range(3)]
+    resolved, retry_published, collected = [threading.Event() for _ in range(3)]
+    retry_owners, retry_failures = [], []
     original_commit = Binding.commit
     original_symbol = TypedBuilder.dictionary_symbol
     pair = base.pair
@@ -269,6 +277,13 @@ class TestOneContent(cytest.TestCase):
         if not selected.wait(60):
           raise AssertionError('inference did not select the provisional instance')
         raise MemoryError('injected publication failure')
+      elif (collect and binding.mapping is interp._modules
+          and binding.key == 'RetryOwner'):
+        retry_owners.append(weakref.ref(interp.modules['RetryOwner']))
+        retry_published.set()
+        if not resolved.wait(60):
+          raise AssertionError('construction did not resolve the retry symbol')
+        raise MemoryError('injected retry publication failure')
     def symbol(builder, instance):
       if (pause == 'selection' and instance.modulename == 'RetryOwner'
           and not selected.is_set()):
@@ -285,7 +300,15 @@ class TestOneContent(cytest.TestCase):
       if (pause == phase and name.startswith('RetryOwner.')
           and threading.current_thread() is reader and not selected.is_set()):
         wait_for_retry()
-      return original_lookup(name, *args, **kwds)
+      result = original_lookup(name, *args, **kwds)
+      if (collect and name.startswith('RetryOwner.')
+          and threading.current_thread() is reader):
+        # Keep only the raw symbol while B rolls back and is collected.
+        # This is before dict_node takes its metadata gate.
+        resolved.set()
+        if not collected.wait(60):
+          raise AssertionError('retry owner was not collected')
+      return result
     def node(builder, dictionary):
       previous = getattr(local, 'in_node', False)
       local.in_node = True
@@ -299,6 +322,13 @@ class TestOneContent(cytest.TestCase):
             name='RetryOwner', imports=[base])
       except BaseException as error:
         failures.append(error)
+    def retrying():
+      try:
+        curry.compile('instance Num Number where\n  fromInt n = Number (n + 10)\n',
+            name='RetryOwner', imports=[base])
+      except BaseException as error:
+        # Do not retain the traceback: it owns the provisional module.
+        retry_failures.append((type(error), str(error)))
     def constructing():
       try:
         if not published.wait(60):
@@ -315,24 +345,49 @@ class TestOneContent(cytest.TestCase):
          mock.patch.object(TypedBuilder, 'dict_node', node):
       importer = threading.Thread(target=importing)
       reader = threading.Thread(target=constructing)
-      importer.start()
-      reader.start()
+      retry = threading.Thread(target=retrying)
+      threads = (importer, reader, retry)
       try:
+        importer.start()
+        reader.start()
         importer.join(60)
         self.assertFalse(importer.is_alive())
         self.assertEqual(len(failures), 1)
         self.assertIsInstance(failures[0], MemoryError)
         self.assertNotIn('RetryOwner', curry.modules)
-        curry.compile('instance Num Number where\n  fromInt n = Number (n + 10)\n',
-            name='RetryOwner', imports=[base])
+        if collect:
+          retry.start()
+          self.assertTrue(retry_published.wait(60))
+          proceed.set()
+          retry.join(60)
+          self.assertFalse(retry.is_alive())
+          self.assertEqual(retry_failures,
+              [(MemoryError, 'injected retry publication failure')])
+          self.assertNotIn('RetryOwner', curry.modules)
+          self.assertEqual(len(retry_owners), 1)
+          gc.collect()
+          self.assertIsNone(retry_owners[0]())
+        else:
+          curry.compile('instance Num Number where\n  fromInt n = Number (n + 10)\n',
+              name='RetryOwner', imports=[base])
       finally:
-        proceed.set()
-        reader.join(60)
-        importer.join(60)
+        # Release every wait even when a later start or an assertion fails.
+        for event in (published, selected, proceed, resolved,
+                      retry_published, collected):
+          event.set()
+        for thread in threads:
+          if thread.ident is not None:
+            thread.join(120)
+        for thread in threads:
+          self.assertFalse(thread.is_alive())
       self.assertFalse(reader.is_alive())
     self.assertIs(interp._session, session)
     self.assertEqual(len(outcomes), 1)
     self.assertIsInstance(outcomes[0], curry.StaleError)
+    if collect:
+      self.assertEqual(str(outcomes[0]),
+          'the dictionary selection of module RetryOwner changed; '
+          'call curry.reset() and build it again')
     self.assert_live(held)
 
   def test_symbol_map_key_retains_module_token(self):
@@ -361,6 +416,7 @@ class TestOneContent(cytest.TestCase):
     self.assertIsNone(old())
     module = curry.compile('f :: Int\nf = 2\n', name='MapContent')
     self.assertIs(interp._session, session)
+    self.assertEqual(curry.eval(module.f).one(), 2)
     fresh = symbol_map(interp)
     symbol = getattr(module, '.symbols')['f']
     self.assertIs(fresh[id(symbol.info)].module, module)

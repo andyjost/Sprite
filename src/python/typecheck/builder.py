@@ -872,16 +872,18 @@ class TypedBuilder:
       surface.check_module(module)
     self.operator_modules[module] = None
 
-  def record_symbol(self, symbol, version):
+  def record_symbol(self, symbol, version, modulename):
     owner = symbol.module
-    modules = (owner,) if owner is not None else ()
-    for module in modules:
-      self.record_module(module)
-      # The name lookup can now refer to a retry of the selected import.
-      if getattr(module, '.version') is not version:
-        raise exceptions.StaleError('the dictionary selection of module %s '
-            'changed; call curry.reset() and build it again' % module.__name__)
-    return modules
+    if owner is None:
+      raise exceptions.StaleError('the dictionary selection of module %s '
+          'changed; call curry.reset() and build it again' % modulename)
+    self.record_module(owner)
+    # The name lookup can now refer to a retry of the selected import.
+    if getattr(owner, '.version') is not version:
+      raise exceptions.StaleError('the dictionary selection of module %s '
+          'changed; call curry.reset() and build it again' % modulename)
+    # Retain the single weak-reference read through the caller's node build.
+    return (owner,)
 
   def dictionary_symbol(self, instance):
     module = self.interp.modules[instance.modulename]
@@ -908,7 +910,7 @@ class TypedBuilder:
       if pred.instance is not None and id(pred) not in seen:
         seen.add(id(pred))
         symbol, version = self.dictionary_symbol(pred.instance)
-        self.record_symbol(symbol, version)
+        self.record_symbol(symbol, version, pred.instance.modulename)
         pending.extend(pred.subpreds)
 
   def dict_node(self, d):
@@ -924,7 +926,7 @@ class TypedBuilder:
       @native_metadata
       def make():
         # Reset cannot retire the attachment between validation and make.
-        entries = self.record_symbol(symbol, version)
+        entries = self.record_symbol(symbol, version, d.instance.modulename)
         self._dict_modules[d] = tuple(dict.fromkeys((*entries,
             *(entry for a in d.args for entry in self._dict_modules[a]))))
         return self._mknode(symbol, *args, partial_info=self.fsyms.PartApplic)
