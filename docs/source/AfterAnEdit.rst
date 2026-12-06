@@ -9,10 +9,10 @@ repeat the imports, and build the terms again.
 
 Both start a new session. A session begins at process start or at
 ``curry.reset()`` and lasts until the next reset. Within a session, Sprite
-loads a module only once under its name, and importing that name again
-returns the loaded module, so only a new session reads an edited file.
-Modules, terms, variables, and open evaluations held from the session
-before raise ``StaleError`` when they are used.
+loads a module only once under its name. Importing that name again returns
+the loaded module. To read its edited source, start a new session and
+import it again. Modules, terms, variables, and open evaluations held from
+the session before raise ``StaleError`` when they are used.
 
 Sprite reads code from a file on the search path at import, or from text
 passed to ``curry.compile``. Python supplies values through ``curry.term``
@@ -239,7 +239,7 @@ The table costs less to change, but the fresh module costs less to query.
 With these rules and measured times, the fresh module costs less in total
 from about 38 queries per change at 100 facts, or 33 at 1000 facts. These
 counts are estimates from the medians. Each fresh module stays loaded
-until a reset, even when Python no longer refers to it.
+until a reset, even after you drop your Python references to it.
 
 Facts that change with the program's source use the edit loop above. For
 larger programs that pass data as values, see :ref:`the dependency solver
