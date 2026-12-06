@@ -846,7 +846,7 @@ class SignatureTable:
       found = self._modules.get(key)
       entry = None if found is None or found[0]() is not module else found[1]
     if entry is None:
-      # Readers may finish across reload or reset. Capture before finding
+      # Readers may finish across an import failure or reset. Capture before finding
       # the interface: dictionary selection must never accept an old view
       # under a newer token, even when this caller keeps its uncached view.
       version = getattr(module, '.version', None)

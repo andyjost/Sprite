@@ -72,7 +72,7 @@ def _witness(interp, inputs):
 
 @native_metadata
 def _bind(interp, path, header, attachment=None):
-  # Reload/reset hold this same reentrant heap gate. No import, product lock,
+  # Reset holds this same reentrant heap gate. No import, product lock,
   # compilation wait or JIT work is allowed between this check and the bind.
   if header.session is not interp._session:
     raise exceptions.StaleError('the interpreter was reset during an import; import again')
@@ -82,7 +82,6 @@ def _bind(interp, path, header, attachment=None):
     if module is None or getHandle(module).icurry is not raw:
       raise _AttachmentChanged('module %r changed before image attachment' % name)
     if (getattr(module, '.session', None) is not interp._session
-        or getattr(module, '.retired', False)
         or getHandle(module).backend_handle is not native.get(name)):
       raise exceptions.StaleError(
           'module %r does not belong to the current native session; import again' % name)
@@ -429,22 +428,13 @@ class Resolver:
       raw = h.icurry
       if not isinstance(raw, icurry.IModule):
         continue
-      # Handle.unlink sets .retired before reload stores any field, and
-      # reload removes it after the last store. Check it around the symbols
-      # and compare ICurry identities to certify this pair of fields.
-      retired_before = getattr(dep, '.retired', False)
       symbols = h.symbols
-      retired_after = getattr(dep, '.retired', False)
-      after = h.icurry
-      self.inputs[raw.fullname] = (
-          raw if not retired_before and not retired_after and after is raw
-          else None)
+      self.inputs[raw.fullname] = raw
       for name, symbol in symbols.items():
         fullname = raw.fullname + '.' + name
         self.references[fullname] = ('R', symbol.icurry.modulename, symbol.name)
         if isinstance(symbol.icurry, icurry.IConstructor):
-          # Reload can replace even the copied module's metadata. Keep the
-          # reference and tag together in the captured symbol generation.
+          # Keep the reference and tag with the captured symbol.
           self.tags[fullname] = symbol.info.tag
     self.refresh()
 

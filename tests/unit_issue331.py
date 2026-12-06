@@ -29,7 +29,13 @@ with tempfile.TemporaryDirectory() as directory:
       prepared.set()
       assert reset.wait(60), 'reset did not complete'
       assert interp.modules['Dep323'] is dep
-      assert getHandle(dep).icurry is old and getattr(dep, '.retired')
+      assert getHandle(dep).icurry is old
+      try:
+        dep.Red
+      except curry.StaleError as error:
+        assert 'reset' in str(error)
+      else:
+        raise AssertionError('old module remained usable')
       assert all(getHandle(interp.modules[name]).icurry is raw
           for name, raw in header.inputs.items())
       if renewed_receipt:

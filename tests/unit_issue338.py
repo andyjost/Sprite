@@ -1,4 +1,4 @@
-'''Issue #338: arguments retain the generations of their parent term.'''
+'''Issue #338: arguments keep their values and become stale after reset.'''
 import cytest # from ./lib; must be first
 import curry
 
@@ -19,9 +19,11 @@ class TestArgumentOwners(cytest.TestCase):
     for tuple_ in (False, True):
       owner, parsed, parent, child = self.fixture(tuple_)
       children = parent.args
-      self.assertTrue(parent._dependencies)
+      self.assertEqual(curry.eval(parent).one(), (1, 1) if tuple_ else [1])
+      curry.reset()
       for child in children:
-        self.assertEqual(child._dependencies, parent._dependencies)
+        with self.assertRaisesRegex(curry.StaleError, 'reset'):
+          curry.eval(child)
 
   def test_evaluated_values_and_bindings_keep_their_own_symbols(self):
     curry.reset(interpret='all', jit='off')

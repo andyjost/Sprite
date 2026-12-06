@@ -115,8 +115,8 @@ def reset(interp, **flags):
   _reset_imports()
 
 
-def _reset_session(interp, flags, *, _completed=None):
-  """The session part of reset, also used inside a failed reload's gate."""
+def _reset_session(interp, flags):
+  """The session part of reset, before Python import-hook cleanup."""
   settings = flagmod.get_default_flags() if flags else dict(interp.flags)
   if flags:
     settings['backend'] = interp.flags['backend']
@@ -124,8 +124,6 @@ def _reset_session(interp, flags, *, _completed=None):
   flagmod.check_flags(settings)
   interp._reset(flags=settings)
   interp._import_('Prelude')
-  if _completed is not None:
-    _completed[0] = interp._session
 
 
 def _reset_imports():

@@ -681,7 +681,12 @@ assert next(active_results) == 40
 assert next(active_stream) == 42
 expected_text, expected_repr, expected_hash = str(term), repr(term), hash(term)
 
+held_symbol = curry.info(module).symbols['out']
+held_type = curry.info(curry.import_('Prelude')).types['Bool']
+
 def child():
+  assert held_symbol.name == 'out'
+  assert held_type.name == 'Bool'
   assert interp.stats() is not None
   assert str(interp.typeof(term))
   assert str(term) == expected_text
