@@ -312,12 +312,11 @@ class ImportEx(object):
     existing = self.interp.modules.get(imodule.fullname)
     if transaction is None:
       # A retained loaded descriptor is not a new attachment. A failed
-      # reload can remove it without changing the interpreter's session.
+      # import can remove it without changing the interpreter's session.
       owner = getattr(imodule, '_import_owner', getattr(imodule, '_image_owner', None))
       if owner is not None:
         from ...backends.cxx import curryrtbindings as curryrt
         if (existing is None or getHandle(existing).icurry is not imodule
-            or getattr(existing, '.retired', False)
             or getHandle(existing).backend_handle is not owner
             or curryrt.Module.getall(self.interp._its).get(imodule.fullname) is not owner):
           raise StaleError('module %r is no longer current; import again' % imodule.fullname)

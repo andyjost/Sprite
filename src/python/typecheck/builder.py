@@ -223,10 +223,10 @@ def symbol_map(interp):
   '''
   A dict from the id of an info table to its symbol, over the loaded
   modules of an interpreter.  The map is built again when a module was
-  loaded, reloaded or released since the last call.
+  loaded or released since the last call.
   '''
   modules = interp.modules.copy()
-  names = tuple((name, id(module), getattr(module, '.version', None))
+  names = tuple((name, id(module))
       for name, module in modules.items())
   cache = getattr(interp, '_info_symbols', None)
   if cache is None or cache[0] != names:
@@ -329,9 +329,9 @@ class TypedBuilder:
     self.brokenrefs = {}
     self._raw = None
     self._dicts = {}
-    self._dict_dependencies = {}
-    self.dependencies = {}
-    self._dictionary_records = {}
+    self._dict_modules = {}
+    self.operator_modules = {}
+    self._iterator_sessions = {}
     self._term_specs = {}
     self._term_counts = {}
     self._function_nodes = {}
@@ -480,20 +480,20 @@ class TypedBuilder:
           ) from None
     if isinstance(arg, LetForm):
       nested = TypedBuilder(self.interp)
-      if hasattr(self, '_dictionary_record'):
-        nested._dictionary_record = self._dictionary_record
+      if hasattr(self, '_iterator_session'):
+        nested._iterator_session = self._iterator_session
       nested.reuse_terms = self.reuse_terms
       nested._precounted = True
       nested._term_counts = self._term_counts
       nested._term_specs = self._term_specs
       nested.anchors = self.anchors
       spec = nested.specs((arg.body,), arg.bindings.items())
-      self._dictionary_records.update(nested._dictionary_records)
+      self._iterator_sessions.update(nested._iterator_sessions)
       self.anchors.update(nested.anchors)
       return spec, ()
     if isinstance(arg, Term):
-      self._dictionary_records.update(dict.fromkeys(
-          getattr(arg, '_dictionary_records', ())))
+      self._iterator_sessions.update(dict.fromkeys(
+          getattr(arg, '_iterator_sessions', ())))
       if isinstance(arg._form, collections.abc.Iterator):
         return Raw(arg._node, walk=True), ()
       if self.reuse_terms and getattr(arg, '_typeexpr', None) is not None \
@@ -526,7 +526,7 @@ class TypedBuilder:
       spec = _list(len(arg))
       return spec, [(item, spec.items, i) for i, item in enumerate(arg)]
     if isinstance(arg, IteratorSource):
-      self.iterator_record(arg)
+      self.iterator_session(arg)
       return Iter(arg), ()
     if hasattr(arg, 'rvalue'):
       arg = arg.rvalue
@@ -777,11 +777,11 @@ class TypedBuilder:
       # default (Just 1 can subsequently be used at Maybe Float).
       self._specialized = True
       nested = TypedBuilder(self.interp, reuse_terms=True)
-      if hasattr(self, '_dictionary_record'):
-        nested._dictionary_record = self._dictionary_record
+      if hasattr(self, '_iterator_session'):
+        nested._iterator_session = self._iterator_session
       node = nested.run(nested.specs((term._form,)), typeexpr)
-      self._dictionary_records.update(nested._dictionary_records)
-      self.dependencies.update(nested.dependencies)
+      self._iterator_sessions.update(nested._iterator_sessions)
+      self.operator_modules.update(nested.operator_modules)
       return self._forward(node, target)
     if isinstance(spec, App):
       return self._app_node(problem, spec, args, target)
@@ -864,36 +864,32 @@ class TypedBuilder:
         )
     return node
 
-  def record_entry(self, module, version):
-    certificate = getattr(self, '_dictionary_record', None)
-    if certificate is not None:
-      certificate.validate(module, version)
+  def record_module(self, module):
+    record = getattr(self, '_iterator_session', None)
+    if record is not None:
+      record.validate(module)
     else:
       surface.check_module(module)
-      if getattr(module, '.version') is not version:
-        name = module.__name__
-        raise exceptions.StaleError('the term of module %s was built before '
-            'curry.reload(%s); build it again from %s' % (name, name, name))
-    self.dependencies[id(module), id(version)] = module, version
+    self.operator_modules[module] = None
 
-  def record_symbol(self, symbol, version):
-    # The token was captured with the lookup, never from an older wrapper.
-    entries = ((symbol.module, version),) if symbol.module is not None else ()
-    for module, token in entries:
-      self.record_entry(module, token)
-    return entries
+  def record_symbol(self, symbol):
+    modules = (symbol.module,) if symbol.module is not None else ()
+    for module in modules:
+      self.record_module(module)
+    return modules
 
   def dictionary_symbol(self, instance):
     module = self.interp.modules[instance.modulename]
-    def read(version):
-      # A cache clear can recreate an unchanged instance. The token belongs
-      # to its declaring module, independently of signature-cache identity.
-      if version is not instance.version:
-        name = module.__name__
+    surface.check_module(module)
+    try:
+      # A failed import can publish an instance, roll back, and retry with
+      # another module object without starting a new session.
+      if getattr(module, '.version') is not instance.version:
         raise exceptions.StaleError('the dictionary selection of module %s '
-            'changed during curry.reload(%s); build it again' % (name, name))
-      return self.interp._symbol(instance.fullname), version
-    return surface._read_generation(module, read)
+            'changed; call curry.reset() and build it again' % module.__name__)
+      return self.interp._symbol(instance.fullname)
+    finally:
+      surface.check_module(module)
 
   def record_predicates(self, problem):
     # Defaulting may defer the graph, but inference already selected the
@@ -906,8 +902,8 @@ class TypedBuilder:
       pred = pending.pop()
       if pred.instance is not None and id(pred) not in seen:
         seen.add(id(pred))
-        symbol, version = self.dictionary_symbol(pred.instance)
-        self.record_symbol(symbol, version)
+        symbol = self.dictionary_symbol(pred.instance)
+        self.record_symbol(symbol)
         pending.extend(pred.subpreds)
 
   def dict_node(self, d):
@@ -918,14 +914,14 @@ class TypedBuilder:
     '''
     node = self._dicts.get(d)
     if node is None:
-      symbol, version = self.dictionary_symbol(d.instance)
+      symbol = self.dictionary_symbol(d.instance)
       args = [self.dict_node(a) for a in d.args]
       @native_metadata
       def make():
-        # Reload cannot retire the attachment between validation and make.
-        entries = self.record_symbol(symbol, version)
-        self._dict_dependencies[d] = tuple(dict.fromkeys((*entries,
-            *(entry for a in d.args for entry in self._dict_dependencies[a]))))
+        # Reset cannot retire the attachment between validation and make.
+        entries = self.record_symbol(symbol)
+        self._dict_modules[d] = tuple(dict.fromkeys((*entries,
+            *(entry for a in d.args for entry in self._dict_modules[a]))))
         return self._mknode(symbol, *args, partial_info=self.fsyms.PartApplic)
       node = self._dicts[d] = make()
     return node
@@ -988,15 +984,16 @@ class TypedBuilder:
       dictionary = self.dict_node(selected)
       node = self._mknode(_raw_symbol(self.prelude, 'unknown'), dictionary)
       if marker is not None:
-        marker._dictionary_dependencies = self._dict_dependencies[selected]
+        marker._dictionary_modules = self._dict_modules[selected]
         marker._share(self.interp, node)
     elif marker is not None:
-      for module, version in getattr(marker, '_dictionary_dependencies', ()):
-        self.record_entry(module, version)
+      modules = getattr(marker, '_dictionary_modules', ())
+      for module in modules:
+        self.record_module(module)
     if marker is not None and getattr(marker, '_var', None) is not None:
       var = marker._var
-      var._dependencies = tuple(dict.fromkeys((*getattr(var, '_dependencies', ()),
-          *getattr(marker, '_dictionary_dependencies', ()))))
+      var._operator_modules = tuple(dict.fromkeys((*getattr(var, '_operator_modules', ()),
+          *getattr(marker, '_dictionary_modules', ()))))
     self.count_freevar()
     return node
 
@@ -1006,25 +1003,25 @@ class TypedBuilder:
     istate = self.interp.backend.get_interpreter_state(self.interp)
     istate.external_freevars += 1
 
-  def iterator_record(self, source=None):
+  def iterator_session(self, source=None):
     # Only an item conversion lends its record to a newly created source.
     # Existing sources keep theirs; this builder merely retains references.
-    record = getattr(self, '_dictionary_record', None)
+    record = getattr(self, '_iterator_session', None)
     if source is not None:
       with source._lock:
         if source.record is None:
-          source.record = record or DictionaryCertificate(self.interp)
+          source.record = record or _IteratorSession(self.interp)
         record = source.record
     if record is None:
-      record = DictionaryCertificate(self.interp)
-    self._dictionary_records[record] = None
+      record = _IteratorSession(self.interp)
+    self._iterator_sessions[record] = None
     return record
 
   def _iterator_node(self, problem, spec, target):
     elemtype = problem.type_of(spec).args[0]
     from ..objects.terms import IteratorSource
     cursor = IteratorCursor if isinstance(spec.payload, IteratorSource) else iterate_typed
-    record = self.iterator_record(spec.payload if cursor is IteratorCursor else None)
+    record = self.iterator_session(spec.payload if cursor is IteratorCursor else None)
     items = cursor(self.interp, spec.payload, elemtype, problem.location(spec),
         record=record)
     return self._mknode(_raw_symbol(self.prelude, '_biGenerator'), items, target=target)
@@ -1081,26 +1078,19 @@ class TypedBuilder:
 
 # Iterators
 # =========
-class DictionaryCertificate:
-  """One conversion's session and shared record of materialized dictionaries."""
+class _IteratorSession:
+  """The session of a conversion and the sessions of its nested sources."""
   def __init__(self, interp):
     self.interp = interp
     self.session = interp._session
     self._lock = _SpriteLock()
-    self._entries = {}
     self._references = {}
+    self._modules = {}
 
   def check_session(self):
     if self.session is not self.interp._session:
       raise exceptions.StaleError('the iterator was built before curry.reset(); '
           'build it again')
-
-  @staticmethod
-  def _check_entry(module, version):
-    surface.check_module(module)
-    if getattr(module, '.version') is not version:
-      raise exceptions.StaleError('the iterator was built before module %s '
-          'was reloaded; build it again' % module.__name__)
 
   def check(self):
     pending, seen = [self], set()
@@ -1113,8 +1103,8 @@ class DictionaryCertificate:
       # contained in later items without merging or changing their records.
       with record._lock:
         record.check_session()
-        for module, version in record._entries.items():
-          record._check_entry(module, version)
+        for module in record._modules:
+          surface.check_module(module)
         pending.extend(record._references)
 
   def retain(self, records):
@@ -1122,16 +1112,11 @@ class DictionaryCertificate:
       self._references.update((record, None) for record in records
           if record is not self)
 
-  def validate(self, module, version):
+  def validate(self, module):
     with self._lock:
       self.check_session()
-      self._check_entry(module, version)
-      entries = self._entries
-      previous = entries.get(module, version)
-      if previous is not version:
-        raise exceptions.StaleError('the iterator was built before module %s '
-            'was reloaded; build it again' % module.__name__)
-      entries[module] = version
+      surface.check_module(module)
+      self._modules[module] = None
 
 
 class IteratorCursor:
@@ -1142,7 +1127,7 @@ class IteratorCursor:
 
   def __init__(self, interp, source, elemtype, where, index=0, record=None):
     self.interp, self.source = interp, source
-    self.record = (DictionaryCertificate(interp) if record is None
+    self.record = (_IteratorSession(interp) if record is None
         and interp is not None else record)
     self.elemtype, self.where = elemtype, where
     self.index = index
@@ -1233,8 +1218,8 @@ def item_converter(interp, elemtype, surface=False, record=None):
   from .terms import instantiate, zonk
   expected = instantiate(elemtype, {})
   # Primitive calls need only the captured session until a general
-  # conversion has materialized dictionaries. Supplied cursor records always
-  # receive their full check.
+  # conversion retains nested sources. Supplied cursor records also check
+  # the sessions of sources reached by earlier items.
   def check_session():
     if session is not interp._session:
       raise exceptions.StaleError('the iterator was built before curry.reset(); '
@@ -1243,17 +1228,17 @@ def item_converter(interp, elemtype, surface=False, record=None):
     nonlocal record
     check_session()
     if record is None:
-      record = DictionaryCertificate(interp)
+      record = _IteratorSession(interp)
     record.check()
     b = TypedBuilder(interp)
-    b._dictionary_record = record
+    b._iterator_session = record
     value = _convert(interp, item) if surface else item
     specs = b.specs((value,))
     # Keep directional references to independent sources already held by an
-    # item. Only dictionaries selected by this conversion enter its record.
-    record.retain(b._dictionary_records)
+    # item. Retain the sessions of sources reached by this conversion.
+    record.retain(b._iterator_sessions)
     node = b.run(specs, zonk(expected))
-    record.retain(b._dictionary_records)
+    record.retain(b._iterator_sessions)
     # Retain the element type chosen by earlier items, including nested
     # positions. An iterator is one homogeneous Curry list.
     from .unify import unify

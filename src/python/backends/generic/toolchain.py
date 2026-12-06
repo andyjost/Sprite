@@ -32,7 +32,7 @@ class ICurry2TargetSource(object):
       file_in = selected
       icurry = _loadcurry.loadicurry(file_in)
     # Capture the emitter's dependency symbols before raw materialization.
-    # Resolver certifies each descriptor/symbol pair against reload. The
+    # Resolver captures each descriptor/symbol pair. The
     # protected phase checks these identities again before it can bind.
     from ..cxx import image
     def capture():
@@ -73,7 +73,6 @@ class ICurry2TargetSource(object):
         if isinstance(module, CurryPackage):
           continue
         if (getattr(module, '.session', None) is not session
-            or getattr(module, '.retired', False)
             or getHandle(module).backend_handle is not native.get(name)):
           raise exceptions.StaleError(
               'module %r does not belong to the current native session; import again' % name)

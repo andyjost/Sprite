@@ -508,6 +508,9 @@ class TestSwap(TieredTestCase):
     M = self.fresh_module()
     name = M.__name__
     h = getHandle(M)
+    held_term = M.total(4)
+    held_symbol = curry.info(M).symbols['total']
+    held_type = curry.info(M).types['Shape']
     # Interpreted at once, with the compile queued.
     self.assertIsNone(h.icurry.metadata.get('cxx.shlib'))
     for f in M.area, M.mk, M.same, M.total, M.loop:
@@ -563,6 +566,9 @@ class TestSwap(TieredTestCase):
     self.assertIs(self.py(M.same, v1, self.value(M.mk, 4)), False)
     # The bytecode stays with the table.
     self.assertIsNone(curryrt.icurry_bytecode(M.area.info))
+    self.assertEqual(curry.eval(held_term).one(), 40)
+    self.assertEqual(held_symbol.name, 'total')
+    self.assertEqual(held_type.name, 'Shape')
 
   @cytest.hardreset
   def test_swap_within_an_evaluation(self):

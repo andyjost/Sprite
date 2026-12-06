@@ -206,7 +206,7 @@ class Materializer(object):
       # A table made here instead would replace the entry of the module, and
       # a reset under tiered execution, where the tables of every module are
       # kept, would keep it and the object with it: Prelude.so stayed mapped
-      # across a reload into interpret:all.
+      # across a reset into interpret:all.
       typeobj = self.M.get_type(itype.name)
       if typeobj is not None and not _static(typeobj):
         typeobj = None
