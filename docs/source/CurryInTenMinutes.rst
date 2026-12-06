@@ -60,9 +60,6 @@ Curry front end and saves its products in a ``.curry`` directory beside
 the file, under a second for each module here in our run; a later import
 reads them, and the runtime interprets the module.
 
-After editing the file, call ``curry.reset()``, repeat the import, and build
-the terms again; :doc:`AfterAnEdit` shows the loop.
-
 A function with several values
 ==============================
 
