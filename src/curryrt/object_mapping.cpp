@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #if defined(_WIN32)
+#define NOMINMAX
 #include <windows.h>
 #include <io.h>
 #else
