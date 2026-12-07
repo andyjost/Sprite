@@ -93,6 +93,7 @@ runs Curry in a browser.
    :caption: User guide
 
    PythonAPI/index
+   AfterAnEdit
    CompilationOptions
    SearchOrder
    REPL

@@ -41,6 +41,7 @@ import atexit, contextlib, hashlib, json, logging, os, re, struct, tempfile, thr
 __all__ = [
     'Unavailable', 'available', 'compile', 'enqueue', 'flush', 'start_hot_tier'
   , 'statistics'
+  , 'wait'
   ]
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,35 @@ def flush():
 _hot_thread = None
 _hot_enabled = False
 _restart_hot = False
+
+@fork_work
+def wait(state, module=None):
+  '''Wait for this session's currently hot work, including publication.
+
+  The native snapshot includes dequeued tickets. Later hot work cannot extend
+  it. Do not apply swaps here: that takes the heap, which an evaluating caller
+  or another thread can own. The scheduler and the next evaluation apply them.
+  '''
+  pending = curryrt.icurry_hot_snapshot(state)
+  if module is not None:
+    # Include private and generated functions, even without an image cache.
+    infos = {curryrt.icurry_address(info.info)
+        for info in getattr(module, '.symbols').copy().values()}
+    pending = [entry for entry in pending if entry[0] in infos]
+  while True:
+    thread = _hot_thread
+    if thread is None or not thread.is_alive():
+      # Given up for this wait only: leave the queue and observations alone.
+      return
+    if not curryrt.icurry_hot_pending(pending, include_queued=_hot_enabled):
+      # A stopped tier cannot consume queued work. Dequeued work still has
+      # a live worker, whose finally completes it even when the tier stops.
+      return
+    if thread is threading.current_thread():
+      from ...exceptions import ReentrancyError
+      raise ReentrancyError('the LLVM hot worker cannot wait for its own work')
+    # Releases the GIL; no package lock is held across this sleep.
+    time.sleep(0.005)
 
 @fork_work
 def start_hot_tier(state, threshold):
@@ -238,7 +268,10 @@ def _compile_groups_locked(jit, items, post, messages, work=None):
         continue
       name = name or jit.names.get(curryrt.icurry_address(info)) or curryrt.icurry_name(info)
       context = jit.modules.get(curryrt.icurry_address(info))
-      groups.setdefault(id(context), (context, []))[1].append((info, name))
+      # Uncached work from this dequeue completes together per interpreter.
+      key = ('image', id(context)) if context is not None else (
+          'uncached', work[curryrt.icurry_address(info)].owner if work else None)
+      groups.setdefault(key, (context, []))[1].append((info, name))
     ordered = list(groups.values())
     if post:
       ordered.sort(key=lambda entry: sum(
@@ -269,6 +302,10 @@ def _compile_groups_locked(jit, items, post, messages, work=None):
       for context in dirty:
         if context.dirty and any(_valid(info, work) for info, _ in group):
           context.store(messages=messages)
+    if post and work is not None:
+      # Complete each cache context or interpreter's uncached group separately.
+      curryrt.icurry_complete_hot([work[curryrt.icurry_address(info)]
+          for info, _ in group])
   return compiled
 
 

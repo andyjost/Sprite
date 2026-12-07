@@ -7,6 +7,7 @@ import pathlib
 import tempfile
 import threading
 import weakref
+from contextlib import ExitStack
 from unittest import mock
 
 
@@ -250,6 +251,144 @@ class TestOneContent(cytest.TestCase):
   def test_dictionary_node_after_collected_publication(self):
     self.dictionary_retry('node', collect=True)
 
+  def test_dictionary_retry_interrupted_start(self):
+    from curry.utility.binding import Binding
+    original_thread = threading.Thread
+    original_commit = Binding.commit
+    gate, entered, finished = [threading.Event() for _ in range(3)]
+    workers, patched, bootstrap_errors = [], [], []
+    patches = ExitStack()
+    class InterruptedThread(original_thread):
+      def __init__(thread, *args, **kwds):
+        super().__init__(*args, **kwds)
+        workers.append(thread)
+        if len(workers) == 1:
+          wait = thread._started.wait
+          first = True
+          def interrupted_wait(timeout=None):
+            nonlocal first
+            if first:
+              first = False
+              if not entered.wait(5):
+                raise AssertionError('native thread did not enter bootstrap')
+              raise KeyboardInterrupt('injected after native launch')
+            gate.set()
+            return wait(timeout)
+          patches.enter_context(mock.patch.object(thread._started, 'wait',
+              interrupted_wait))
+      def _bootstrap_inner(thread):
+        if thread is workers[0]:
+          entered.set()
+          if not gate.wait(5):
+            bootstrap_errors.append('bootstrap gate timed out (5 s)')
+        # Even a failed hold must finish CPython's startup bookkeeping.
+        super()._bootstrap_inner()
+      def run(thread):
+        patched.append(Binding.commit is not original_commit)
+        try:
+          super().run()
+        finally:
+          finished.set()
+    try:
+      with mock.patch.object(threading, 'Thread', InterruptedThread):
+        with self.assertRaisesRegex(KeyboardInterrupt, 'after native launch'):
+          self.dictionary_retry('selection')
+      # Inspect before the safety drain: cleanup must already have joined it.
+      self.assertTrue(finished.is_set(), 'cleanup missed the launched thread')
+      self.assertEqual(patched, [True], 'target ran outside the patch contexts')
+      self.assertFalse(workers[0].is_alive())
+      self.assertTrue(all(not thread._started.is_set() for thread in workers[1:]))
+    finally:
+      # Drain even the broken fixture when demonstrating the regression.
+      gate.set()
+      patches.close()
+      drain_errors = []
+      if workers:
+        thread = workers[0]
+        try:
+          if not thread._started.wait(5):
+            drain_errors.append('safety startup handshake timed out (5 s)')
+          if not finished.wait(120):
+            drain_errors.append('safety target completion timed out (120 s)')
+        finally:
+          # Attempt the join even if the handshake fails; assert only after it.
+          thread.join(120)
+        if not finished.is_set() or thread.is_alive():
+          drain_errors.append('safety completion timed out (120 s)')
+      self.assertFalse(bootstrap_errors + drain_errors,
+          '; '.join(bootstrap_errors + drain_errors))
+
+  def test_dictionary_retry_body_failure(self):
+    error, calls, workers, body_error, _ = self.cleanup_finding('body')
+    self.assertIs(error, body_error)
+    self.assertIn(workers[0].name, error.__notes__[0])
+    self.assertIn('startup (5 s) timed out', error.__notes__[0])
+    self.assertEqual(calls, [('wait', 0, 5), ('wait', 1, 5), ('join', 1, 120)])
+
+  def test_dictionary_retry_cleanup_finding(self):
+    error, calls, workers, _, _ = self.cleanup_finding('finding')
+    # Check the actual arguments before the diagnostic, including on round 1.
+    self.assertEqual(calls, [('wait', 0, 5), ('wait', 1, 5), ('join', 1, 120)])
+    self.assertIsInstance(error, AssertionError)
+    for thread, description in zip(workers, ('startup (5 s) timed out',
+        'join (120 s): RuntimeError: injected join failure')):
+      self.assertIn(thread.name, str(error))
+      self.assertIn(description, str(error))
+
+  def test_dictionary_retry_cleanup_interrupt(self):
+    error, calls, _, _, interrupt = self.cleanup_finding('interrupt')
+    self.assertIs(error, interrupt)
+    self.assertEqual([(op, index) for op, index, _ in calls], [('wait', 0)],
+        'cleanup continued after the interrupt')
+
+  def cleanup_finding(self, failure):
+    original_thread = threading.Thread
+    workers, calls = [], []
+    body_error = ValueError('injected body failure')
+    interrupt = KeyboardInterrupt('injected cleanup interrupt')
+    with ExitStack() as patches:
+      class CleanupThread(original_thread):
+        def __init__(thread, *args, **kwds):
+          super().__init__(*args, **kwds)
+          thread.index = len(workers)
+          workers.append(thread)
+        def start(thread):
+          super().start()
+          wait = thread._started.wait
+          def cleanup_wait(timeout=None):
+            calls.append(('wait', thread.index, timeout))
+            if thread.index == 0 and len(calls) == 1:
+              if failure == 'interrupt':
+                raise interrupt
+              return False
+            return wait(timeout)
+          patches.enter_context(mock.patch.object(thread._started, 'wait',
+              cleanup_wait))
+        def join(thread, timeout=None):
+          if calls:
+            calls.append(('join', thread.index, timeout))
+          super().join(timeout)
+          if not calls and failure == 'body':
+            raise body_error
+          if calls and failure == 'finding' and thread.index == 1:
+            raise RuntimeError('injected join failure')
+      try:
+        with mock.patch.object(threading, 'Thread', CleanupThread):
+          try:
+            self.dictionary_retry('selection')
+          except BaseException as error:
+            caught = error
+          else:
+            caught = None
+      finally:
+        # Real joins bypass injection, including for the earlier fixtures.
+        for thread in workers:
+          if thread._started.is_set():
+            original_thread.join(thread, 120)
+        alive = [thread.name for thread in workers if thread.is_alive()]
+        self.assertFalse(alive, 'the safety drain left a thread running')
+      return caught, calls, workers, body_error, interrupt
+
   def dictionary_retry(self, pause, collect=False):
     from curry.typecheck.builder import TypedBuilder
     from curry.utility.binding import Binding
@@ -346,17 +485,21 @@ class TestOneContent(cytest.TestCase):
       importer = threading.Thread(target=importing)
       reader = threading.Thread(target=constructing)
       retry = threading.Thread(target=retrying)
-      threads = (importer, reader, retry)
+      attempted = []
+      def start(thread):
+        attempted.append(thread)
+        thread.start()
+      body_error = None
       try:
-        importer.start()
-        reader.start()
+        start(importer)
+        start(reader)
         importer.join(60)
         self.assertFalse(importer.is_alive())
         self.assertEqual(len(failures), 1)
         self.assertIsInstance(failures[0], MemoryError)
         self.assertNotIn('RetryOwner', curry.modules)
         if collect:
-          retry.start()
+          start(retry)
           self.assertTrue(retry_published.wait(60))
           proceed.set()
           retry.join(60)
@@ -370,16 +513,36 @@ class TestOneContent(cytest.TestCase):
         else:
           curry.compile('instance Num Number where\n  fromInt n = Number (n + 10)\n',
               name='RetryOwner', imports=[base])
+      except BaseException as error:
+        body_error = error
+        raise
       finally:
         # Release every wait even when a later start or an assertion fails.
         for event in (published, selected, proceed, resolved,
                       retry_published, collected):
           event.set()
-        for thread in threads:
-          if thread.ident is not None:
+        cleanup_errors = []
+        # An interrupt during cleanup escapes at once: the run is ending.
+        for thread in attempted:
+          description = '%s: startup (5 s)' % thread.name
+          try:
+            # ident can still be unset after an interrupted native launch.
+            if not thread._started.wait(5):
+              cleanup_errors.append(description + ' timed out')
+              continue
+            description = '%s: join (120 s)' % thread.name
             thread.join(120)
-        for thread in threads:
-          self.assertFalse(thread.is_alive())
+            if thread.is_alive():
+              cleanup_errors.append(description + ' timed out')
+          except Exception as error:
+            cleanup_errors.append('%s: %s: %s' %
+                (description, type(error).__name__, error))
+        if cleanup_errors:
+          diagnostics = '; '.join(cleanup_errors)
+          if body_error is not None:
+            body_error.add_note(diagnostics)
+          else:
+            self.fail(diagnostics)
       self.assertFalse(reader.is_alive())
     self.assertIs(interp._session, session)
     self.assertEqual(len(outcomes), 1)

@@ -1009,7 +1009,16 @@ take it again for one publication per module, allowing waiting cached calls
 to resolve. Each optimized clone retains one step and its reachable helper
 code for object emission. The hot worker prioritizes larger bytecode bodies
 and posts each emitted step immediately while the remaining objects are
-generated. Shutdown cancels unlinked hot work between LLVM phases and optimizer
+generated. ``curry.wait()`` waits for the current session's already hot
+functions through publication or abandonment; ``curry.wait(module)`` limits
+this to that module (without a cache context, it can also wait for the other
+uncached functions of the same batch), and either form ignores queued work
+in a stopped tier or work without a live worker, leaving those tickets intact.
+The wait never consumes work or takes the heap. Functions that become hot
+after the call are not added to it, though one without a cache context can
+share a batch with the functions it waits for. Posted swaps are left to the
+scheduler or the next evaluation.
+Shutdown cancels unlinked hot work between LLVM phases and optimizer
 batches, and waits for the whole group to publish its completed objects. Cached functions are never
 re-optimized. Reattachment reuses linked addresses by key; resource trackers
 keep each generation alive.
