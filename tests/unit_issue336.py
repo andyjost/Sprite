@@ -198,7 +198,7 @@ class TestWitnessRetry(cytest.TestCase):
       # An absent captured module must be refused before any native open.
       return loader._open_module(interp, 'Reader336.so', 'Reader336',
           False, False, None, False, interp._session,
-          {'Dep336': (None, None, None, None)})
+          {'Dep336': (None, None, None)})
     with mock.patch.object(toolchain.Cpp2So, 'product_snapshot', return_value=1), \
          mock.patch.object(loader, '_load_module_once', side_effect=changed) as attempted:
       with self.assertRaisesRegex(curry.LoadError,

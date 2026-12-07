@@ -279,15 +279,14 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
   from .toolchain import Cpp2So
   if session is not interp._session:
     raise exceptions.StaleError('the interpreter was reset during an import; import again')
-  for dependency, (module, version, generation, captured_session) in witness.items():
+  for dependency, (module, generation, captured_session) in witness.items():
     if (module is None or interp.modules.get(dependency) is not module
-        or getattr(module, '.version', None) is not version
         or _findcurry.loaded_generation(dependency, interp) is not generation
         or getattr(module, '.session', None) is not captured_session
-        or captured_session is not session or getattr(module, '.retired', False)):
+        or captured_session is not session):
       raise _ImportsChanged('module %r changed before compiled attachment' % dependency)
   # Only current, validated dependencies can decide whether the object
-  # can link. An intervening reload must retry receipts, not fail here.
+  # can link. An intervening import must retry receipts, not fail here.
   for modulename in needed:
     module = interp.modules[modulename]
     if getHandle(module).sofilename is None:
@@ -323,7 +322,7 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
     )
   steps = tiered.prepare_adoption(interp, name) if adopt else []
   # A mapped library can outlive its runtime module.  Give the binder an
-  # owner on an ordinary reload too, so it takes back the kept tables and
+  # owner on a later load too, so it takes back the kept tables and
   # restores their compiled steps before the cached bill of materials is
   # imported.  Keep the owner alive through that import (#177).
   owner = curryrt.Module.find_or_create(interp._its, name, compiled=not adopt, runtime_tables=adopt) \

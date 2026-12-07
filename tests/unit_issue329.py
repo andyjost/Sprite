@@ -316,13 +316,19 @@ print(json.dumps(dict(before=list(before.imports), after=list(raw.imports),
 mid = curry.import_('Mid329')
 dep = curry.modules['Dep329']
 old_mid = getHandle(mid).icurry
-old_version = getattr(mid, '.version')
+old_module = mid
 assert curry.eval(mid.pick(True, True)).one() is True
 curry.reset()
 dep = curry.compile(%r, name='Dep329')
 mid = curry.import_('Mid329')
 assert curry.modules['Mid329'] is mid
-assert getattr(mid, '.version') is not old_version
+assert mid is not old_module
+try:
+  old_module.pick
+except curry.StaleError as error:
+  assert "reset" in str(error)
+else:
+  raise AssertionError("old module remained usable")
 assert getHandle(mid).icurry is not old_mid
 recorded = dict(getHandle(mid).icurry._loaded_generation.imports)['Dep329']
 assert recorded is getHandle(dep).icurry._loaded_generation

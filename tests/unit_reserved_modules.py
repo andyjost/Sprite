@@ -249,12 +249,15 @@ probe.write_text("module Probe where\nimport Data.Char\ngoal :: Int\ngoal = digi
 with _findcurry.resolving(curry._interpreter_):
     before = [f(str(probe), curry.path)['Data.Char'].digest
               for f in (cache.import_closure, _productcache.import_closure)]
+before_edit = source.stat().st_mtime_ns
 source.write_text(%r)
-os.utime(source, None)
+stamp = source.stat()
+if stamp.st_mtime_ns <= before_edit:
+    os.utime(source, ns=(stamp.st_atime_ns, before_edit + 1))
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter('always')
     assert curry.import_(source) is module
-assert any('changed after the import' in str(w.message) for w in caught)
+assert not [w for w in caught if issubclass(w.category, curry.CurryWarning)], caught
 with _findcurry.resolving(curry._interpreter_):
     after = [f(str(probe), curry.path)['Data.Char'].digest
              for f in (cache.import_closure, _productcache.import_closure)]

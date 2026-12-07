@@ -5,11 +5,37 @@ Release Notes
 Unreleased
 ==========
 
-The warning for an edited source now names ``curry.reset()`` and the
-import again (in the REPL, ``:reload``). An evaluation of a goal built
-in Python warns too, once per edit. ``importlib.reload`` on a Curry
-module raises ``ImportError`` with those steps, and a missing-symbol error
-names them when the source changed (decided 2026-12-05).
+``curry.wait()`` now waits for LLVM hot compilation and cache publication
+of functions already hot at the call. ``curry.wait(module)`` selects that
+module's hot functions; queued work in a stopped tier or work without a live
+worker is left intact, and posted swaps take effect at a scheduler
+safepoint or the next evaluation (#372).
+
+On POSIX, a ``..`` component after a symbolic link to an existing directory
+now steps to the parent of the link's target. This applies to file arguments
+and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
+``path`` argument of an import. Imports, the REPL, command-line inputs and
+outputs, and saved-module loads use that selection and keep source products
+beside the source. Windows keeps its native path normalization (#367, #376).
+
+The term and iterator records that told versions of a module apart within
+a session are removed with ``curry.reload``; immutable module tokens still
+check selected instances, their resolved dictionary owners and symbol-map
+cache keys across an import rollback and retry. Held-object errors and their
+texts after a reset are unchanged. Dictionary-selection and symbol-publication
+errors now name ``curry.reset()`` (decided 2026-12-05).
+
+After a reset, the LLVM JIT checks the constants of cached native code
+against the current bytecode before reusing a link. An edited dependency
+that changes those constants now causes the cached object to be linked
+again, so an imported constructor keeps its current tag (#368).
+
+An import of a loaded module no longer warns when its source changed, as
+an import in Python does not. In the REPL, ``:load`` of a loaded module
+whose source changed says so and names ``:reload``. ``importlib.reload`` on
+a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
+import again, and a missing-symbol error names them when the source
+changed (decided 2026-12-05 and 2026-12-06).
 
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for

@@ -30,7 +30,6 @@ class Symbol:
   def __init__(self, info, module):
     self._info = info
     self.module = module
-    self._version = getattr(module, '.version', None)
 
   name = property(lambda self: self._info.name)
   fullname = property(lambda self: self._info.fullname)
@@ -80,26 +79,18 @@ class Symbol:
     return '<Symbol %s :: %s>' % (self.fullname, self.signature)
 
 class DataType:
-  '''The metadata of a data type in one module generation.'''
+  '''The metadata of a data type in one session.'''
   def __init__(self, datatype, module):
     self._datatype = datatype
     self._module = module
-    self._version = getattr(module, '.version')
 
   def _read(self, read):
-    module, version = self._module, self._version
-    def check():
-      check_module(module)
-      if getattr(module, '.version') is not version:
-        name = module.__name__
-        raise StaleError('the data type %s was held before curry.reload(%s); '
-            'build it again from %s' % (self._datatype.fullname, name, name))
-    check()
+    module = self._module
+    check_module(module)
     try:
       return read(self._datatype)
     finally:
-      # Also reject a read that raised while reload replaced its metadata.
-      check()
+      check_module(module)
 
   name = property(lambda self: self._read(lambda datatype: datatype.name))
   fullname = property(lambda self: self._read(lambda datatype: datatype.fullname))
@@ -140,23 +131,14 @@ class ModuleInfo:
     self._cache_lock = _SpriteRLock()
 
   def _read(self, read, *, cached=False):
-    # A record follows its module object across successful reloads. Check
-    # around the read too: retirement can begin after curry.info returned,
-    # and a whole replacement can finish before the second liveness check.
     module = self._module
-    version = getattr(module, '.version')
     check_module(module)
-    current = getattr(module, '.info')
     if cached:
-      with current._cache_lock:
-        result = read(current)
+      with self._cache_lock:
+        result = read(self)
     else:
-      result = read(current)
+      result = read(self)
     check_module(module)
-    if getattr(module, '.version') is not version:
-      name = module.__name__
-      raise StaleError('module %s was held before curry.reload(%s); build it again from %s'
-          % (name, name, name))
     return result
 
   name = property(lambda self: self._read(lambda current: current._module.__name__))
@@ -260,8 +242,8 @@ class Term:
     self.symbol = symbol
     self._args = tuple(args)
     self._annotation = annotation
-    self._dependencies = dependencies(form)
-    self._dictionary_records = dictionary_records(form)
+    self._operator_modules = operator_modules(form)
+    self._iterator_sessions = iterator_sessions(form)
     self._held_vars = tuple(dict.fromkeys(v for v in walk_forms(form) if isinstance(v, Var)))
     self._free_vars = named_vars(form)
     self._has_refs = has_refs(form)
@@ -348,10 +330,10 @@ class Term:
       self._typeexpr = problem.typeexpr
       self._defaulted = unqualify(builder.show_type(self._typeexpr))
       builder.record_of(interp).put(self._node, problem.scheme, self._typeexpr)
-    self._dictionary_records = tuple(dict.fromkeys((*self._dictionary_records,
-        *b._dictionary_records)))
-    self._dependencies = tuple(dict.fromkeys(
-        (*self._dependencies, *b.dependencies.values())))
+    self._iterator_sessions = tuple(dict.fromkeys((*self._iterator_sessions,
+        *b._iterator_sessions)))
+    self._operator_modules = tuple(dict.fromkeys(
+        (*self._operator_modules, *b.operator_modules)))
     self._reused_nodes = not b._specialized
     if isinstance(form, CurryNodeInfo) and annotation is None:
       # The raw-expression door exposes the unapplied symbol. Keep its
@@ -419,8 +401,8 @@ class Term:
     result = object.__new__(Term)
     result._interp = self._interp
     result._session = self._session
-    result._dependencies = getattr(self, '_dependencies', ())
-    result._dictionary_records = getattr(self, '_dictionary_records', ())
+    result._operator_modules = getattr(self, '_operator_modules', ())
+    result._iterator_sessions = getattr(self, '_iterator_sessions', ())
     result._node = node
     result._form = node
     result.symbol = None
@@ -437,9 +419,9 @@ class Term:
     metadata = getattr(module, '.info')
     name = info.name
     with metadata._cache_lock:
+      check_module(module)
       held = metadata._terms.get(name)
-      version = getattr(module, '.version')
-      if held is None or held.symbol._info is not info or held.symbol._version is not version:
+      if held is None or held.symbol._info is not info:
         sym = metadata._symbols.get(name)
         if sym is None or sym._info is not info:
           sym = metadata._symbols[name] = Symbol(info, module)
@@ -450,10 +432,9 @@ class Term:
       arity = info.info.arity if scheme is None else scheme.source_arity
       candidate._fresh_computation = info.info.tag < T_CTOR and arity == 0
       with metadata._cache_lock:
-        if getattr(module, '.version') is not version:
-          raise StaleError('the module was reloaded while accessing a symbol')
+        check_module(module)
         held = metadata._terms.get(name)
-        if held is None or held.symbol._info is not info or held.symbol._version is not version:
+        if held is None or held.symbol._info is not info:
           held = metadata._terms[name] = candidate
     # Native construction and copies can wait for the heap. Only cache
     # inspection/publication above holds the metadata lock.
@@ -550,7 +531,7 @@ class Term:
     for value in walk_forms((self, other)):
       if isinstance(value, Term):
         held = ([value.symbol.module] if value.symbol is not None else [])
-        held.extend(module for module, version in getattr(value, '_dependencies', ()))
+        held.extend(getattr(value, '_operator_modules', ()))
         for module in held:
           if module not in modules:
             modules.append(module)
@@ -944,8 +925,6 @@ def check_module(module):
   name = module.__name__
   if getattr(module, '.session') is not interp._session:
     raise StaleError('module %s was held before curry.reset(); build it again from %s' % (name, name))
-  if getattr(module, '.retired', False):
-    raise StaleError('module %s was held before curry.reload(%s); build it again from %s' % (name, name, name))
 
 
 def check_term(value):
@@ -956,27 +935,19 @@ def check_term(value):
         % ('' if name is None else ' of module %s' % name, rebuild))
   if value.symbol is not None:
     check_module(value.symbol.module)
-    if value.symbol._version is not getattr(value.symbol.module, '.version'):
-      name = value.symbol.module.__name__
-      raise StaleError('the term of module %s was built before curry.reload(%s); build it again from %s'
-          % (name, name, name))
-  for module, version in getattr(value, '_dependencies', ()):
+  for module in getattr(value, '_operator_modules', ()):
     check_module(module)
-    if version is not getattr(module, '.version'):
-      name = module.__name__
-      raise StaleError('the term of module %s was built before curry.reload(%s); build it again from %s'
-          % (name, name, name))
 
-  for record in getattr(value, '_dictionary_records', ()):
+  for record in getattr(value, '_iterator_sessions', ()):
     record.check()
 
 
-def dictionary_records(root):
-  """The live records held by forms, including deferred iterator sources."""
+def iterator_sessions(root):
+  """The iterator sessions held by forms, including deferred sources."""
   found = {}
   for value in walk_forms(root):
     if isinstance(value, Term):
-      for record in getattr(value, '_dictionary_records', ()):
+      for record in getattr(value, '_iterator_sessions', ()):
         found[id(record)] = record
     elif isinstance(value, IteratorSource):
       with value._lock:
@@ -986,37 +957,20 @@ def dictionary_records(root):
   return tuple(found.values())
 
 
-def _read_generation(module, read):
-  """Read a value and its owner token, rejecting a read spanning reload."""
-  version = getattr(module, '.version')
-  def check():
-    check_module(module)
-    if getattr(module, '.version') is not version:
-      name = module.__name__
-      raise StaleError('module %s was held before curry.reload(%s); '
-          'build it again from %s' % (name, name, name))
-  check()
-  try:
-    return read(version)
-  finally:
-    check()
-
-
-def dependencies(root):
-  '''The distinct module generations a form holds, including its children.'''
+def operator_modules(root):
+  """The distinct modules supplying operators to a form and its children."""
   found = {}
   for value in walk_forms(root):
     if isinstance(value, Term):
-      entries = list(getattr(value, '_dependencies', ()))
+      modules = list(getattr(value, '_operator_modules', ()))
       if value.symbol is not None:
-        entries.append((value.symbol.module, value.symbol._version))
+        modules.append(value.symbol.module)
     elif isinstance(value, CurryNodeInfo) and value.module is not None:
-      entries = [(value.module, getattr(value.module, '.version'))]
+      modules = [value.module]
     else:
       continue
-    for module, version in entries:
-      found[id(module), id(version)] = (module, version)
-  return tuple(found.values())
+    found.update(dict.fromkeys(modules))
+  return tuple(found)
 
 
 def check_live(root):

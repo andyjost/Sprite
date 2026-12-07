@@ -2,7 +2,6 @@
 import cytest # from ./lib; must be first
 import curry
 from curry import backends
-from curry.objects.handle import getHandle
 from curry.typecheck.goals import Goal
 from unittest import mock
 
@@ -51,11 +50,11 @@ class TestResults(cytest.TestCase):
       P.id
     self.assertEqual(curry.eval(curry.import_('Prelude').id(2)).one(), 2)
 
-  def test_retired_module_stales_held_applications(self):
+  def test_reset_stales_held_applications(self):
     module = curry.compile('f :: Int -> Int\nf x = x', name='ResultsRetired')
     old = module.f(1)
-    getHandle(module).unlink(cytest.raw.interp())
-    with self.assertRaisesRegex(curry.StaleError, 'reload.*build it again from ResultsRetired'):
+    curry.reset()
+    with self.assertRaisesRegex(curry.StaleError, 'reset.*build it again from ResultsRetired'):
       curry.eval(old)
 
   def test_bindings_beyond_tuple_limit_and_hash_order(self):
@@ -77,11 +76,13 @@ class TestResults(cytest.TestCase):
     answer = curry.solve(curry.parse('return (x =:= 1, "") where x free')).one()
     self.assertEqual(answer.value, (True, ''))
 
-  def test_module_version_survives_rebinding_the_wrapper(self):
+  def test_old_term_stays_stale_after_importing_same_name(self):
     module = curry.compile('f :: Int\nf = 1', name='ResultsVersion')
     old = module.f
-    setattr(module, '.version', object())
-    with self.assertRaisesRegex(curry.StaleError, 'reload.*build it again from ResultsVersion'):
+    curry.reset()
+    fresh = curry.compile('f :: Int\nf = 2', name='ResultsVersion')
+    self.assertEqual(curry.eval(fresh.f).one(), 2)
+    with self.assertRaisesRegex(curry.StaleError, 'reset.*build it again from ResultsVersion'):
       curry.eval(old)
 
   def test_lists_remain_values_when_they_hold_variables(self):

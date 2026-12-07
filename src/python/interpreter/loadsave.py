@@ -281,9 +281,8 @@ def _import_witness(interp, names):
     if name in witness:
       continue
     module = interp.modules.get(name)
-    version = getattr(module, '.version', None)
     generation = _findcurry.loaded_generation(name, interp)
-    witness[name] = (module, version, generation, getattr(module, '.session', None))
+    witness[name] = (module, generation, getattr(module, '.session', None))
     if module is not None:
       imports = (name for name, _ in generation.imports) if generation else \
           handle.getHandle(module).icurry.imports

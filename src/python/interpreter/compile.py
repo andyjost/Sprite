@@ -96,7 +96,7 @@ def compile_expression(
       , postmortem=interp.flags['postmortem']
       )
     # Keep the expression's native code alive after it leaves the registry.
-    # Transfer and reload filtering share the state lock. No native gate
+    # Transfer and reset share the state lock. No native gate
     # is acquired under that lock: import receipt capture can await transfer.
     _retain_expression(interp, moduleobj, currypath)
     return getattr(moduleobj, '.symbols')[COMPILED_NAME], freevars, moduleobj

@@ -1,6 +1,7 @@
 '''The public module and session operations.'''
 
 from .. import config, exceptions
+from ..utility.filesys import absolute_path
 from ..objects import CurryPackage
 from ..objects.handle import getHandle
 from ..objects.terms import check_live, check_module, Term
@@ -42,6 +43,12 @@ def import_(interp, name, *, path=None):
   name = os.fspath(name)
   isfile = isfile or name.endswith(('.curry', '.lcurry')) or os.sep in name \
       or bool(os.altsep and os.altsep in name)
+  if isfile:
+    resolved = absolute_path(name)
+    if resolved != os.path.abspath(name):
+      # Resolve link/.. before text reads and cached-module comparisons too.
+      # Keep ordinary arguments unchanged, including their diagnostic text.
+      name = resolved
   if isfile and not name.endswith('.curry'):
     try:
       text = _source_text(name)
@@ -56,18 +63,17 @@ def import_(interp, name, *, path=None):
         break
     _findcurry.reject_library_shadow(modulename, name, interp)
     if modulename in interp.modules:
-      from .import_ import warn_edited, warn_other_file
+      from .import_ import warn_other_file
       module = interp.modules[modulename]
-      warn_edited(module)
       source = getattr(module, '.source_file', None)
       if source is None or os.path.realpath(source) != os.path.realpath(name):
         warn_other_file(module, name)
       return module
-    search = [os.path.dirname(os.path.abspath(name))] + list(
+    search = [os.path.dirname(absolute_path(name))] + list(
         interp.path if path is None else path)
     with interp._using_path(search):
       module = compile(interp, text, name=modulename)
-    setattr(module, '.source_file', os.path.abspath(name))
+    setattr(module, '.source_file', absolute_path(name))
     from .import_ import record_source
     record_source(module)
     return module
@@ -108,6 +114,9 @@ def wait(interp, module=None):
       tiered.wait(interp=interp)
     else:
       tiered.wait_for(module.__name__, interp=interp)
+  elif interp.flags['jit'] == 'hot' and getattr(interp, '_jit_backend', None) == 'llvm':
+    from ..backends.cxx import llvmjit
+    llvmjit.wait(interp._its, module)
 
 
 def reset(interp, **flags):
@@ -115,8 +124,8 @@ def reset(interp, **flags):
   _reset_imports()
 
 
-def _reset_session(interp, flags, *, _completed=None):
-  """The session part of reset, also used inside a failed reload's gate."""
+def _reset_session(interp, flags):
+  """The session part of reset, before Python import-hook cleanup."""
   settings = flagmod.get_default_flags() if flags else dict(interp.flags)
   if flags:
     settings['backend'] = interp.flags['backend']
@@ -124,8 +133,6 @@ def _reset_session(interp, flags, *, _completed=None):
   flagmod.check_flags(settings)
   interp._reset(flags=settings)
   interp._import_('Prelude')
-  if _completed is not None:
-    _completed[0] = interp._session
 
 
 def _reset_imports():
@@ -348,7 +355,7 @@ def _load_saved(interp, path):
 
 
 def _load_object(interp, path, _saved_payload=False):
-  path = os.path.abspath(os.fspath(path))
+  path = absolute_path(path)
   backend = interp.flags['backend']
   try:
     from ..toolchain import _findcurry

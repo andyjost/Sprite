@@ -13,10 +13,6 @@ def constructor_term(value):
   '''Read a constructor class as its unapplied term.'''
   if isinstance(value, _ConstructorMeta):
     check_module(value.symbol.module)
-    if value.symbol._version is not getattr(value.symbol.module, '.version'):
-      from ..exceptions import StaleError
-      raise StaleError('constructor %s was held before curry.reload(); build it again'
-          % value.symbol.fullname)
     return Term.from_symbol(value.symbol._info, value.symbol.module)
   return value
 
@@ -137,7 +133,7 @@ def _record_fields(module):
 
 
 def build_classes(interp, module):
-  '''Build once per module version, before the import returns.'''
+  '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
   if not getattr(module, '.types'):
     return

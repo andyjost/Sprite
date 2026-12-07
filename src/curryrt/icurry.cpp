@@ -34,6 +34,10 @@
 // same nodes, and the scheduler sees no difference between them.
 namespace curryrt
 {
+  // Private completion records: phase (queued, taken, complete), and a
+  // process-generation flag. Neither field owns a ticket or fork activity.
+  using HotCompletion = std::pair<std::atomic<unsigned>, std::shared_ptr<std::atomic<bool>>>;
+  using HotSnapshot = std::vector<std::pair<std::uintptr_t, std::shared_ptr<HotCompletion>>>;
   namespace
   {
     // Every bytecode lives as long as the process, like the info tables of
@@ -143,6 +147,34 @@ namespace curryrt
   {
     std::mutex * g_hot_mutex = new std::mutex;
     auto * g_hot = new std::vector<ICurryWork>;
+    enum { HOT_QUEUED, HOT_TAKEN, HOT_COMPLETE };
+    struct HotObservation
+    {
+      ICurryWork identity; // No activity: used only for owner/generation selection.
+      std::shared_ptr<HotCompletion> completion;
+    };
+    // The key is borrowed; the activity deleter completes the observation.
+    auto * g_hot_pending = new std::unordered_map<ForkWork const *, HotObservation>;
+    auto g_hot_process = std::make_shared<std::atomic<bool>>(true);
+    size_t g_hot_prune_at = 64;
+
+    void prune_hot_pending()
+    {
+      for(auto it = g_hot_pending->begin(); it != g_hot_pending->end(); )
+        if(it->second.completion->first.load() == HOT_COMPLETE)
+          it = g_hot_pending->erase(it);
+        else
+          ++it;
+      // Amortize admission scans, including when no worker or waiter runs.
+      g_hot_prune_at = std::max(size_t(64), 2 * g_hot_pending->size());
+    }
+
+    void complete_hot(ICurryWork const & work)
+    {
+      auto found = g_hot_pending->find(work.activity.get());
+      if(found != g_hot_pending->end())
+        found->second.completion->first.store(HOT_COMPLETE);
+    }
   }
 
   ICurryWork icurry_work(InfoTable * info)
@@ -161,13 +193,61 @@ namespace curryrt
     std::vector<ICurryWork> hot;
     std::lock_guard<std::mutex> lock(*g_hot_mutex);
     hot.swap(*g_hot);
+    for(auto const & work: hot)
+    {
+      auto found = g_hot_pending->find(work.activity.get());
+      if(found != g_hot_pending->end())
+        found->second.completion->first.store(HOT_TAKEN);
+    }
     return hot;
   }
 
   void icurry_finish_hot(std::vector<ICurryWork> const & hot)
   {
+    std::lock_guard<std::mutex> lock(*g_hot_mutex);
     for(auto const & work: hot)
+    {
+      complete_hot(work);
       if(work.activity) work.activity->finish();
+    }
+    prune_hot_pending();
+  }
+
+  // Publication completes the barrier, but the worker retains fork activity
+  // until its finally, exactly as before the barrier existed.
+  void icurry_complete_hot(std::vector<ICurryWork> const & hot)
+  {
+    std::lock_guard<std::mutex> lock(*g_hot_mutex);
+    for(auto const & work: hot) complete_hot(work);
+    prune_hot_pending();
+  }
+
+  // Private binding entry: snapshot without the heap or Python JIT locks.
+  HotSnapshot icurry_hot_snapshot(InterpreterState const & state)
+  {
+    HotSnapshot result;
+    std::lock_guard<std::mutex> lock(*g_hot_mutex);
+    prune_hot_pending();
+    for(auto const & entry: *g_hot_pending)
+    {
+      auto const & work = entry.second.identity;
+      if(work.owner == state.modules.storage && work.valid())
+        result.emplace_back(reinterpret_cast<std::uintptr_t>(work.info),
+            entry.second.completion);
+    }
+    return result;
+  }
+
+  bool icurry_hot_pending(HotSnapshot const & snapshot, bool include_queued)
+  {
+    for(auto const & entry: snapshot)
+    {
+      auto const & completion = *entry.second;
+      auto phase = completion.first.load();
+      if(completion.second->load() && (phase == HOT_TAKEN
+          || (include_queued && phase == HOT_QUEUED))) return true;
+    }
+    return false;
   }
 
   tag_type icurry_step(RuntimeState * rts, Configuration * C)
@@ -184,8 +264,17 @@ namespace curryrt
         if(!cxx_hot(_0->info) && rts->istate.llvm_hot)
         {
           auto work = icurry_work(const_cast<InfoTable *>(_0->info));
-          work.activity = std::make_shared<ForkWork>();
+          auto completion = std::make_shared<HotCompletion>(HOT_QUEUED, g_hot_process);
+          work.activity = std::shared_ptr<ForkWork>(new ForkWork,
+              [completion](ForkWork * activity) {
+                completion->first.store(HOT_COMPLETE);
+                delete activity;
+              });
           std::lock_guard<std::mutex> lock(*g_hot_mutex);
+          if(g_hot_pending->size() >= g_hot_prune_at) prune_hot_pending();
+          g_hot_pending->insert_or_assign(work.activity.get(), HotObservation{
+              ICurryWork{work.info, work.bytecode, work.owner, work.generation, {}},
+              completion});
           g_hot->push_back(std::move(work));
         }
       }
@@ -536,7 +625,15 @@ namespace curryrt
     {
       std::lock_guard<std::mutex> lock(*g_hot_mutex);
       g_hot->erase(std::remove_if(g_hot->begin(), g_hot->end(),
-          [&](ICurryWork const & work) { return work.owner == owner; }), g_hot->end());
+          [&](ICurryWork const & work) {
+            if(work.owner != owner) return false;
+            work.activity->finish();
+            return true;
+          }), g_hot->end());
+      for(auto const & entry: *g_hot_pending)
+        if(entry.second.identity.owner == owner)
+          entry.second.completion->first.store(HOT_COMPLETE);
+      prune_hot_pending();
     }
     std::lock_guard<std::mutex> lock(*g_posted_mutex);
     g_posted->erase(std::remove_if(g_posted->begin(), g_posted->end(),
@@ -551,6 +648,12 @@ namespace curryrt
     g_jit_mutex = new std::mutex;
     g_posted_mutex = new std::mutex;
     g_hot = new std::vector<ICurryWork>;
+    // Abandon inherited observations without touching a container that another
+    // thread might have been changing at fork.
+    g_hot_process->store(false);
+    g_hot_process = std::make_shared<std::atomic<bool>>(true);
+    g_hot_pending = new std::unordered_map<ForkWork const *, HotObservation>;
+    g_hot_prune_at = 64;
     g_posted = new std::vector<std::pair<ICurryWork, stepfunc_type>>;
     g_icurry_posted.store(false);
   }

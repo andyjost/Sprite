@@ -51,19 +51,6 @@ class Handle(object):
     setattr(self.obj, '.source_mtime', value)
 
   @property
-  def warned_mtime(self):
-    '''
-    The modification time of the source file when the warning of an edited
-    source was last logged for this module object
-    (``interpreter.import_.warn_edited``), or None.
-    '''
-    return getattr(self.obj, '.warned_mtime', None)
-
-  @warned_mtime.setter
-  def warned_mtime(self, value):
-    setattr(self.obj, '.warned_mtime', value)
-
-  @property
   def is_package(self):
     return isinstance(self.obj, CurryPackage)
 
@@ -210,8 +197,6 @@ class Handle(object):
       return h.get_builtin_typename
 
   def unlink(self, interp, keep_package=False):
-    setattr(self.obj, '.retired', True)
-    setattr(self.obj, '.version', object())
     del interp.modules[self.fullname]
     interp.backend.module_unlinked(interp, self.obj)
     pkg = self.package(interp)
