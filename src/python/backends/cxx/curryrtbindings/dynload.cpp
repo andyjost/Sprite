@@ -2,6 +2,8 @@
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "curryrt/dynload.hpp"
+#include "curryrt/module.hpp"
+#include "curryrt/object_mapping.hpp"
 #include "curryrt/image.hpp"
 #include "curryrt/state/rts.hpp"
 #include "curryrt/platform.hpp"
@@ -41,6 +43,34 @@ namespace curryrt { namespace python
         throw std::runtime_error("cannot publish object: " + error);
     });
 
+    auto mapping_dict = [](ObjectMapping const & entry) {
+      py::dict out;
+      out["name"] = entry.name;
+      out["requested_path"] = entry.requested_path;
+      out["load_path"] = entry.load_path;
+      out["size"] = entry.size;
+      out["sha256"] = entry.sha256;
+      out["identity"] = entry.identity;
+      out["device"] = entry.device;
+      out["inode"] = entry.inode;
+      out["state"] = entry.state;
+      out["failure"] = entry.failure;
+      out["first"] = entry.first;
+      out["handle"] = reinterpret_cast<uintptr_t>(entry.handle);
+      out["digest_seconds"] = entry.digest_seconds;
+      return out;
+    };
+    mod.def("object_mappings", [mapping_dict](std::string const & name) {
+      py::list out;
+      for(auto const & entry: object_mappings(name)) out.append(mapping_dict(entry));
+      return out;
+    }, py::arg("name") = "", curryrt::python::heap_access{});
+    mod.def("first_object_matches", &first_object_matches,
+        curryrt::python::heap_access{});
+    mod.def("object_file_digest", [mapping_dict](std::string const & path) {
+      return mapping_dict(object_file_digest(path));
+    }, curryrt::python::heap_access{});
+
     // The registry entry shared by every library loaded under one module name.
     py::class_<SharedCurryModuleInfo>(mod, "SharedCurryModuleInfo")
       .def_readonly("fullname"  , &SharedCurryModuleInfo::fullname, curryrt::python::heap_access{})
@@ -48,9 +78,13 @@ namespace curryrt { namespace python
       ;
 
     py::class_<SharedCurryModule, std::shared_ptr<SharedCurryModule>>(mod, "SharedCurryModule")
-      .def(py::init<std::string const &>(), curryrt::python::heap_access{})
-      .def(py::init([](std::string const & filename, InterpreterState & state)
-        { return std::make_shared<SharedCurryModule>(filename, state.modules); }),
+      .def(py::init([](std::string const & filename, std::string const & name)
+        { return std::make_shared<SharedCurryModule>(filename, process_registry(), name); }),
+        py::arg("filename"), py::arg("name") = "", curryrt::python::heap_access{})
+      .def(py::init([](std::string const & filename, InterpreterState & state,
+                      std::string const & name)
+        { return std::make_shared<SharedCurryModule>(filename, state.modules, name); }),
+        py::arg("filename"), py::arg("state"), py::arg("name") = "",
         curryrt::python::heap_access{})
 			.def_property_readonly("bom", &SharedCurryModule::bom, reference_internal, curryrt::python::heap_access{})
 			.def_property_readonly("info", &SharedCurryModule::info, reference_internal, curryrt::python::heap_access{})

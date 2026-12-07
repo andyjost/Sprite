@@ -1,3 +1,4 @@
+#include "curryrt/object_mapping.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -434,9 +435,12 @@ namespace curryrt
     // POSIX dlopen caches pathname strings even after atomic replacement.
     // A distinct spelling opens the canonical inode without a link or copy.
     void * open_object(
-        std::string const & sofile, std::string & loadpath, std::string * error
+        std::string const & sofile, std::string & loadpath, std::string * error,
+        std::string const & name
       )
     {
+      try { mapping_preflight(name); }
+      catch(std::exception const & e) { *error=e.what(); return nullptr; }
       loadpath = sofile;
 #if defined(_WIN32)
       if(platform::loaded(sofile))
@@ -462,13 +466,12 @@ namespace curryrt
       // follows (SharedCurryModule), may give kept tables steps that point
       // into it.  The handle is never closed on a failure after this
       // point, so the object stays mapped.
-      std::string msg;
-      void * raw = platform::load(loadpath, &msg);
-      if(!raw)
+      try { return mapping_open(sofile, loadpath, name); }
+      catch(std::exception const & e)
       {
-        *error = "cannot load the object: " + msg;
+        *error = "cannot load the object: " + std::string(e.what());
+        return nullptr;
       }
-      return raw;
     }
 
     // Use the same module lock as the Python product writers.
@@ -633,7 +636,10 @@ namespace curryrt
     {
       auto module = Module::find(registry, imp.module);
       if(module && module->shlib())
+      {
+        mapping_check(module->shlib()->handle());
         return true;
+      }
       if(!file_exists(imp.sofile))
         return true;
       if(!imp.icurryfile.empty()
@@ -648,7 +654,7 @@ namespace curryrt
         );
       std::string loadpath;
       Publication publication(module);
-      void * raw = open_object(path, loadpath, &result.error);
+      void * raw = open_object(path, loadpath, &result.error, imp.module);
       publication.mapped = raw != nullptr;
       if(!raw)
       {
@@ -660,15 +666,16 @@ namespace curryrt
       {
         if(module)
         {
-          auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, registry);
+          auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, registry, imp.module);
           module->adopt(shlib, {});
-          platform::unload(raw, nullptr);
         }
+        mapping_bound(raw);
         result.mapped.push_back(imp.module);
         ok = true;
       }
       catch(std::exception const & e)
       {
+        mapping_failed(raw, e.what());
         result.error = "the import " + imp.module + ": " + e.what();
       }
       return ok;
@@ -767,23 +774,24 @@ namespace curryrt
           }
           return result;
         }
-      // The load; see tiered.hpp.  On success the library owns the object
-      // and the handle is released.
+      // The load; see tiered.hpp. The process record owns the reference;
+      // the library and the adoption borrow its handle.
       std::string loadpath;
       Publication publication(module);
-      void * raw = open_object(path, loadpath, &result.error);
+      void * raw = open_object(path, loadpath, &result.error, job.module);
       publication.mapped = raw != nullptr;
       if(!raw)
         return result;
       try
       {
-        auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, job.registry);
+        auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, job.registry, job.module);
         result.swapped = module->adopt(shlib, steps);
         result.ok = true;
-        platform::unload(raw, nullptr);
+        mapping_bound(raw);
       }
       catch(std::exception const & e)
       {
+        mapping_failed(raw, e.what());
         result.error = e.what();
       }
       return result;
@@ -882,6 +890,12 @@ namespace curryrt
       {
         result = apply(done, in_evaluation);
       }
+      catch(DynloadError const & e)
+      {
+        result.registry_id = done.job.registry.storage->id;
+        result.module = done.job.module;
+        result.error = e.what();
+      }
       catch(...)
       {
         result.registry_id = done.job.registry.storage->id;
@@ -910,6 +924,12 @@ namespace curryrt
     try
     {
       result = apply(done, in_evaluation);
+    }
+    catch(DynloadError const & e)
+    {
+      result.registry_id = done.job.registry.storage->id;
+      result.module = done.job.module;
+      result.error = e.what();
     }
     catch(...)
     {

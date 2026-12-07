@@ -51,6 +51,8 @@ namespace curryrt { namespace platform {
   // handle; false and ``error`` on failure.
   void * load(std::string const & path, std::string * error);
   bool loaded(std::string const & path);
+  // Query only, taking one owned loader reference if already mapped.
+  void * retain_loaded(std::string const & path);
   void * symbol(void * handle, char const * name);
   bool unload(void * handle, std::string * error);
 

@@ -1374,3 +1374,13 @@ changed, with three attempts at most; a second adoption under an already
 mapped name on Windows is refused and leaves the module interpreted. Tests
 cover mapped readers, live/dead generation collection and read-only products. Neither generations nor old private
 .tiered copies may appear in a staged library or Windows wheel.
+
+unit_first_mapping.py checks the native process record of Curry object
+mappings, including failure retention, replacement, thread serialization and
+idle fork inheritance. Scenarios that retain uncertain or replacement objects
+run in bounded child processes. Its mapping-table completeness check reads
+/proc/self/maps on Linux; other systems skip that check because this suite has
+no portable process mapping-table reader. The direct native and route scenarios
+select their required mode locally, so they also run in the all/off CI shards.
+The thread scenario uses the staged interpreter's GIL setting; the free-threaded
+CI shard exercises the same rendezvous without the GIL.

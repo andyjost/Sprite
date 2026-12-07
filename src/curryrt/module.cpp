@@ -1,3 +1,4 @@
+#include "curryrt/object_mapping.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -270,7 +271,9 @@ namespace curryrt
 
   void Module::link(std::shared_ptr<SharedCurryModule> const & shlib)
   {
-    if(shlib)
+    if(!shlib) return;
+    mapping_check(shlib->handle());
+    try
     {
       assert(shared());
       if(!impl->pinned)
@@ -314,7 +317,13 @@ namespace curryrt
         this->impl->symbols[info->name] = info;
       }
     }
+    catch(std::exception const & e)
+    {
+      mapping_failed(shlib->handle(), e.what());
+      throw;
+    }
   }
+
 
   // The tables made at run time are freed with the module, unless one of
   // its functions is interpreted (curryrt/icurry.hpp) or the materializer asked
@@ -413,6 +422,7 @@ namespace curryrt
     )
   {
     assert(shlib);
+    mapping_check(shlib->handle());
     size_t swapped = 0;
     for(auto const & step: steps)
     {

@@ -346,8 +346,36 @@ else:
           capture_output=True, text=True, env=dict(os.environ,
               SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off,jit:off'))
       self.assertEqual(child.returncode, 0, child.stderr)
-      with self.assertRaisesRegex(curry.LoadError, 'layout version 2'):
-        curryrt.SharedCurryModule(target)
+      # A rejected mapped object now quarantines its name for this process.
+      # Keep that mapping in a child, including on Windows where it pins the file.
+      script = """
+import curry, sys
+from curry.backends.cxx import curryrtbindings as rt
+name = 'System.Directory'
+try:
+  rt.SharedCurryModule(sys.argv[1], name=name)
+except curry.LoadError as error:
+  first_error = str(error)
+  assert 'layout version 2' in first_error, first_error
+else:
+  raise AssertionError('native loading accepted an old-format object')
+records = rt.object_mappings(name)
+assert len(records) == 1 and records[0]['state'] == 'uncertain', records
+assert records[0]['failure'] == first_error, records
+try:
+  rt.SharedCurryModule(sys.argv[1], name=name)
+except curry.LoadError as error:
+  message = str(error)
+  assert name in message and first_error in message, message
+  assert 'first load' in message and 'Start a new process' in message, message
+else:
+  raise AssertionError('native loading retried an uncertain mapping')
+assert rt.object_mappings(name) == records
+"""
+      child = self.run_child([sys.executable, '-c', script, target],
+          capture_output=True, text=True, env=dict(os.environ,
+              SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off,jit:off'))
+      self.assertEqual(child.returncode, 0, child.stderr)
 
   @unittest.skipUnless(sys.platform == 'win32', 'Windows pipe probe')
   def test_windows_pipe_probe_error(self):

@@ -341,7 +341,7 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
     shlib = owner.shlib
     tiered._refresh(name, interp)
   else:
-    shlib = curryrt.SharedCurryModule(sofile, interp._its)
+    shlib = curryrt.SharedCurryModule(sofile, interp._its, name or "")
     _ordinary_objects.setdefault(os.path.realpath(sofile), digest)
   # The runtime keeps one registry entry per module name for as long as a
   # library of that name is loaded, and a second library joins the entry of

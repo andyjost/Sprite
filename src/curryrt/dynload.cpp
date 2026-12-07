@@ -1,6 +1,8 @@
 #include <cassert>
 #include <filesystem>
 #include "curryrt/dynload.hpp"
+#include "curryrt/object_mapping.hpp"
+#include "curryrt/evaluation.hpp"
 #include "curryrt/exceptions.hpp"
 #include "curryrt/module.hpp"
 #include "curryrt/platform.hpp"
@@ -250,37 +252,55 @@ namespace curryrt
 
   SharedLib::~SharedLib()
   {
+    if(this->_recorded || !this->_handle) return;
     std::string error;
     if(!platform::unload(this->_handle, &error))
       std::cerr << error << std::endl;
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename)
-    : SharedLib(sofilename), _info()
+    : SharedLib(), _info()
   {
-    this->init(false, process_registry());
+    open(sofilename, sofilename, false, process_registry(), "");
   }
 
   SharedCurryModule::SharedCurryModule(
-      std::string const & sofilename, std::string const & loadpath
-    )
-    : SharedLib(sofilename, loadpath), _info()
+      std::string const & sofilename, std::string const & loadpath)
+    : SharedLib(), _info()
   {
-    this->init(true, process_registry());
+    open(sofilename, loadpath, true, process_registry(), "");
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename,
-      ModuleRegistry const & references)
-    : SharedLib(sofilename), _info()
+      ModuleRegistry const & references, std::string const & name)
+    : SharedLib(), _info()
   {
-    this->init(false, references);
+    open(sofilename, sofilename, false, references, name);
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename,
-      std::string const & loadpath, ModuleRegistry const & references)
-    : SharedLib(sofilename, loadpath), _info()
+      std::string const & loadpath, ModuleRegistry const & references,
+      std::string const & name)
+    : SharedLib(), _info()
   {
-    this->init(true, references);
+    open(sofilename, loadpath, true, references, name);
+  }
+
+  void SharedCurryModule::open(std::string const & sofilename,
+      std::string const & loadpath, bool fresh, ModuleRegistry const & references,
+      std::string const & name)
+  {
+    HeapScope heap;
+    _sofilename = sofilename;
+    _recorded = true;
+    _handle = mapping_open(sofilename, loadpath, name);
+    try
+    {
+      init(fresh, references);
+      mapping_bound(_handle);
+    }
+    catch(std::exception const & e) { mapping_failed(_handle, e.what()); throw; }
+    catch(...) { mapping_failed(_handle, "unknown failure during binding or initialization"); throw; }
   }
 
   // A mapped generation retains the slots chosen at its first load.

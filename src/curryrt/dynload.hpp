@@ -62,6 +62,7 @@ namespace curryrt
 
   struct SharedLib
   {
+    SharedLib() : _handle(nullptr), _recorded(false) {}
     SharedLib(std::string const & sofilename);
     // Opens the file ``loadpath`` and records ``sofilename`` as the name of
     // the library.  Tiered execution loads a file written over the path of
@@ -80,6 +81,7 @@ namespace curryrt
   public:
     void * _handle;
     std::string _sofilename;
+    bool _recorded = false;
   };
 
   // A loaded module.  The constructor opens the library, finds its record
@@ -120,15 +122,18 @@ namespace curryrt
     SharedCurryModule(
         std::string const & sofilename, std::string const & loadpath
       );
-    SharedCurryModule(std::string const & sofilename, ModuleRegistry const &);
+    SharedCurryModule(std::string const & sofilename, ModuleRegistry const &,
+                      std::string const & name = "");
     SharedCurryModule(std::string const & sofilename, std::string const & loadpath,
-                      ModuleRegistry const &);
+                      ModuleRegistry const &, std::string const & name = "");
     SharedCurryModuleInfo const * info() const;
     ModuleBOM const * bom() const;
 
     static SharedCurryModuleInfo const * find(char const * module_fullname);
     static InfoTable const * symbol(char const * module_fullname, char const * symbolname);
   private:
+    void open(std::string const &, std::string const &, bool,
+              ModuleRegistry const &, std::string const &);
     void init(bool fresh, ModuleRegistry const &);
     std::shared_ptr<SharedCurryModuleInfo const> _info;
   };

@@ -167,6 +167,12 @@ namespace curryrt { namespace platform {
     return module;
   }
 
+  void * retain_loaded(std::string const & path)
+  {
+    HMODULE module = nullptr;
+    return GetModuleHandleExW(0, widen(path).c_str(), &module) ? module : nullptr;
+  }
+
   bool loaded(std::string const & path)
   {
     HMODULE module = nullptr;
@@ -323,6 +329,11 @@ namespace curryrt { namespace platform {
       *error = msg ? msg : "unknown error";
     }
     return handle;
+  }
+
+  void * retain_loaded(std::string const & path)
+  {
+    return dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD);
   }
 
   bool loaded(std::string const & path)
