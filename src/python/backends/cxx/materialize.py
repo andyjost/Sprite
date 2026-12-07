@@ -426,7 +426,7 @@ def first_use(info):
   except (KeyboardInterrupt, SystemExit):
     raise
   except BaseException as exc:
-    if getattr(exc, '_first_mapping_refusal', False):
+    if curryrt._curryrtbindings._is_mapping_refusal(exc):
       raise
     logger.warning(
         'cannot compile module %r on its first use: %s', entry.name, exc

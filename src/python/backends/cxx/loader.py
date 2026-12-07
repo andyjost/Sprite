@@ -10,8 +10,6 @@ from ...utility.procfork import work as fork_work
 import hashlib, logging, os, sys
 
 logger = logging.getLogger(__name__)
-_objects = {}
-_ordinary_objects = {} # real path -> digest of the first ordinary open
 
 __all__ = ['load_module', 'needed_modules', 'read_dynamic', 'source_file']
 
@@ -113,18 +111,6 @@ def source_file(record, sofile):
     return os.path.normpath(os.path.join(os.path.dirname(sofile), record))
   return config.installed_path(record)
 
-def _refuse_other_file(name, registered, sofile):
-  '''
-  Raises LoadError when ``registered``, the file of the library loaded
-  under the module name, is not ``sofile``: the runtime keeps one library per
-  module name for as long as one is loaded.
-  '''
-  if os.path.realpath(registered) != os.path.realpath(sofile):
-    raise exceptions.LoadError(
-        'cannot load module %r from %r: it is already loaded from %r'
-      % (name, sofile, registered)
-      )
-
 def _wait_pending(interp, name, sofile):
   '''
   The checks that precede the open of the object of module ``name``.
@@ -159,12 +145,6 @@ def _wait_pending(interp, name, sofile):
           'interrupts the wait)', name, sofile, WAIT_NOTICE_SECONDS
         )
       tiered.wait_for(name, interp=interp)
-def _check_before_open(interp, name, sofile, from_plan=False):
-  _wait_pending(interp, name, sofile)
-  registered = curryrt.SharedCurryModule.find_sofilename(name)
-  if registered is not None:
-    _refuse_other_file(name, registered, sofile)
-
 def _program_path(interp, sofile):
   '''
   The search path of the imports of the object ``sofile``: the directory
@@ -193,7 +173,12 @@ def load_module(interp, sofile, from_plan=False, fresh=False, _saved_payload=Fal
         raise exceptions.LoadError(
             'cannot load %r: dependencies changed repeatedly: %s' % (sofile, error)) from error
       continue
-    except (OSError, exceptions.LoadError):
+    except (OSError, exceptions.LoadError) as error:
+      if curryrt._curryrtbindings._is_mapping_refusal(error):
+        if from_plan and interp.flags['interpret'] == 'new':
+          name, _ = _dynamic_names(sofile)
+          return _image_fallback(interp, sofile, name, str(error))
+        raise
       if attempt == 2 or before == Cpp2So.product_snapshot(sofile):
         raise
       continue # a producer changed the object during a failed open
@@ -272,6 +257,14 @@ def _prepare_module(interp, sofile, from_plan, fresh, _saved_payload, session):
   return _open_module(interp, sofile, name, from_plan, fresh, before,
       _saved_payload, session, witness, needed)
 
+def _image_fallback(interp, sofile, name, error):
+  from . import image, tiered
+  tiered.warn_mapped_name(name, error, interp)
+  imodule = image.load(interp, _filenames.icurryfilename(sofile),
+                       _program_path(interp, sofile))
+  return interp._import_(imodule)
+
+
 @native_metadata
 def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
                  session, witness, needed=()):
@@ -290,6 +283,8 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
   for modulename in needed:
     module = interp.modules[modulename]
     if getHandle(module).sofilename is None:
+      if from_plan and interp.flags['interpret'] == 'new':
+        return _image_fallback(interp, sofile, name, '')
       raise exceptions.LoadError(
           'cannot load %r: its import %s runs without a compiled object'
         % (sofile, modulename)
@@ -298,58 +293,33 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
     return None
   if name is not None and not _saved_payload:
     _findcurry.reject_library_shadow(name, sofile, interp)
-  previous = None if name is None else curryrt.SharedCurryModule.find_sofilename(name)
   module = interp.modules.get(name)
   if isinstance(module, CurryPackage):
-    module = None # a namespace has no interpreted module to replace
+    module = None
   _findcurry.verify_loaded_product(sofile)
   with open(sofile, 'rb') as stream:
-    digest = hashlib.sha256(stream.read()).hexdigest()
-  loaded = _objects.get(name)
-  unchanged = loaded is not None and os.path.realpath(loaded[0]) == os.path.realpath(sofile) \
-      and loaded[1] == digest
-  if unchanged and _ordinary_objects.get(os.path.realpath(sofile), digest) != digest:
-    unchanged = False
-  replace = previous is not None and module is None \
-      and (from_plan or fresh) and not unchanged
-  if name is not None and not replace:
-    registered = curryrt.SharedCurryModule.find_sofilename(name)
-    if registered is not None:
-      _refuse_other_file(name, registered, sofile)
-  registered = curryrt.SharedCurryModule.find_sofilename(name) if name else None
-  adopt = replace or (tiered.has_binding(name, interp) and registered is None) or (
-      module is not None and getHandle(module).sofilename is None
-    )
-  steps = tiered.prepare_adoption(interp, name) if adopt else []
-  # A mapped library can outlive its runtime module.  Give the binder an
-  # owner on a later load too, so it takes back the kept tables and
-  # restores their compiled steps before the cached bill of materials is
-  # imported.  Keep the owner alive through that import (#177).
-  owner = curryrt.Module.find_or_create(interp._its, name, compiled=not adopt, runtime_tables=adopt) \
-      if name is not None else None
-  if adopt:
-    result = curryrt.tiered_adopt(interp._its, name, sofile, steps)
-    if not result['ok']:
-      if (result['error'].startswith('the object is mapped under this name')
-          and interp.flags['interpret'] != 'off'):
-        from . import image
-        tiered.warn_mapped_name(name, result['error'])
-        imodule = image.load(interp, _filenames.icurryfilename(sofile),
-                             _program_path(interp, sofile))
-        return interp._import_(imodule)
-      raise exceptions.LoadError('cannot load %r: %s' % (sofile, result['error']))
-    shlib = owner.shlib
-    tiered._refresh(name, interp)
-  else:
-    shlib = curryrt.SharedCurryModule(sofile, interp._its, name or "")
-    _ordinary_objects.setdefault(os.path.realpath(sofile), digest)
-  # The runtime keeps one registry entry per module name for as long as a
-  # library of that name is loaded, and a second library joins the entry of
-  # the first.  _check_before_open refused such a file before the open; this
-  # is the backstop for an object without the SONAME of its module, whose
-  # name is known only now.
-  _refuse_other_file(shlib.info.fullname, shlib.info.sofilename, sofile)
-  _objects[name] = sofile, digest
+    identity = os.fstat(stream.fileno())
+    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+  native = curryrt._curryrtbindings
+  with native._ObjectEvidence(digest, identity.st_dev, identity.st_ino,
+                              identity.st_size, identity.st_mtime_ns):
+    if name is not None:
+      native._mapping_require(name, sofile)
+    registered = curryrt.SharedCurryModule.find_sofilename(name) if name else None
+    adopt = (tiered.has_binding(name, interp) and registered is None) or (
+        module is not None and getHandle(module).sofilename is None)
+    steps = tiered.prepare_adoption(interp, name) if adopt else []
+    owner = curryrt.Module.find_or_create(interp._its, name,
+        compiled=not adopt, runtime_tables=adopt) if name is not None else None
+    if adopt:
+      result = curryrt.tiered_adopt(interp._its, name, sofile, steps)
+      if not result['ok']:
+        native._mapping_rethrow_refusal(result['error'])
+        raise exceptions.LoadError('cannot load %r: %s' % (sofile, result['error']))
+      shlib = owner.shlib
+      tiered._refresh(name, interp)
+    else:
+      shlib = curryrt.SharedCurryModule(sofile, interp._its, name or "")
   bom = shlib.bom
   # The metadata of the record carries the keys of the optimizer passes that
   # ran on the module, so no pass runs again on a module without bodies

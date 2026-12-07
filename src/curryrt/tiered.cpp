@@ -432,44 +432,15 @@ namespace curryrt
       g_icurry_posted.store(true, std::memory_order_release);
     }
 
-    // POSIX dlopen caches pathname strings even after atomic replacement.
-    // A distinct spelling opens the canonical inode without a link or copy.
     void * open_object(
         std::string const & sofile, std::string & loadpath, std::string * error,
-        std::string const & name
-      )
+        std::string const & name)
     {
-      mapping_preflight(name);
-      loadpath = sofile;
-#if defined(_WIN32)
-      if(platform::loaded(sofile))
-      {
-        *error = "the object is mapped under this name in this process; "
-                 "the new object loads in the next process";
-        return nullptr;
-      }
-#else
-      if(platform::loaded(sofile))
-      {
-        static std::atomic<unsigned long long> generation{0};
-        auto file = std::filesystem::absolute(std::filesystem::u8path(sofile));
-        std::string alias = file.parent_path().u8string() + "/";
-        // Encode the counter in separator runs between dot components.
-        // The spelling grows logarithmically, rather than one dot per load.
-        for(auto n = ++generation; n; n >>= 1)
-          alias += (n & 1) ? ".//" : "./";
-        loadpath = alias + file.filename().u8string();
-      }
-#endif
-      // The first dlopen maps the object; the binding of its load, which
-      // follows (SharedCurryModule), may give kept tables steps that point
-      // into it.  The handle is never closed on a failure after this
-      // point, so the object stays mapped.
+      loadpath=sofile;
       bool os_failed=false;
       try
       {
         auto handle=mapping_open(sofile, loadpath, name, &os_failed);
-        mapping_pin(handle);
         return handle;
       }
       catch(MappingRefusal const &) { throw; }
@@ -640,6 +611,7 @@ namespace curryrt
     // with the error of ``result`` set.
     bool map_import(ModuleRegistry const & registry, TieredJob::Import const & imp, TieredResult & result)
     {
+      if(file_exists(imp.sofile)) mapping_require(imp.module, imp.sofile);
       auto module = Module::find(registry, imp.module);
       if(module && module->shlib())
       {
@@ -679,7 +651,7 @@ namespace curryrt
         result.mapped.push_back(imp.module);
         ok = true;
       }
-      catch(MappingRefusal const &) { throw; }
+      catch(MappingRefusal const &) { publication.mapped=false; throw; }
       catch(std::exception const & e)
       {
         mapping_failed(raw, e.what());
@@ -757,6 +729,7 @@ namespace curryrt
         result.error = TIERED_EDITED;
         return result;
       }
+      mapping_require(job.module,path);
       // The objects of the imports first; see tiered.hpp.
       for(auto const & imp: job.imports)
         if(!map_import(job.registry, imp, result))
@@ -796,6 +769,7 @@ namespace curryrt
         result.ok = true;
         mapping_bound(raw);
       }
+      catch(MappingRefusal const &) { publication.mapped=false; throw; }
       catch(std::exception const & e)
       {
         mapping_failed(raw, e.what());
@@ -835,6 +809,15 @@ namespace curryrt
 
   void tiered_submit(TieredJob job)
   {
+    // A hot job can be armed before another caller takes its name. Do
+    // not start a compiler for a promotion that cannot be adopted.
+    try { mapping_require(job.module, ""); }
+    catch(MappingRefusal const & error)
+    {
+      std::lock_guard<std::mutex> lock(shared().mutex);
+      fail_job(std::move(job),error.what());
+      return;
+    }
     std::lock_guard<std::mutex> lock(shared().mutex);
     std::string error;
     if(!start_worker(&error))
@@ -858,24 +841,17 @@ namespace curryrt
 
   bool cxx_hot(InfoTable const * info)
   {
-    std::lock_guard<std::mutex> lock(shared().mutex);
-    auto module = shared().hot_modules.find(info);
-    if(module == shared().hot_modules.end())
-      return false;
-    auto job = shared().hot_jobs.find(module->second);
-    if(job == shared().hot_jobs.end())
-      return true;
-    TieredJob taken = std::move(job->second);
-    shared().hot_jobs.erase(job);
-    std::string error;
-    if(!start_worker(&error))
+    TieredJob taken;
     {
-      fail_job(std::move(taken), std::move(error));
-      return true;
+      std::lock_guard<std::mutex> lock(shared().mutex);
+      auto module=shared().hot_modules.find(info);
+      if(module==shared().hot_modules.end()) return false;
+      auto job=shared().hot_jobs.find(module->second);
+      if(job==shared().hot_jobs.end()) return true;
+      taken=std::move(job->second);
+      shared().hot_jobs.erase(job);
     }
-    fork_work_begin();
-    shared().queue.push_back(std::move(taken));
-    shared().work_cv.notify_one();
+    tiered_submit(std::move(taken));
     return true;
   }
 

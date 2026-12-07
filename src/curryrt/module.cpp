@@ -272,8 +272,7 @@ namespace curryrt
   void Module::link(std::shared_ptr<SharedCurryModule> const & shlib)
   {
     if(!shlib) return;
-    mapping_check(shlib->handle());
-    mapping_pin(shlib->handle());
+    shlib->check_owner(this);
     try
     {
       assert(shared());
@@ -288,12 +287,7 @@ namespace curryrt
         // entry: nothing changes.
         if(this->impl->shlib == shlib || this->impl->shlib->bom() == shlib->bom())
           return;
-        // A second library of the module: the object of a later compile,
-        // loaded over the tables of the first (the compile on first use of
-        // a module whose object was loaded before, say).  The tables may
-        // hold steps of either, so the first stays mapped for the life of
-        // the process, and the module names the newest.
-        g_kept_libraries.push_back(this->impl->shlib);
+        mapping_conflict(name);
       }
       this->impl->shlib = shlib;
       for(auto && typedef_: shlib->info()->bom->types)
@@ -423,8 +417,7 @@ namespace curryrt
     )
   {
     assert(shlib);
-    mapping_check(shlib->handle());
-    mapping_pin(shlib->handle());
+    shlib->check_owner(this);
     try
     {
       size_t swapped = 0;

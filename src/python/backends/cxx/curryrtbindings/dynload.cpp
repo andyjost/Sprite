@@ -53,6 +53,8 @@ namespace curryrt { namespace python
       out["identity"] = entry.identity;
       out["device"] = entry.device;
       out["inode"] = entry.inode;
+      out["mtime_ns"] = entry.mtime_ns;
+      out["digest_supplied"] = entry.digest_supplied;
       out["state"] = entry.state;
       out["failure"] = entry.failure;
       out["first"] = entry.first;
@@ -68,6 +70,35 @@ namespace curryrt { namespace python
       out["open_seconds"] = entry.open_seconds;
       return out;
     };
+    mod.def("_mapping_require", &mapping_require, curryrt::python::heap_access{});
+    mod.def("_mapping_taken", &mapping_taken, curryrt::python::heap_access{});
+    mod.def("_mapping_conflict", &mapping_conflict, curryrt::python::heap_access{});
+    mod.def("_mapping_is_refusal", &mapping_is_refusal, curryrt::python::heap_access{});
+    struct Evidence
+    {
+      ObjectMapping facts;
+      std::unique_ptr<MappingEvidence> scope;
+    };
+    py::class_<Evidence>(mod,"_ObjectEvidence")
+      .def(py::init([](std::string digest, uint64_t device, uint64_t inode,
+                       uint64_t size, uint64_t mtime) {
+        auto value=std::make_unique<Evidence>();
+        value->facts.sha256=std::move(digest); value->facts.identity=true;
+        value->facts.device=device; value->facts.inode=inode;
+        value->facts.size=size; value->facts.mtime_ns=mtime;
+        return value;
+      }))
+      .def("__enter__", [](Evidence & value) { value.scope=std::make_unique<MappingEvidence>(value.facts); })
+      .def("__exit__", [](Evidence & value, py::object, py::object, py::object) { value.scope.reset(); });
+    struct Fault
+    {
+      std::string point;
+      std::unique_ptr<MappingTestFault> scope;
+    };
+    py::class_<Fault>(mod,"_MappingFault")
+      .def(py::init([](std::string point) { return Fault{std::move(point),nullptr}; }))
+      .def("__enter__", [](Fault & value) { value.scope=std::make_unique<MappingTestFault>(value.point); })
+      .def("__exit__", [](Fault & value, py::object, py::object, py::object) { value.scope.reset(); });
     mod.def("_mapping_inventory_error", &mapping_inventory_error, curryrt::python::heap_access{});
     mod.def("_mapping_rethrow_refusal", &mapping_rethrow_refusal, curryrt::python::heap_access{});
     mod.def("object_mappings", [mapping_dict](std::string const & name) {

@@ -1390,25 +1390,35 @@ opening or adopting compiled Curry objects, including compiler children,
 standalone ICurry, cache restoration, output copies and idle builds.
 unit_first_mapping.py checks the native process record of Curry object
 mappings: explicit opens, loader-discovered dependencies and foreign opens,
-post-open failures, first-use refusal and retry, release of the last unlinked
-native owner, replacement, thread serialization, idle fork inheritance, and
-a native query in a busy-fork child.
-Scenarios run in bounded child processes. Linux completeness walks the loader's
-image list and inspects each image's own _bom_, without filtering its suffix; the fixtures include a
-versioned dependency and a saved object with an unusual suffix. Other systems
-skip that completeness reader because it uses dl_iterate_phdr and dladdr.
-ELF dependency and ordering fixtures are Linux-only; fork and replacement
-fixtures carry their POSIX marks.
-The adoption fault is armed explicitly and fires after step changes, before
-linking. A native rendezvous waits for the heap wait counter to prove that a
-second opener overlaps an opening entry. Python threads assert and print their
-GIL mode; the free-threaded CI shard runs the same scenario without the GIL.
-Direct-native and route scenarios select the mode they need locally and also
-run in the all/off CI shards. The record's found_mapped and
-evidence_after_mapping markers describe loader-discovered evidence; released
-entries have no retained handle. Neither marker certifies the mapped bytes. An
-unnamed parent and a discovered dependency with the same name also check
-insertion order after late naming.
-An already mapped foreign target keeps its discovery markers for an absolute
-request, a relative POSIX request, and a bare Windows name with two loaded DLLs
-sharing that basename. The Windows loader flags remain those of the baseline.
+post-open failures, first-use refusal and retry, process-lifetime retention,
+thread serialization, idle fork inheritance, and busy-fork query rejection.
+unit_one_object.py checks byte-identical reuse at another path, conflicting
+source images and explicit loads, A/B/A reuse, digest identity hand-over,
+late adoption refusal, and notices keyed by session and module name.
+Scenarios run in bounded child processes. Linux completeness walks the loader
+image list without filtering suffixes; other platforms skip this independent
+reader because it uses dl_iterate_phdr and dladdr. Dependency and bare-name
+fixtures have Linux, macOS, and Windows implementations. The surviving
+rollback fixtures use ELF NODELETE, dyld RTLD_NODELETE, and a Windows dependency
+that pins itself before its consumer refuses DLL initialization; each has its
+platform mark. A macOS-only
+fixture checks local visibility; a Windows-only fixture checks forwarded
+exports; the foreign indirect-function fixture requires ELF on Linux.
+Scoped faults cover temporary retention, insertion, attachment, and adoption.
+Each scope disarms on every exit. A native rendezvous observes the heap wait
+counter to establish overlap without a sleep. Thread tests print their GIL
+mode and also run in the free-threaded shard.
+The record keeps every Curry mapping for process life. Its states are opening,
+found, bound, and uncertain; there is no released state. Found mappings retain
+both origin markers on validation. File SHA-256 and identity describe the file
+read before opening, not certification against concurrent publication (#361).
+Python supplies its hashlib digest with device, inode, size, and nanosecond
+modification time. Native loading accepts it only for the same file identity.
+Inventory inspects the image file before resolving ordinary data exports;
+it rejects indirect functions and PE forwarding without resolving them.
+Seen image generations avoid repeated probes; unload notifications invalidate
+the observations. An unnamed caller without an inspectable module name is
+refused before opening. Equal bytes reuse the first mapping only with
+compatible table ownership. Changed or uncertain names use current images
+under interpret:new, with one notice per session; explicit and interpret:off
+loads raise LoadError. interpret:all continues to open no AOT object.

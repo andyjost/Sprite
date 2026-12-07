@@ -37,8 +37,8 @@ namespace
   // A mapped object's slots are initialized once, including on reopening.
   struct BoundObject
   {
-    std::weak_ptr<SharedCurryModuleInfo const> info;
-    std::weak_ptr<Module> owner;
+    std::shared_ptr<SharedCurryModuleInfo const> info;
+    std::shared_ptr<Module> owner;
   };
   std::unordered_map<void *, BoundObject> bound_objects;
 
@@ -252,7 +252,7 @@ namespace curryrt
 
   SharedLib::~SharedLib()
   {
-    if(this->_recorded) { if(this->_handle) mapping_release(this->_handle); return; }
+    if(this->_recorded) return;
     if(!this->_handle) return;
     std::string error;
     if(!platform::unload(this->_handle, &error))
@@ -295,12 +295,12 @@ namespace curryrt
     _sofilename = sofilename;
     _recorded = true;
     _handle = mapping_open(sofilename, loadpath, name);
-    mapping_acquire(_handle);
     try
     {
       init(fresh, references);
       mapping_bound(_handle);
     }
+    catch(MappingRefusal const &) { throw; }
     catch(std::exception const & e) { mapping_failed(_handle, e.what()); throw; }
     catch(...) { mapping_failed(_handle, "unknown failure during binding or initialization"); throw; }
   }
@@ -309,12 +309,15 @@ namespace curryrt
   void SharedCurryModule::init(bool fresh, ModuleRegistry const & references)
   {
     auto & bound = bound_objects[this->handle()];
-    if(auto existing = bound.info.lock())
+    if(auto existing = bound.info)
     {
+      if(fresh)
+        if(auto requested=Module::find(references,existing->fullname))
+          if(bound.owner && bound.owner!=requested) mapping_conflict(existing->fullname);
       this->_info = existing;
       registry[existing->fullname] = existing;
       if(!fresh)
-        if(auto owner = bound.owner.lock())
+        if(auto owner = bound.owner)
           process_registry().storage->modules[existing->fullname] = owner;
       return;
     }
@@ -363,6 +366,14 @@ namespace curryrt
     }
     bound_objects[this->handle()] = {this->_info, binder.owner};
     assert(this->_info);
+  }
+
+  void SharedCurryModule::check_owner(Module const * requested) const
+  {
+    mapping_check(handle());
+    auto found=bound_objects.find(handle());
+    if(found!=bound_objects.end() && found->second.owner && found->second.owner.get()!=requested)
+      mapping_conflict(info()->fullname);
   }
 
   SharedCurryModuleInfo const * SharedCurryModule::info() const

@@ -218,12 +218,21 @@ def _warn_once(key, message, *args):
     logger.warning(message, *args)
     warnings.warn(message % args, CurryWarning, stacklevel=2)
 
-def warn_mapped_name(name, error):
-  _warn_once(
-      ('mapped', name)
-    , 'the compiled object of module %r was not adopted; the module stays '
-      'interpreted: %s', name, error
-    )
+def mapping_declined(interp, name):
+  return ('mapped', interp._session, name) in _state.warned
+
+
+def warn_mapped_name(name, error, interp=None):
+  if interp is None:
+    from ... import _interpreter_
+    interp = _interpreter_
+  reason = ('the first load of its compiled object in this process failed. '
+            'Start a new process to use the compiled object.'
+            if 'first load of its compiled object failed' in error else
+            'this process already mapped a different compiled object for that name. '
+            'Start a new process to use the current compiled object.')
+  _warn_once(('mapped', interp._session, name),
+      "Module '%s' is using its current image because %s", name, reason)
 
 def _environment(interp, currypath=None):
   '''
@@ -506,7 +515,8 @@ def module_loaded(interp, moduleobj, currypath):
     start = time.monotonic()
     wait(interp=interp)
     if getHandle(moduleobj).backend_handle.shlib is None:
-      if getattr(_state.records.get(_module_key(moduleobj)), 'dependency_mismatch', False):
+      if mapping_declined(interp, moduleobj.__name__) or getattr(
+          _state.records.get(_module_key(moduleobj)), 'dependency_mismatch', False):
         return False
       from ...exceptions import CompileError
       raise CompileError('cxx eager: module %s compile failed' % moduleobj.__name__)
@@ -597,6 +607,17 @@ def submit(interp, moduleobj, currypath, hot=False):
         'in the background, its object comes with the installation', name
       )
     return False
+  native = curryrt._curryrtbindings
+  if native._mapping_taken(name):
+    try:
+      native._mapping_require(name, '')
+    except Exception as error:
+      if not native._is_mapping_refusal(error):
+        raise
+      if interp.flags['interpret'] == 'off':
+        raise
+      warn_mapped_name(name, str(error), interp)
+      return False
   M = h.backend_handle
   steps = []
   for ifun in imodule.functions.values():
@@ -749,8 +770,8 @@ def poll(interp=None):
     _state.pending.pop(key, None)
     if not result['ok']:
       _state.modules.pop(key, None)
-      if hot and not result['error'].startswith(('the object is mapped under this name',
-          'the compiled dependency fingerprints')):
+      if hot and not curryrt._curryrtbindings._mapping_is_refusal(result['error']) \
+          and not result['error'].startswith('the compiled dependency fingerprints'):
         output = result['output'].strip()
         logger.info('cxx hot: module %s compile failed: %s', name,
             (output or result['error']).splitlines()[0])
@@ -777,9 +798,12 @@ def poll(interp=None):
       logger.info('module %s: skipping background adoption (%s)', name, result['error'])
     elif result['error'] == 'the module is no longer loaded':
       logger.info('module %s: background compile not applied (%s)', name, result['error'])
-    elif result['error'].startswith('the object is mapped under this name'):
+    elif curryrt._curryrtbindings._mapping_is_refusal(result['error']):
       logger.info('module %s: background compile not applied (%s)', name, result['error'])
-      warn_mapped_name(name, result['error'])
+      owner = record.module() if record is not None else None
+      target = getattr(owner, '.interp', interp)
+      if target is not None:
+        warn_mapped_name(name, result['error'], target)
     elif result['error'] == curryrt.TIERED_EDITED:
       logger.info('module %s: background compile not applied (%s)', name, result['error'])
       _warn_once(

@@ -341,12 +341,12 @@ namespace curryrt { namespace platform {
 
   void * retain_loaded(std::string const & path)
   {
-    return dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD);
+    return dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
   }
 
   bool loaded(std::string const & path)
   {
-    if(void * mapped = dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD))
+    if(void * mapped = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD))
     {
       dlclose(mapped);
       return true;
@@ -385,7 +385,8 @@ namespace curryrt { namespace platform {
     struct DyldImages
     {
       std::mutex mutex;
-      std::unordered_map<mach_header const *, std::string> paths;
+      std::unordered_map<mach_header const *, MappedImage> paths;
+      uint64_t next_generation=0;
     };
     DyldImages & dyld_images() { static auto * images=new DyldImages; return *images; }
     void dyld_added(mach_header const * header, intptr_t)
@@ -393,7 +394,7 @@ namespace curryrt { namespace platform {
       auto path=path_of_object_holding(header);
       auto & images=dyld_images();
       std::lock_guard<std::mutex> lock(images.mutex);
-      images.paths[header]=std::move(path);
+      images.paths[header]={std::move(path), reinterpret_cast<uintptr_t>(header), ++images.next_generation};
     }
     void dyld_removed(mach_header const * header, intptr_t)
     {
@@ -404,11 +405,32 @@ namespace curryrt { namespace platform {
   }
 #endif
 
-  std::vector<std::string> mapped_images(std::string * error)
+#if defined(_WIN32)
+  namespace
+  {
+    std::atomic<uint64_t> image_unloads{0};
+    void CALLBACK image_notification(ULONG reason, void const *, void *)
+    {
+      if(reason==2) ++image_unloads;
+    }
+  }
+#endif
+
+  std::vector<MappedImage> image_inventory(std::string * error)
   {
     if(error) error->clear();
-    std::vector<std::string> paths;
+    std::vector<MappedImage> paths;
 #if defined(_WIN32)
+    // The notification does no loader work and takes no runtime lock.
+    static bool notifications=[] {
+      using Register = LONG (WINAPI *)(ULONG, decltype(&image_notification), void *, void **);
+      auto reg=reinterpret_cast<Register>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
+      static void * cookie=nullptr;
+      return reg && reg(0,&image_notification,nullptr,&cookie)>=0;
+    }();
+    // Without notifications, invalidate the cache each time conservatively.
+    static uint64_t fallback_generation=0;
+    auto generation=notifications ? image_unloads.load() : ++fallback_generation;
     std::vector<HMODULE> modules(128);
     DWORD needed = 0;
     for(;;)
@@ -423,7 +445,7 @@ namespace curryrt { namespace platform {
       modules.resize(needed/sizeof(HMODULE));
     }
     for(size_t i=0; i<needed/sizeof(HMODULE); ++i)
-      paths.push_back(path_of_object_holding(modules[i]));
+      paths.push_back({path_of_object_holding(modules[i]), reinterpret_cast<uintptr_t>(modules[i]), generation});
 #elif defined(__APPLE__)
     // Iterating _dyld_image_count is not thread safe. Registration visits
     // existing images and callbacks maintain that same list under dyld.
@@ -444,10 +466,18 @@ namespace curryrt { namespace platform {
 #else
     dl_iterate_phdr([](dl_phdr_info * info, size_t, void * data) {
       if(info->dlpi_name && *info->dlpi_name)
-        static_cast<std::vector<std::string> *>(data)->emplace_back(info->dlpi_name);
+        static_cast<std::vector<MappedImage> *>(data)->push_back(
+            {info->dlpi_name, static_cast<uintptr_t>(info->dlpi_addr), info->dlpi_subs});
       return 0;
     }, &paths);
 #endif
+    return paths;
+  }
+
+  std::vector<std::string> mapped_images(std::string * error)
+  {
+    std::vector<std::string> paths;
+    for(auto const & image: image_inventory(error)) paths.push_back(image.path);
     return paths;
   }
 

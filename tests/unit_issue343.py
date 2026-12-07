@@ -86,7 +86,7 @@ assert getHandle(dep).sofilename is not None
 if action == 'saved':
   assert pathlib.Path(getHandle(dep).sofilename) == payload
 assert curry.eval(dep.revision).one() == 1
-mapped = loader._objects['Dep343']
+mapped = tuple(rt.object_mappings('Dep343')[0][key] for key in ('requested_path', 'sha256'))
 source.write_text(NEW, encoding='ascii')
 if action != 'unbuilt':
   build(saved=action == 'saved')
@@ -126,7 +126,7 @@ with warnings.catch_warnings(record=True) as notices:
     assert curry.eval(reader.chooseRead(current.make)).one() is True
   assert not notices, [str(notice.message) for notice in notices]
   if action in ('reset_then_off', 'consumer_after'):
-    assert loader._objects['Dep343'] == (
+    assert tuple(rt.object_mappings('Dep343')[0][key] for key in ('requested_path', 'sha256')) == (
         mapped[0], loader.hashlib.sha256(pathlib.Path(mapped[0]).read_bytes()).hexdigest())
 print('ok:', action, 'revision 2; compiled:', action != 'unbuilt', '; no warning')
 '''

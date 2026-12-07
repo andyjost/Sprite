@@ -15,6 +15,7 @@
 #include <vector>
 
 namespace py = pybind11;
+namespace curryrt { namespace python { bool is_mapping_refusal(py::handle); }}
 static auto constexpr reference = py::return_value_policy::reference;
 
 namespace
@@ -372,8 +373,7 @@ namespace
     catch(py::error_already_set & exc)
     {
       fork_check();
-      if(py::hasattr(exc.value(), "_first_mapping_refusal")
-          && py::cast<bool>(exc.value().attr("_first_mapping_refusal")))
+      if(curryrt::python::is_mapping_refusal(exc.value()))
         throw;
       if(exc.matches(PyExc_KeyboardInterrupt) || exc.matches(PyExc_SystemExit))
         throw;

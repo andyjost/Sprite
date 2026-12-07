@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,8 @@ namespace curryrt { namespace platform {
   // Query only, taking one owned loader reference if already mapped.
   void * retain_loaded(std::string const & path);
   // Snapshot of the loader image list; no loader references are transferred.
+  struct MappedImage { std::string path; uintptr_t address; uint64_t generation; };
+  std::vector<MappedImage> image_inventory(std::string * error = nullptr);
   std::vector<std::string> mapped_images(std::string * error = nullptr);
   std::string loaded_path(void * handle);
   void * symbol(void * handle, char const * name);
