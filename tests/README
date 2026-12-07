@@ -1374,3 +1374,17 @@ changed, with three attempts at most; a second adoption under an already
 mapped name on Windows is refused and leaves the module interpreted. Tests
 cover mapped readers, live/dead generation collection and read-only products. Neither generations nor old private
 .tiered copies may appear in a staged library or Windows wheel.
+
+unit_issue333.py records each compiler child launch before starting it and
+requires a matching completed probe record, including jobs, prepare and hot-tier
+children. Only processes entering the build tool leave role records; a Python
+front-end launcher and unrelated Python commands leave none. Destination tests
+pin single-target, output, batch, jobs, rewrite, standalone ICurry, mixed-input,
+prepare and stage forms, including per-module compilation counts and idle runs.
+It covers mixed source and ICurry batches in both orders, private installed imports, standalone body
+changes with equal or future object timestamps, failed dependency edges, the
+changed-product diagnostic, private regeneration, --cxx, --rewrite-flat --cxx,
+and the retained/removed products of --output --tidy. It also checks that
+explicit C++ builds read image imports without
+opening or adopting compiled Curry objects, including compiler children,
+standalone ICurry, cache restoration, output copies and idle builds.

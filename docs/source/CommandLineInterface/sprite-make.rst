@@ -57,6 +57,8 @@ installation uses ``tools/cxx``; a wheel uses ``CXX`` or ``g++`` on PATH::
     sprite-make --so Peano.curry
 
 The object is written to ``.curry/sprite-pakcs-<ver>/Peano.so`` beside its
-ABI stamp and loads whenever the module is imported. It is compiled again
-when the runtime, the compiler or an imported module changed. The product
+ABI stamp. An interpreter can load it when executing the module;
+An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
+module images during compilation. The object is
+compiled again when the runtime, the compiler or an imported module changed. The product
 cache keeps a copy (``SPRITE_PRODUCT_CACHE``, :doc:`/DevelopmentVariables`).

@@ -5,6 +5,9 @@ Release Notes
 Unreleased
 ==========
 
+An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
+the modules it imports from their images and does not load their compiled objects. A batch on Windows completes in one run (#333).
+
 ``curry.save`` publishes the object and its record of imports as whole files.
 A save over a file that the process has loaded no longer changes the loaded
 object (#357). Saving requires write permission in the destination directory,

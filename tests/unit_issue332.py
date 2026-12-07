@@ -61,6 +61,13 @@ class TestRouteRefresh(cytest.TestCase):
         os.environ['SPRITE_PRODUCT_CACHE'] = ''
         from curry.toolchain import _frontend
         _frontend.ROUTE_VERSION += OFFSET
+        from curry.backends.cxx import curryrtbindings as rt
+        original = rt.SharedCurryModule
+        def refuse(*args, **kwds):
+            raise AssertionError('sprite-make mapped a compiled Curry object')
+        refuse.find_sofilename = original.find_sofilename
+        rt.SharedCurryModule = refuse
+        rt.tiered_adopt = refuse
         from curry.tools import make
         if OFFSET == 1:
             # The prepare pass has already refreshed Prelude in an earlier
@@ -88,14 +95,10 @@ class TestRouteRefresh(cytest.TestCase):
         '''.replace('OFFSET', str(offset)))
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-  # Windows keeps the first object of a name mapped for the life of the
-  # process; a recompiled object loads in the next process (#333).
-  @cytest.posix_only('a recompiled object replaces the mapped one in this process')
   def test_old_library_and_old_user_products(self):
     self.build(0)
     self.build(1)
 
-  @cytest.posix_only('a recompiled object replaces the mapped one in this process')
   def test_current_library_and_old_user_products(self):
     self.build(-1)
     self.reset_library()
@@ -119,7 +122,7 @@ class TestRouteRefresh(cytest.TestCase):
         original = pathlib.Path(path).read_bytes()
         subprocess.run([sys.executable, '-c',
             'import pathlib, sys; p = pathlib.Path(sys.argv[1]); '
-            'p.write_bytes(p.read_bytes() + b"outside replacement")', path], check=True)
+            'p.write_bytes(p.read_bytes() + b"outside replacement")', path], check=True, timeout=30)
         try:
             image.ensure(curry._interpreter_, generation.source, curry.path)
         except ValueError as exc:

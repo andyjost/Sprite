@@ -85,6 +85,7 @@ def makecurry(plan, name, currypath=None, **kwds):
       _findcurry.resolving(plan.interp), \
       ToolchainContext(tidy=do_tidy, output=output) as pipeline:
     for attempt in range(3):
+      plan.prepare(name, currypath)
       pipeline.currentfile = _findcurry.currentfile(
           plan, name, currypath, **kwds
         )
@@ -146,7 +147,14 @@ class Maker(object):
     files and run under the module lock here.
     '''
     while True:
+      self.plan.prepare(self.pipeline.currentfile, self.currypath)
       if self._restored_and_done():
+        # A graph job can already have a current object (for example, an
+        # image has another inline budget). Keep that disk input across
+        # compiler resets just as a newly published object is kept.
+        build = getattr(self.plan.stages[-2].step, 'build', None) if len(self.plan) else None
+        if build is not None:
+          build.remember(self.pipeline.currentfile)
         return
       stage = self.plan.stages[self.current_position]
       if getattr(stage.step, 'manages_product_lock', False):
@@ -162,6 +170,9 @@ class Maker(object):
           with compile_clock:
             self.pipeline.currentfile = stage.step(
                 current, self.currypath, **self.kwds)
+      build = getattr(stage.step, 'build', None)
+      if build is not None:
+        build.remember(self.pipeline.currentfile)
       if not self.done:
         self.pipeline.intermediates.append(self.pipeline.currentfile)
 

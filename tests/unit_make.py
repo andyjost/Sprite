@@ -216,11 +216,8 @@ class TestJobs(cytest.TestCase):
     os.makedirs(self.subdir)
     self.target = '--so'
     self.suffix = cytest.raw.interp().backend.object_file_extension
-    # The plan of sprite-make: an explicit compile compiles, so its
-    # interpreter has the flag ``interpret`` off (make.main).  Under the
-    # new default of the C++ backend the plan of an import ends at the
-    # image, and a module made here, which has its image alone, would count as
-    # current.
+    # This execution plan reaches objects for the graph fixtures. The command
+    # itself uses an image-only interpreter and an explicit disk plan.
     self.plan = plans.makeplan(
         interpreter.Interpreter(
             flags=_flags.getflags(
@@ -931,3 +928,43 @@ class TestProgramDirectory(cytest.TestCase):
         )
       self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
       self.assertEqual(proc.stdout.split(), ['[8]', 'True'])
+
+class TestDiskPlan(cytest.TestCase):
+  def test_disk_plan_does_not_change_execution_plan(self):
+    from curry.backends.cxx.toolchain import Cpp2So
+    interp = interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    disk = plans.makeplan(interp, plans.MAKE_ALL, disk=True)
+    execute = plans.makeplan(interp, plans.MAKE_ALL)
+    self.assertEqual(execute.suffixes[-1], '.img')
+    self.assertEqual(disk.suffixes[-1], OBJECT_SUFFIX)
+    self.assertTrue(disk.disk)
+    step = disk.stages[-2].step
+    self.assertIsInstance(step, Cpp2So)
+    self.assertFalse(step.import_lacks_an_object('missing' + OBJECT_SUFFIX))
+    self.assertIsNone(Cpp2So(interp).build)
+
+  def test_completed_object_survives_reset_but_not_replacement(self):
+    from curry.backends.cxx.toolchain import Cpp2So, DiskBuild
+    from curry import exceptions
+    interp = interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    build = DiskBuild(interp)
+    compiler = Cpp2So(interp, build=build)
+    with tempfile.TemporaryDirectory() as directory:
+      product = os.path.join(directory, SUBDIR, 'Completed333' + OBJECT_SUFFIX)
+      os.makedirs(os.path.dirname(product))
+      for path in (product, product + '.abi'):
+        with open(path, 'wb') as stream:
+          stream.write(b'original')
+      build.remember(product)
+      interp.reset()
+      with mock.patch.object(compiler, 'stamp_is_current', return_value=True):
+        self.assertEqual(build.object('Completed333', compiler, []), product)
+        for path in (product, product + '.abi'):
+          with open(path, 'wb') as stream:
+            stream.write(b'outside replacement')
+          with self.assertRaisesRegex(exceptions.CompileError, 'outside this batch'):
+            build.object('Completed333', compiler, [])
+          with open(path, 'wb') as stream:
+            stream.write(b'original')
+      with mock.patch.object(compiler, 'stamp_is_current', return_value=False):
+        self.assertIsNone(build.object('Completed333', compiler, []))

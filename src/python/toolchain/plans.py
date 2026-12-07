@@ -15,7 +15,7 @@ MAKE_TARGET_SOURCE = 0x4
 MAKE_TARGET_OBJECT = 0x8
 MAKE_ALL           = MAKE_ICURRY | MAKE_IMAGE | MAKE_TARGET_SOURCE | MAKE_TARGET_OBJECT
 
-def makeplan(interp=None, flags=0):
+def makeplan(interp=None, flags=0, *, disk=False):
   '''
   Make a ``Plan`` object, which describes the compilation pipeline.
 
@@ -28,16 +28,18 @@ def makeplan(interp=None, flags=0):
       conversion from ICurry to target code.
     flags:
       Indicates which build stages are enabled.
+    disk:
+      Produce disk files with image-only imports, rather than plan execution.
   '''
   assert not (flags &~ MAKE_ALL)
   if interp is None:
     flags &= ~MAKE_IMAGE
     flags &= ~MAKE_TARGET_SOURCE
     flags &= ~MAKE_TARGET_OBJECT
-  stages = list(_getstages(interp, flags))
-  return Plan(interp, flags, stages)
+  stages = list(_getstages(interp, flags, disk))
+  return Plan(interp, flags, stages, disk=disk)
 
-def _getstages(interp, flags):
+def _getstages(interp, flags, disk=False):
   skeleton = [
     #  Flag                Suffixes     Step (if enabled)
     #  ------------------  ------------ -----------------------------
@@ -47,7 +49,7 @@ def _getstages(interp, flags):
     , (MAKE_TARGET_SOURCE, ['.img'], None)
     ]
   if interp is not None:
-    interp.backend.extend_plan_skeleton(interp, skeleton)
+    interp.backend.extend_plan_skeleton(interp, skeleton, disk=disk)
 
   for flag, suffixes, step_if_enabled in skeleton:
     step = step_if_enabled if (flags & flag) else None
@@ -66,10 +68,27 @@ class Plan(object):
   identify files at that stage.  The step function implements the transition to
   the next stage.
   '''
-  def __init__(self, interp, flags, stages):
+  def __init__(self, interp, flags, stages, *, disk=False):
     self.interp = interp
     self.flags = flags
     self.stages = stages
+    self.disk = disk
+
+  def prepare(self, name, currypath):
+    if self.disk:
+      for stage in self.stages:
+        build = getattr(stage.step, 'build', None)
+        if build is not None:
+          build.prepare(name, currypath)
+          return
+
+  def reset(self):
+    if self.disk:
+      for stage in self.stages:
+        build = getattr(stage.step, 'build', None)
+        if build is not None:
+          return build.reset()
+    self.interp.reset()
 
   def __str__(self):
     def lines():
@@ -151,7 +170,9 @@ class Plan(object):
     restore = getattr(self.stages[-2].step, 'restore', None)
     if restore is None:
       return None
-    return restore(filename, currypath, **kwds)
+    product = restore(filename, currypath, **kwds)
+    build = getattr(self.stages[-2].step, 'build', None)
+    return build.remember(product) if build is not None else product
 
   def position(self, filename):
     '''Gives the current position in the plan.'''

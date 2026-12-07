@@ -4,7 +4,6 @@ from ..toolchain import (
     plans, _curry2icurry, _filenames, _findcurry, _loadcurry, _productcache
   )
 from ..toolchain._makecurry import Maker, ToolchainContext
-from ..utility.filesys import absolute_path
 from io import StringIO
 from .utility import handle_program_errors, unrst
 import argparse, os, pydoc, re, shutil, subprocess, sys, tempfile, time
@@ -245,23 +244,24 @@ def _make(program_name, args, parser):
     sys.exit(1)
   args.backend_name = 'cxx' if args.cxx else None
   kwds = dict(args._get_kwargs())
+  kwds['image_importing'] = args.cxx and args.child \
+      and os.environ.pop('_SPRITE_BUILD_IMPORT', None) == '1'
   error_handler = handle_program_errors(
       program_name
     , exit_status=None if args.keep_going else 1
     )
-  # An explicit compile compiles: under the interpreter flag interpret set to
-  # 'new' or 'all' the plan of an import ends at the image, and this
-  # program must still write the object (the hot tier of the C++ compiler backend runs this
-  # program for its background compile).
+  # Disk plans request output independently of the import policy. Compiler
+  # imports read image declarations and never run native code. The C++ hot
+  # tier uses this same entry point for its background compiler.
   from .. import _interpreter_
-  batch = len(args.names) > 1 and (args.image or args.cxx) \
-      and not args.output and not args.rewrite_flat \
-      and not any(name.endswith('.icy') for name in args.names)
+  batch = (args.cxx or len(args.names) > 1 and args.image
+      and not any(name.endswith('.icy') for name in args.names)) \
+      and not args.rewrite_flat
   interp = _interpreter_ if args.backend_name is None and not batch else \
            interpreter.Interpreter(
                flags=_flags.getflags(
                    dict(_interpreter_.flags) if args.backend_name is None else
-                   {'backend': args.backend_name, 'interpret': 'off'}
+                   {'backend': args.backend_name, 'interpret': 'all', 'jit': 'off'}
                  )
              )
   with error_handler:
@@ -273,29 +273,71 @@ def _make(program_name, args, parser):
   _productcache.reset_counts()
   _curry2icurry.reset_counts()
   counts = {'restored': 0, 'stored': 0, 'refreshed': 0, 'served': 0}
+  # Existing graph forms publish dependency jobs explicitly. Forms which
+  # formerly built dependencies through imports retain import publication.
+  import_dependencies = not (jobs > 1 or len(args.names) > 1
+      and not args.output and not args.rewrite_flat
+      and not any(name.endswith('.icy') for name in args.names))
   if jobs > 1:
     _make_parallel(program_name, plan, args, kwds, error_handler, jobs, counts)
   elif batch:
-    graph = JobGraph(plan, config.currypath())
+    dependency_plan = _dependency_plan(plan) if import_dependencies else plan
+    graph = JobGraph(dependency_plan, config.currypath(), importing=import_dependencies)
+    deferred = []
+    standalone = []
     for name in args.names:
       with error_handler:
-        graph.add(name, is_sourcefile=name.endswith('.curry'))
+        if name.endswith('.icy'):
+          dependencies = []
+          if args.so:
+            for imported in imports_of(name, interp):
+              job, currentfile = graph.add(imported)
+              dependencies.extend([job] if job is not None else graph.dependencies(currentfile))
+          standalone.append((name, dependencies))
+          continue
+        job, currentfile = graph.add(name, is_sourcefile=name.endswith('.curry'))
+        if job is not None:
+          job.importing = kwds['image_importing']
+        if args.output:
+          deferred.append((name, graph.dependencies(currentfile)))
+          if job is not None:
+            graph.jobs.remove(job)
     published = {}
+    failed = set()
     for job in graph.jobs:
+      if _skip_failed(program_name, job.arg, job.imports, failed, error_handler):
+        failed.add(job)
+        continue
+      errors = error_handler.nerrors
       source = _filenames.curryfilename(job.currentfile)
       with error_handler:
-        _reset_changed_imports(interp, source, published)
+        _reset_changed_imports(interp, source, published, plan=plan)
         before = _target_products(plan, source)
-        toolchain.makecurry(plan, source,
-            job.currypath, **dict(kwds, is_sourcefile=True, resolved_path=True))
+        toolchain.makecurry(dependency_plan if job.importing else plan, source,
+            job.currypath, **dict(kwds, output=None,
+                is_sourcefile=True, resolved_path=True,
+                image_importing=plan.disk and job.importing))
         after = _target_products(plan, source)
         changed = {path for path, digest in after.items() if digest != before[path]}
         if changed:
           published.setdefault(_filenames.module_name(source), set()).update(changed)
+      if error_handler.nerrors != errors:
+        failed.add(job)
+    for name, dependencies in deferred:
+      if _skip_failed(program_name, name, dependencies, failed, error_handler):
+        continue
+      with error_handler:
+        _reset_changed_imports(interp, name, published, plan=plan)
+        _make_one(program_name, plan, name, args, kwds)
+    for name, dependencies in standalone:
+      if _skip_failed(program_name, name, dependencies, failed, error_handler):
+        continue
+      with error_handler:
+        _make_one(program_name, plan, name, args, kwds, dependencies_built=True)
   else:
     for index, name in enumerate(args.names):
       if index and args.cxx:
-        _reset_changed_imports(interp, name)
+        _reset_changed_imports(interp, name, plan=plan)
       with error_handler:
         _make_one(program_name, plan, name, args, kwds)
   report_cache(program_name, args, counts)
@@ -380,9 +422,10 @@ def _target_products(plan, source):
   return {os.path.realpath(path): image.digest(path) for path in files}
 
 
-def _reset_changed_imports(interp, target, published=None):
+def _reset_changed_imports(interp, target, published=None, *, plan=None):
   """Reset only when this target would read a replaced loaded product."""
   from ..backends.cxx import image
+  reset = interp.reset if plan is None else plan.reset
   if target.endswith('.curry'):
     names = imports_of(target, interp)
     generation = _findcurry.generation_for_source(target, interp)
@@ -392,7 +435,7 @@ def _reset_changed_imports(interp, target, published=None):
       # its explicit job runs. That job still names the installed source,
       # but publication can select the loaded copy and replace its object.
       # Start a fresh compiler session before selecting that destination.
-      interp.reset()
+      reset()
       return
     if generation is not None:
       names.append(generation.name)
@@ -416,22 +459,34 @@ def _reset_changed_imports(interp, target, published=None):
         for path in (published or {}).get(generation.name, ()))
     if replaced_copy or any(
         image.digest(path) != digest for path, digest in generation.digests.items()):
-      interp.reset()
+      reset()
       return
     pending.extend(dep for _, dep in generation.imports if dep is not None)
 
 
-def _make_one(program_name, plan, name, args, kwds):
+def _make_one(program_name, plan, name, args, kwds, *, dependencies_built=False):
   '''Makes one named module, source file, or ICurry file in this process.'''
   if name.endswith('.icy'):
     # Standalone ICurry need not have a Curry source or interfaces.
-    _convert_icy(program_name, name, args)
+    _convert_icy(program_name, name, args, plan, dependencies_built=dependencies_built)
     return
   # A child inherits the parent's already resolved scope.
   kwds = dict(kwds, is_sourcefile=name.endswith('.curry'))
   if getattr(args, 'child', False):
     kwds['resolved_path'] = True
   if args.rewrite_flat:
+    if args.cxx:
+      dependency_plan = _dependency_plan(plan)
+      graph = JobGraph(dependency_plan, config.currypath(), importing=True)
+      target, _ = graph.add(name, is_sourcefile=kwds['is_sourcefile'])
+      for job in graph.jobs:
+        if job is target:
+          continue
+        source = _filenames.curryfilename(job.currentfile)
+        _reset_changed_imports(plan.interp, source, plan=plan)
+        toolchain.makecurry(dependency_plan, source, job.currypath,
+            is_sourcefile=True, resolved_path=True, image_importing=True)
+      _reset_changed_imports(plan.interp, name, plan=plan)
     name = _rewrite_flat(plan, name, kwds)
     if not kwds['is_sourcefile']:
       kwds['resolved_path'] = True
@@ -462,32 +517,54 @@ def _rewrite_flat(plan, name, kwds):
       curryfile, effective, **dict(kwds, use_cache=False))
   return _filenames.curryfilename(icyfile)
 
-def _convert_icy(program_name, name, args):
+def _convert_icy(program_name, name, args, plan, *, dependencies_built=False):
   '''
   Converts an ICurry file to an image.  The image file is written beside the ICurry
   file and copied to the output file, if one was given.
   '''
-  from .. import _interpreter_
   from ..backends.cxx import image
   from ..toolchain import _destination
   name = _destination.canonical(name)
+  if args.so and not dependencies_built:
+    graph = JobGraph(plan, config.currypath(), importing=True)
+    for dependency in imports_of(name, plan.interp):
+      graph.add(dependency)
+    for job in graph.jobs:
+      source = _filenames.curryfilename(job.currentfile)
+      _reset_changed_imports(plan.interp, source, plan=plan)
+      toolchain.makecurry(plan, source, job.currypath,
+          is_sourcefile=True, resolved_path=True, image_importing=True)
   if args.icy and not (args.image or args.cxx):
     product = name
   else:
-    product, _ = image.ensure(_interpreter_, name, config.currypath())
-  if args.cxx:
-    from ..backends.cxx.toolchain import ICurry2Cpp, Cpp2So
-    product = ICurry2Cpp(_interpreter_)(
-        _filenames.ImageProduct(product,
-            _filenames.icurryfilename(product)
-            if os.path.isfile(_filenames.icurryfilename(product)) else name),
-        config.currypath())
-    if args.so:
-      product = Cpp2So(_interpreter_)(product, config.currypath())
-  if args.output and absolute_path(args.output) != absolute_path(product):
-    _findcurry.verify_loaded_product(product, _interpreter_)
-    with ToolchainContext(product, output=args.output):
-      pass
+    plan.prepare(name, config.currypath())
+    product, _ = image.ensure(plan.interp, name, config.currypath())
+  with _findcurry.resolving(plan.interp), ToolchainContext(
+      product, output=args.output) as pipeline:
+    if args.cxx:
+      image_product = _filenames.ImageProduct(product,
+          _filenames.icurryfilename(product)
+          if os.path.isfile(_filenames.icurryfilename(product)) else name)
+      # A standalone translation has no source receipt proving that an old
+      # object represents its body. Preserve the original regeneration route;
+      # timestamps, including ties and future dates, cannot establish identity.
+      pipeline.currentfile = image_product
+      Maker(plan, pipeline, name, config.currypath(), {}).make()
+
+def _dependency_plan(plan):
+  """Single-target imports historically build objects even for --cxx."""
+  if not plan.disk or plan.flags & plans.MAKE_TARGET_OBJECT:
+    return plan
+  dependencies = plans.makeplan(plan.interp, plans.MAKE_ALL, disk=True)
+  build = next(stage.step.build for stage in plan.stages
+      if getattr(stage.step, 'build', None) is not None)
+  # Both plans belong to one command, including its completed private objects
+  # and the generation checks which survive a compiler-session reset.
+  for stage in dependencies.stages:
+    if getattr(stage.step, 'build', None) is not None:
+      stage.step.build = build
+  return dependencies
+
 
 KEYWORDS = {
     'cxx' : plans.MAKE_TARGET_SOURCE
@@ -501,7 +578,7 @@ def _buildplan(interp, **kwds):
   for kw in KEYWORDS:
     if kwds.get(kw, False):
       plan_flags |= KEYWORDS[kw]
-  return plans.makeplan(interp, plan_flags)
+  return plans.makeplan(interp, plan_flags, disk=bool(kwds.get('cxx')))
 
 def parse_jobs(text):
   '''
@@ -541,6 +618,7 @@ class Job(object):
     from ..toolchain import _destination
     self.stage_library = _destination.staging()
     self.imports = []
+    self.importing = False
     self.proc = None
     self.stdout = None
     self.stderr = None
@@ -558,7 +636,7 @@ def imports_of(curryfile, interp=None):
   generation = _findcurry.generation_for_source(curryfile, interp)
   if generation is not None:
     names = [name for name, _ in generation.imports]
-  elif os.path.isfile(curryfile):
+  elif curryfile.endswith('.curry') and os.path.isfile(curryfile):
     with open(curryfile, 'rb') as stream:
       names = cache.SourceInfo(curryfile, stream.read()).imports
   else:
@@ -570,7 +648,7 @@ def imports_of(curryfile, interp=None):
         names = list(_loadcurry.loadicurry(curryfile).imports)
       except (OSError, ValueError):
         return []
-  if 'Prelude' not in names and os.path.basename(curryfile) != 'Prelude.curry':
+  if 'Prelude' not in names and os.path.basename(curryfile) not in ('Prelude.curry', 'Prelude.icy'):
     names.insert(0, 'Prelude')
   return names
 
@@ -601,7 +679,8 @@ class JobGraph(object):
   The jobs of a parallel run, in the order they were found: a module after
   the modules it imports.
   '''
-  def __init__(self, plan, currypath):
+  def __init__(self, plan, currypath, *, importing=False):
+    self.importing = importing
     self.plan = plan
     self.currypath = currypath
     self.jobs = []
@@ -625,10 +704,19 @@ class JobGraph(object):
     currypath = _findcurry.program_path(
         arg, self.currypath, is_sourcefile=is_sourcefile
       )
+    self.plan.prepare(arg, currypath)
     currentfile = _findcurry.currentfile(
         self.plan, arg, currypath, is_sourcefile=is_sourcefile
       )
     return self._visit(arg, currentfile, currypath), currentfile
+
+  def dependencies(self, currentfile):
+    """The jobs a deferred target waits for, including a current target."""
+    if os.path.isdir(currentfile):
+      return []
+    source = _filenames.curryfilename(currentfile)
+    job = self._own.get(source)
+    return job.imports if job is not None else self._deps.get(source, [])
 
   def _visit(self, arg, currentfile, currypath):
     if os.path.isdir(currentfile):
@@ -653,6 +741,7 @@ class JobGraph(object):
       self._deps[curryfile] = waits
       return None
     job = Job(arg, currentfile, currypath)
+    job.importing = self.importing
     job.imports = waits
     self.jobs.append(job)
     self._own[curryfile] = job
@@ -699,17 +788,22 @@ def _make_parallel(program_name, plan, args, kwds, error_handler, jobs, counts=N
         _make_one(program_name, plan, name, args, kwds)
         continue
       job, currentfile = graph.add(name, is_sourcefile=name.endswith('.curry'))
+      if job is not None:
+        job.importing = kwds['image_importing']
       if args.output:
-        deferred.append(name)
+        deferred.append((name, graph.dependencies(currentfile)))
         if job is not None:
           graph.jobs.remove(job)
   if graph.jobs:
     _prepare_shared(plan)
-  run_jobs(program_name, graph.jobs, jobs, args, error_handler, counts=counts)
+  failed = run_jobs(program_name, graph.jobs, jobs, args, error_handler, counts=counts)
   if error_handler.nerrors and not args.keep_going:
     return
-  for name in deferred:
+  for name, dependencies in deferred:
+    if _skip_failed(program_name, name, dependencies, failed, error_handler):
+      continue
     with error_handler:
+      _reset_changed_imports(plan.interp, name, plan=plan)
       _make_one(program_name, plan, name, args, kwds)
 
 def _prepare_shared(plan):
@@ -724,6 +818,16 @@ def _prepare_shared(plan):
     prepare = getattr(stage.step, 'prepare_header', None)
     if prepare is not None:
       prepare()
+
+def _skip_failed(program_name, name, dependencies, failed, error_handler):
+  """Report the same failed edge in serial, deferred and parallel builds."""
+  if not any(dependency in failed for dependency in dependencies):
+    return False
+  error_handler.nerrors += 1
+  sys.stderr.write('%s: %s was not made because an import failed.\n'
+      % (program_name, name))
+  return True
+
 
 def run_jobs(
     program_name, jobs, width, args, error_handler, poll_interval=0.05
@@ -751,14 +855,9 @@ def run_jobs(
       for job in list(pending):
         if stop or len(running) >= width:
           break
-        if any(dep in failed for dep in job.imports):
+        if _skip_failed(program_name, job.arg, job.imports, failed, error_handler):
           pending.remove(job)
           failed.add(job)
-          error_handler.nerrors += 1
-          sys.stderr.write(
-              '%s: %s was not made because an import failed.\n'
-                  % (program_name, job.arg)
-            )
         elif all(dep in finished for dep in job.imports):
           pending.remove(job)
           job.stdout = tempfile.TemporaryFile()
@@ -767,6 +866,7 @@ def run_jobs(
               child_command(args, job), stdin=subprocess.DEVNULL
             , stdout=job.stdout, stderr=job.stderr,
               env=dict(env, _SPRITE_LOADER_INPUTS=json.dumps(job.loader_inputs),
+                  _SPRITE_BUILD_IMPORT='1' if job.importing else '0',
                   **({'CURRYPATH': os.pathsep.join(job.currypath)}
                      if job.currypath is not None else {}))
             )
@@ -789,6 +889,7 @@ def run_jobs(
       job.proc.wait()
       _relay(job, counts)
     raise
+  return failed
 
 def _wait_any(running, poll_interval):
   '''Waits for the first of the running children to end and returns its job.'''
