@@ -24,28 +24,42 @@ def load(repl, arg):
   Loads the module that the file name or module name ``arg`` names, as
   :load does.  Sets ``repl.module`` and ``repl.loaded``.
   '''
-  if repl.module is None and repl.reload_pending:
-    # A failed recovery may have left no usable session at all.
-    repl.set_flags(_loading=True)
-  module, target = load_program(arg)
+  if (curry.flags['interpret'] == 'off' and repl.module is None
+      and repl.reload_pending):
+    # Keep the existing recovery for a reset that left no usable session.
+    selection, _ = _program_selection('Prelude')
+    repl.set_flags(_loading=selection)
+    repl.reload_pending = repl.loaded is not None
+  selection, target = _program_selection(arg)
+  restart = repl.session_populated
+  repl.session_populated = True
+  if curry.flags['interpret'] == 'off':
+    module = curry.import_(selection)
+  else:
+    repl.loaded = arg
+    repl.loaded_target = target
+    repl.loaded_name = None
+    repl.loaded_source = None
+    repl.added_names = []
+    repl.set_flags(_loading=selection, _restart=restart)
+    module = repl.module
   repl.module = module
   repl.loaded_target = target
   repl.added = []
   repl.added_names = []
   repl.reload_pending = False
-  curry.program_name = curry.info(repl.module).name
   repl.loaded = arg
-  repl.loaded_name = repl.module.__name__
-  filename = curry.info(repl.module).file
-  repl.loaded_source = filename
-  if filename is not None:
-    dirname = os.path.dirname(os.path.abspath(filename))
-    if dirname not in curry.path:
-      curry.path.insert(0, dirname)
+  repl._record_program(module)
 
 
 def load_program(arg):
   """Import a :load argument and return its stable selection for a restart."""
+  selection, target = _program_selection(arg)
+  return curry.import_(selection), target
+
+
+def _program_selection(arg):
+  """Select the source before a :load can discard its session."""
   # A local basename is also a file selection. Keep its absolute path so
   # later changes of directory or search path cannot select another file.
   source = arg if arg.endswith('.curry') else arg + '.curry'
@@ -60,7 +74,7 @@ def load_program(arg):
     dirname = os.path.dirname(selection)
     if dirname not in curry.path:
       curry.path.insert(0, dirname)
-  return curry.import_(selection), target
+  return selection, target
 
 
 def cmdReload(repl):
@@ -81,6 +95,7 @@ def cmdAdd(repl):
     raise ValueError(':add expects one module')
   if repl.reload_pending:
     raise ValueError('Reload is incomplete; use :reload before :add')
+  repl.session_populated = True
   module = curry.import_(repl.args[0])
   if module not in repl.added:
     repl.added.append(module)

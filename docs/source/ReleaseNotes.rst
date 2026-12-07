@@ -38,11 +38,13 @@ against the current bytecode before reusing a link. An edited dependency
 that changes those constants now causes the cached object to be linked
 again, so an imported constructor keeps its current tag (#368).
 
-The warning for an edited source now names ``curry.reset()`` and the
-import again (in the REPL, ``:reload``). An evaluation of a goal built
-in Python warns too, once per edit. ``importlib.reload`` on a Curry
-module raises ``ImportError`` with those steps, and a missing-symbol error
-names them when the source changed (decided 2026-12-05).
+An import of a loaded module no longer warns when its source changed, as
+an import in Python does not. In the REPL, ``:load`` starts a new
+session and reads every source again, as ``:reload`` does; under
+``interpret:off`` it continues the session. ``importlib.reload`` on
+a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
+import again, and a missing-symbol error names them when the source
+changed (decided 2026-12-05 and 2026-12-06).
 
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for

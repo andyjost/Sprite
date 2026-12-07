@@ -64,9 +64,8 @@ def import_(interp, name, *, path=None):
         break
     _findcurry.reject_library_shadow(modulename, name, interp)
     if modulename in interp.modules:
-      from .import_ import warn_edited, warn_other_file
+      from .import_ import warn_other_file
       module = interp.modules[modulename]
-      warn_edited(module)
       source = getattr(module, '.source_file', None)
       if source is None or os.path.realpath(source) != os.path.realpath(name):
         warn_other_file(module, name)

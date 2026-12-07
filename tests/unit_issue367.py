@@ -81,7 +81,7 @@ class TestSourcePaths(PathCase):
   def test_absolute_import(self):
     self.check_import(absolute=True)
 
-  def test_same_module_and_edit_notice(self):
+  def test_same_module_after_edit(self):
     self.link()
     source = self.write()
     module = curry.import_(self.argument())
@@ -91,9 +91,7 @@ class TestSourcePaths(PathCase):
       self.assertEqual(caught, [])
       self.write(value=8)
       self.assertIs(curry.import_(self.argument()), module)
-      self.assertEqual(len(caught), 1)
-      self.assertIn('curry.reset()', str(caught[0].message))
-      self.assertNotIn('another file', str(caught[0].message))
+      self.assertEqual(caught, [])
 
   def test_direct_then_link(self):
     self.link()
@@ -115,8 +113,7 @@ class TestSourcePaths(PathCase):
       self.assertEqual(caught, [])
       self.write(suffix, value=8)
       self.assertIs(curry.import_(self.argument(suffix)), module)
-      self.assertEqual(len(caught), 1)
-      self.assertIn('curry.reset()', str(caught[0].message))
+      self.assertEqual(caught, [])
 
   def test_suffixless(self):
     self.check_text_source('')

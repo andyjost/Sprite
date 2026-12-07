@@ -6,10 +6,9 @@ from ...objects.handle import getHandle
 from ...toolchain import plans, _filenames, _findcurry, _loadcurry
 from ...utility.binding import binding
 from ...utility import curryname, formatDocstring, visitation
-import collections.abc, contextlib, logging, os, time, warnings
+import collections.abc, contextlib, logging, os, warnings
 from ...exceptions import CurryWarning, StaleError
 from ...utility.locking import native_metadata
-from ...utility import locking
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +17,7 @@ def _warn(message, *args):
   warnings.warn(message % args, CurryWarning, stacklevel=2)
 
 __all__ = [
-    'edited_source', 'import_', 'record_source', 'warn_edited'
+    'edited_source', 'import_', 'record_source'
   , 'warn_other_file'
   ]
 
@@ -74,9 +73,8 @@ def import_(interp, name, currypath=None, is_sourcefile=False):
       return importEx(prefixes)
   else:
     # A loaded module is returned as it was loaded.  The file is not read
-    # again; a warning says so when it changed (issue #110), or when the
-    # file named is another file of the same module name.
-    warn_edited(moduleobj)
+    # again. A warning says when the file named is another file of the
+    # same module name.
     if is_sourcefile:
       warn_other_file(moduleobj, name)
     return moduleobj
@@ -434,66 +432,6 @@ def missing_symbol_message(moduleobj, name):
     message += ('. Its source changed after the import; call curry.reset() '
                 'and import again to read the edited file.')
   return message
-
-def warn_edited_modules(interp):
-  '''Check loaded sources at most once per second per interpreter.'''
-  # The immutable float is a safe attribute snapshot without the GIL. This
-  # is only a fast rejection; the locked recheck alone claims the next scan.
-  try:
-    now = time.monotonic()
-    if now < interp._edit_notice_next_scan:
-      return
-    # A callback on a thread already inside Sprite must skip this advisory
-    # check, before attempting any mutex acquisition.
-    locking.check_entry()
-    with interp._edit_notice_lock:
-      now = time.monotonic()
-      if now < interp._edit_notice_next_scan:
-        return
-      interp._edit_notice_next_scan = now + 1.0
-    with interp._state_lock:
-      modules = interp.modules.copy()
-    for moduleobj in modules.values():
-      try:
-        warn_edited(moduleobj)
-      except Exception:
-        # A bad notice for one module must not hide the remaining notices.
-        pass
-  except Exception:
-    # The entire scan is advisory, including snapshot and re-entry errors.
-    # BaseException (notably KeyboardInterrupt and SystemExit) still leaves
-    # the evaluation so cancellation and process exit retain their meaning.
-    pass
-
-def warn_edited(moduleobj, always=False):
-  '''
-  Logs a warning when the source of a loaded module changed after the
-  import: the module stays as it was loaded, and the process does not read
-  the file again.  The warning is logged once per edit of a module object
-  (Handle.warned_mtime), so that the imports of other modules, and the
-  expression module of every evaluation, do not repeat it; with ``always``
-  it is logged on every call. Current callers share the per-edit record.
-  Returns the source file, or None when the file did not change.
-  '''
-  interp = getattr(moduleobj, '.interp')
-  with interp._edit_notice_lock:
-    change = _source_change(moduleobj)
-    if change is None:
-      return None
-    filename, mtime = change
-    h = getHandle(moduleobj)
-    emit = always or h.warned_mtime != mtime
-    if emit:
-      h.warned_mtime = mtime
-  if emit:
-    _warn(
-        'module %r was not read again: its source %s changed after the '
-        'import; the module stays as it was loaded in this process, and '
-        'curry.reset() followed by the import again reads the edited file '
-        '(in the REPL, :reload); a new process reads the edited file as well'
-      , h.fullname, filename
-      )
-  return filename
 
 def warn_other_file(moduleobj, filename):
   '''
