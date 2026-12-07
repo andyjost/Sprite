@@ -350,6 +350,7 @@ held terms become stale:
 
 Loaded modules are served from memory until reset.
 After editing a file, call ``curry.reset()`` and run the import lines again.
+See :doc:`../AfterAnEdit` for the loop and for data that changes during a run.
 To compile another text module without resetting, leave out ``name=``
 and its module header to get a fresh name.
 ``wait(M)`` waits for the whole-module compile of ``M`` that the C++
