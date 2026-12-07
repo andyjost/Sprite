@@ -1,14 +1,12 @@
-'''Loaded modules keep their program silently; the REPL explains edited loads.'''
+'''Loaded modules and REPL commands give no edited-source warning.'''
 import cytest
 import curry
 from curry.interpreter import import_ as importer
 from curry.objects.handle import getHandle
 from curry.tools.repl import commands
 from curry.tools.repl.repl import REPL
-from curry.tools.utility import program_warnings
 import contextlib
 import importlib
-import io
 import os
 from pathlib import Path
 import tempfile
@@ -156,79 +154,21 @@ class TestLoadedSource(NoticeCase):
       self.assertIn(STEPS, str(error.exception))
       self.assertIn('import again', str(error.exception))
 
-  def repl_command(self, command, edited=True, count=1, fresh=False):
-    session = REPL([])
-    if fresh:
-      curry.reset(jit='off')
-    if edited:
-      self.write(2)
-    expected = ("module 'NoticeTile' was not read again: its source %s "
-        "changed after it was loaded; :reload reads the edited file" %
-        (self.root / 'NoticeTile.curry'))
-    with warnings.catch_warnings(record=True) as caught:
-      warnings.simplefilter('default', curry.CurryWarning)
-      for _ in range(count):
-        if command == ':load':
-          commands.load(session, str(self.root / 'NoticeTile.curry'))
-        else:
-          session.args = ['NoticeTile']
-          commands.cmdAdd(session)
-    notices = [str(w.message) for w in caught if issubclass(w.category, curry.CurryWarning)]
-    self.assertEqual(notices, [expected] * count if edited and not fresh else [])
-
-  def test_snapshot_copies_before_iteration(self):
-    interp = curry._interpreter_
-    module = self.module
-    class ChangingRegistry(dict):
-      def __iter__(self):
-        raise AssertionError('live iteration')
-      def __getitem__(self, name):
-        raise AssertionError('live item access')
-      def values(self):
-        raise AssertionError('live values')
-      def copy(self):
-        return {'NoticeTile': module}
-    with mock.patch.object(interp, '_modules', ChangingRegistry()):
-      snapshot = commands._loaded_modules()
-    self.assertEqual(snapshot, (module,))
-    self.assertEqual(snapshot[0].__name__, 'NoticeTile')
-
-  def test_repl_load(self):
-    self.repl_command(':load')
-
-  def test_repl_warning_display(self):
+  def test_repl_add_loaded_edit_is_silent(self):
     session = REPL([])
     self.write(2)
-    output = io.StringIO()
-    with warnings.catch_warnings(), program_warnings(), contextlib.redirect_stderr(output):
-      warnings.simplefilter('default', curry.CurryWarning)
-      for _ in range(2):
-        commands.load(session, str(self.root / 'NoticeTile.curry'))
-    self.assertEqual(output.getvalue().splitlines(), [
-        "WARNING: module 'NoticeTile' was not read again: its source "
-        "NoticeTile.curry changed after it was loaded; :reload reads the edited file"
-    ] * 2)
+    with self.silent():
+      session.args = ['NoticeTile']
+      commands.cmdAdd(session)
+    self.assertIs(session.added[0], self.module)
+    self.assertEqual(self.value(), 1)
 
-  def test_repl_add(self):
-    self.repl_command(':add')
-
-  def test_repl_two_loads(self):
-    self.repl_command(':load', count=2)
-
-  def test_repl_two_adds(self):
-    self.repl_command(':add', count=2)
-
-  def test_repl_unchanged_load(self):
-    self.repl_command(':load', edited=False)
-
-  def test_repl_unchanged_add(self):
-    self.repl_command(':add', edited=False)
-
-  def test_repl_fresh_load(self):
-    self.repl_command(':load', fresh=True)
-
-  def test_repl_fresh_add(self):
-    self.repl_command(':add', fresh=True)
+  def test_repl_load_edit_is_silent(self):
+    curry.reset(interpret='new', jit='off')
+    session = REPL([':load', str(self.root / 'NoticeTile.curry')])
+    self.write(2)
+    with self.silent():
+      commands.load(session, str(self.root / 'NoticeTile.curry'))
 
 
 if __name__ == '__main__':

@@ -84,6 +84,307 @@ class TestREPLReload(cytest.TestCase):
   def scope(self):
     return [module.__name__ for module in commands.imports(self.repl)]
 
+  def load_rules(self):
+    self.command(':load', str(self.root / 'Rules.curry'))
+
+  def test_load_edited_import(self):
+    self.write('Facts', facts(True))
+    self.load_rules()
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
+
+  def test_load_edited_transitive_import(self):
+    self.write('Bridge', 'module Bridge where\nimport Facts\n'
+        'bridge :: String -> String\nbridge = parent\n')
+    self.write('Rules', RULES.replace('import Facts', 'import Bridge')
+        .replace('parent (parent c)', 'bridge (bridge c)'))
+    self.command(':reload')
+    self.write('Facts', facts(True))
+    self.load_rules()
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
+
+  def test_load_edited_program(self):
+    self.write('Rules', RULES.replace('parent (parent c)', 'parent c'))
+    self.load_rules()
+    self.assertCountEqual(self.ask('grandchild "p1"'), ['"p4"', '"p5"', '"p6"'])
+
+  def test_load_other_program_reads_shared_import(self):
+    self.write('Second', RULES.replace('module Rules', 'module Second'))
+    self.write('Facts', facts(True))
+    self.command(':load', str(self.root / 'Second.curry'))
+    self.assertEqual(self.repl.module.__name__, 'Second')
+    self.assertCountEqual(self.ask('grandchild "p1"'),
+        ['"p%d"' % i for i in range(14, 22)])
+
+  def test_load_invalidates_held_objects(self):
+    module = self.repl.module
+    term = curry.parse('grandchild "p1"', imports=[module])
+    evaluation = curry.eval(term)
+    self.load_rules()
+    for use in (lambda: module.grandchild, lambda: curry.eval(term).one(),
+        lambda: next(evaluation)):
+      with self.assertRaises(curry.StaleError):
+        use()
+
+  def test_load_drops_added_scope_and_reload_keeps_new_program(self):
+    old = self.repl.added[0]
+    self.command(':load', str(self.root / 'Other.curry'))
+    self.assertIsNot(self.repl.module, old)
+    self.assertEqual(self.scope(), ['Other'])
+    self.assertEqual(self.repl.added_names, [])
+    self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
+    self.command(':reload')
+    self.assertEqual(self.scope(), ['Other'])
+    self.assertEqual(self.ask('answer'), ['43'])
+
+  def test_load_settings_survive(self):
+    self.command(':set', 'search', 'dfs')
+    self.command(':set', '+time')
+    self.command(':set', 'args', 'one "two words"')
+    self.command(':set', 'v0')
+    flags, path = dict(curry.flags), list(curry.path)
+    options, pakcs = dict(self.repl.options.values), dict(self.repl.pakcs_options)
+    action, batch = self.repl.action, self.repl.batch
+    old = self.repl.module
+    self.load_rules()
+    self.assertIsNot(self.repl.module, old)
+    self.assertEqual(dict(curry.flags), flags)
+    self.assertEqual(list(curry.path), path)
+    self.assertEqual(self.repl.options.values, options)
+    self.assertEqual(self.repl.pakcs_options, pakcs)
+    self.assertEqual(curry.program_arguments, ['one', 'two words'])
+    self.assertEqual(curry.program_name, 'Rules')
+    self.assertEqual(self.repl.verbosity, 0)
+    self.assertIs(self.repl.action, action)
+    self.assertEqual(self.repl.batch, batch)
+
+  def fresh_repl(self):
+    curry.reset(interpret='new', jit='off')
+    curry.path.insert(0, str(self.root))
+    self.repl = REPL([], action=lambda repl, value:
+        self.answers.append(curry.show(value)))
+
+  def test_load_first_keeps_session(self):
+    curry.reset(interpret='new', jit='off')
+    module = curry.import_(str(self.root / 'Other.curry'))
+    self.repl = REPL([])
+    with mock.patch.object(curry, 'reset', wraps=curry.reset) as reset:
+      self.load_rules()
+    reset.assert_not_called()
+    self.assertEqual(curry.eval(module.answer).one(), 42)
+
+  def test_load_after_only_added_scope_restarts(self):
+    self.fresh_repl()
+    self.command(':add', 'Other')
+    old = self.repl.added[0]
+    self.load_rules()
+    self.assertEqual(self.scope(), ['Rules'])
+    self.assertEqual(self.repl.added_names, [])
+    with self.assertRaises(curry.StaleError):
+      curry.eval(old.answer).one()
+
+  def assert_load_pending(self, argument):
+    self.assertEqual(self.scope(), ['Prelude'])
+    self.assertIs(self.repl.module, curry.modules['Prelude'])
+    self.assertEqual(self.repl.added_names, [])
+    self.assertEqual(self.repl.loaded, str(argument))
+    self.assertTrue(self.repl.reload_pending)
+    with self.assertRaises(curry.CompileError):
+      self.ask('grandchild "p1"')
+
+  def assert_program_record(self, name):
+    self.assertEqual(self.repl.loaded_name, name)
+    self.assertEqual(self.repl.loaded_source, curry.info(self.repl.module).file)
+    self.assertEqual(curry.program_name, name)
+    self.assertIn(str(self.root), curry.path)
+
+  def check_next_load(self, name, answer):
+    self.assert_program_record(name)
+    old = self.repl.module
+    path = self.write(name,
+        'module %s where\nanswer :: Int\nanswer = %d\n' % (name, answer))
+    self.command(':load', str(path))
+    self.assertEqual(self.ask('answer'), [str(answer)])
+    self.assert_program_record(name)
+    with self.assertRaises(curry.StaleError):
+      curry.eval(old.answer).one()
+
+  def check_load_compile_failure(self, fresh, retry=(':reload',)):
+    old = self.repl.module
+    if fresh:
+      self.fresh_repl()
+    path = self.write('Broken', 'module Broken where\nbroken = )\n')
+    with self.assertRaisesRegex(curry.CompileError, r'Broken\.curry:\d+:\d+.*Error:'):
+      self.command(':load', str(path))
+    self.assert_load_pending(path)
+    if not fresh:
+      with self.assertRaises(curry.StaleError):
+        curry.eval(old.grandchild('p1')).one()
+    self.write('Broken', 'module Broken where\nanswer :: Int\nanswer = 19\n')
+    self.command(*((':load', str(path)) if retry == (':load',) else retry))
+    self.assertEqual(self.scope(), ['Broken'])
+    self.assertEqual(self.ask('answer'), ['19'])
+    self.check_next_load('Broken', 23)
+
+  def test_load_compile_failure(self):
+    self.check_load_compile_failure(False)
+
+  def test_load_first_compile_failure(self):
+    self.check_load_compile_failure(True)
+
+  def test_load_compile_failure_set_retry(self):
+    self.check_load_compile_failure(False, (':set', 'checker', 'True'))
+
+  def test_load_compile_failure_load_retry(self):
+    self.check_load_compile_failure(False, (':load',))
+
+  def test_load_first_compile_failure_set_retry(self):
+    self.check_load_compile_failure(True, (':set', 'checker', 'True'))
+
+  def test_load_first_compile_failure_load_retry(self):
+    self.check_load_compile_failure(True, (':load',))
+
+  def test_retry_then_load_another_file_of_same_name(self):
+    path = self.write('Broken', 'module Broken where\nbroken = )\n')
+    with self.assertRaises(curry.CompileError):
+      self.command(':load', str(path))
+    self.write('Broken', 'module Broken where\nanswer :: Int\nanswer = 19\n')
+    self.command(':reload')
+    second = self.root / 'second'
+    second.mkdir()
+    path = second / 'Broken.curry'
+    self.write_file(path, 'module Broken where\nanswer :: Int\nanswer = 24\n')
+    self.command(':load', str(path))
+    self.assertEqual(self.ask('answer'), ['24'])
+
+  @cytest.skipUnlessObjectsLoad('the saved executable loads compiled objects')
+  def test_save_after_load_retry(self):
+    path = self.write('Broken', 'module Broken where\nbroken = )\n')
+    with self.assertRaises(curry.CompileError):
+      self.command(':load', str(path))
+    self.write('Broken', 'module Broken where\nmain :: IO ()\n'
+        'main = putStrLn "saved"\n')
+    self.command(':reload')
+    with contextlib.chdir(self.root):
+      self.command(':save')
+    program = self.root / 'Broken'
+    self.assertTrue(program.is_file())
+    if os.name == 'nt':
+      self.assertEqual(program.read_bytes()[:2], b'MZ')
+    else:
+      self.assertTrue(program.stat().st_mode & 0o111)
+
+  def test_add_interrupted_after_publication(self):
+    self.fresh_repl()
+    original = curry.import_
+    def importing(name, *args, **kwargs):
+      module = original(name, *args, **kwargs)
+      if name == 'Other':
+        raise KeyboardInterrupt()
+      return module
+    with mock.patch.object(curry, 'import_', side_effect=importing):
+      with self.assertRaises(KeyboardInterrupt):
+        self.command(':add', 'Other')
+    self.assertIn('Other', curry.modules)
+    self.check_partial_add_load()
+
+  def test_add_failure_after_dependency(self):
+    self.fresh_repl()
+    self.write('Dependent', 'module Dependent where\nimport Other\n'
+        'answer :: Int\nanswer = Other.answer\n')
+    original = curry.import_
+    def importing(name, *args, **kwargs):
+      if name == 'Dependent':
+        original('Other')
+        raise curry.ModuleLookupError('injected failure after dependency')
+      return original(name, *args, **kwargs)
+    with mock.patch.object(curry, 'import_', side_effect=importing):
+      with self.assertRaises(curry.ModuleLookupError):
+        self.command(':add', 'Dependent')
+    self.assertIn('Other', curry.modules)
+    self.check_partial_add_load()
+
+  def check_partial_add_load(self):
+    old = curry.modules['Other']
+    self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
+    path = self.write('UsesOther', 'module UsesOther where\nimport Other\n'
+        'value :: Int\nvalue = answer\n')
+    self.command(':load', str(path))
+    self.assertEqual(self.ask('value'), ['43'])
+    with self.assertRaises(curry.StaleError):
+      curry.eval(old.answer).one()
+
+  def test_first_load_interrupt_next_load_resets(self):
+    self.fresh_repl()
+    original = curry.import_
+    def importing(name, *args, **kwargs):
+      module = original(name, *args, **kwargs)
+      if name == str(self.root / 'Other.curry'):
+        raise KeyboardInterrupt()
+      return module
+    with mock.patch.object(curry, 'import_', side_effect=importing):
+      with self.assertRaises(KeyboardInterrupt):
+        self.command(':load', str(self.root / 'Other.curry'))
+    with mock.patch.object(curry, 'reset', wraps=curry.reset) as reset:
+      self.load_rules()
+    reset.assert_called_once()
+
+  def test_first_load_recovery_failure_next_load_resets(self):
+    self.fresh_repl()
+    original_import, original_reset = curry.import_, curry.reset
+    def importing(name, *args, **kwargs):
+      if name == str(self.root / 'Other.curry'):
+        raise KeyboardInterrupt()
+      return original_import(name, *args, **kwargs)
+    def resetting(**flags):
+      original_reset(**flags)
+      raise RuntimeError('injected recovery failure')
+    with mock.patch.object(curry, 'import_', side_effect=importing), \
+        mock.patch.object(curry, 'reset', side_effect=resetting):
+      with self.assertRaisesRegex(RuntimeError, 'injected recovery failure'):
+        self.command(':load', str(self.root / 'Other.curry'))
+    with mock.patch.object(curry, 'reset', wraps=curry.reset) as reset:
+      self.load_rules()
+    reset.assert_called_once()
+
+  def test_load_missing_file(self):
+    path = self.root / 'Missing.curry'
+    with self.assertRaises(curry.ModuleLookupError):
+      self.command(':load', str(path))
+    self.assert_load_pending(path)
+    self.write('Missing', 'module Missing where\nanswer :: Int\nanswer = 20\n')
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['20'])
+    self.check_next_load('Missing', 25)
+
+  def test_load_after_first_failure_starts_session(self):
+    self.fresh_repl()
+    before = curry.import_('Other')
+    with self.assertRaises(curry.ModuleLookupError):
+      self.command(':load', str(self.root / 'Missing.curry'))
+    self.load_rules()
+    self.assertFalse(self.repl.reload_pending)
+    self.assertEqual(self.scope(), ['Rules'])
+    with self.assertRaises(curry.StaleError):
+      curry.eval(before.answer).one()
+
+  def test_load_interrupt(self):
+    original = curry.import_
+    path = str(self.root / 'Other.curry')
+    def interrupt(name, *args, **kwargs):
+      if name == path:
+        raise KeyboardInterrupt()
+      return original(name, *args, **kwargs)
+    with mock.patch.object(curry, 'import_', side_effect=interrupt):
+      self.repl.command, self.repl.args = ':load', [path]
+      trap()(commands.cmdLoad)(self.repl)
+    self.assert_load_pending(path)
+    self.assertEqual(self.ask('True'), ['True'])
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['42'])
+    self.check_next_load('Other', 44)
+
   def test_edited_import(self):
     self.assertCountEqual(self.ask('grandchild "p1"'),
         ['"p%d"' % i for i in range(13, 22)])
@@ -380,20 +681,118 @@ class TestREPLReload(cytest.TestCase):
       self.command(':load', str(path))
     self.assertEqual(str(reload_error.exception), str(load_error.exception))
     self.assertIn('Curry file does not exist:', str(reload_error.exception))
-    self.assert_pending()
+    self.assert_load_pending(path)
     self.write('Rules', RULES)
     self.command(':reload')
-    self.assertEqual(self.scope(), ['Rules', 'Other', 'Extra'])
+    self.assertEqual(self.scope(), ['Rules'])
 
-  def test_failed_load_keeps_retry(self):
+  def test_failed_load_replaces_retry(self):
     self.broken()
     with self.assertRaises(curry.ModuleLookupError):
       self.command(':load', 'NoSuchReloadProgram')
-    self.assert_pending()
-    self.write('Facts', facts(True))
+    self.assert_load_pending('NoSuchReloadProgram')
+    self.write('NoSuchReloadProgram',
+        'module NoSuchReloadProgram where\nanswer :: Int\nanswer = 21\n')
     self.command(':reload')
-    self.assertCountEqual(self.ask('grandchild "p1"'),
-        ['"p%d"' % i for i in range(14, 22)])
+    self.assertEqual(self.ask('answer'), ['21'])
+
+  def run_off_recovery_case(self, method):
+    # Keep mapped objects in a child; the parent can remove DLLs after it exits.
+    code = r'''
+from unit_repl_reload import TestREPLReload
+case = TestREPLReload()
+case.root = pathlib.Path(directory)
+case.answers = []
+case.repl = REPL([':load', str(case.root / 'Rules.curry')],
+    action=lambda repl, value: case.answers.append(curry.show(value)))
+for name in ('Other', 'Extra'):
+  case.command(':add', name)
+getattr(case, method)()
+'''
+    proc = subprocess.run([sys.executable, '-c',
+        'import curry, pathlib\nfrom curry.tools.repl.repl import REPL\n'
+        'curry.reset(interpret="new", jit="off")\n'
+        'directory = %r\nmethod = %r\n' % (str(self.root), method) + code],
+        text=True, capture_output=True, timeout=240)
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+  def off_recovery_without_session(self):
+    from curry.interpreter import session
+    self.command(':load', str(self.root / 'Other.curry'))
+    original = session._reset_session
+    def resetting(interp, flags, **kwargs):
+      with mock.patch.object(interp, '_import_',
+          side_effect=RuntimeError('Prelude unavailable')):
+        original(interp, flags, **kwargs)
+    with mock.patch.object(session, '_reset_session', side_effect=resetting):
+      with self.assertRaisesRegex(RuntimeError, 'Prelude unavailable'):
+        self.command(':set', 'interpret', 'off')
+    self.assertEqual(curry.flags['interpret'], 'off')
+    self.assertIsNone(self.repl.module)
+    self.assertTrue(self.repl.reload_pending)
+
+  def remembered_record(self):
+    return (self.repl.loaded, self.repl.loaded_target,
+        self.repl.loaded_name, self.repl.loaded_source, curry.program_name)
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  def test_recovery_selection_interrupt_flag_retry_populates(self):
+    self.run_off_recovery_case('check_recovery_selection_interrupt_flag_retry_populates')
+
+  def check_recovery_selection_interrupt_flag_retry_populates(self):
+    self.off_recovery_without_session()
+    original = commands._program_selection
+    def selecting(arg):
+      if arg != 'Prelude':
+        raise KeyboardInterrupt()
+      return original(arg)
+    with mock.patch.object(commands, '_program_selection', side_effect=selecting):
+      with self.assertRaises(KeyboardInterrupt):
+        self.command(':load', str(self.root / 'Other.curry'))
+    self.assertFalse(self.repl.session_populated)
+    self.command(':set', 'interpret', 'new')
+    self.assertEqual(self.ask('answer'), ['42'])
+    self.assertTrue(self.repl.session_populated)
+    before = self.repl.module
+    self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
+    self.command(':load', str(self.root / 'Other.curry'))
+    self.assertEqual(self.ask('answer'), ['43'])
+    with self.assertRaises(curry.StaleError):
+      curry.info(before)
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  def test_off_recovery_missing_preserves_record_and_retry(self):
+    self.run_off_recovery_case('check_off_recovery_missing_preserves_record_and_retry')
+
+  def check_off_recovery_missing_preserves_record_and_retry(self):
+    self.off_recovery_without_session()
+    before = self.remembered_record()
+    with self.assertRaises(curry.ModuleLookupError):
+      self.command(':load', str(self.root / 'Missing.curry'))
+    self.assertEqual(self.remembered_record(), before)
+    self.write('Other', 'module Other where\nanswer = (\n')
+    with self.assertRaises(curry.CompileError):
+      self.command(':set', 'interpret', 'new')
+    self.assertEqual(self.remembered_record(), before)
+    self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['43'])
+    self.assert_program_record('Other')
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  def test_off_ordinary_missing_preserves_record(self):
+    self.run_off_recovery_case('check_off_ordinary_missing_preserves_record')
+
+  def check_off_ordinary_missing_preserves_record(self):
+    self.command(':load', str(self.root / 'Other.curry'))
+    self.command(':set', 'interpret', 'off')
+    before = self.remembered_record()
+    module = self.repl.module
+    with self.assertRaises(curry.ModuleLookupError):
+      self.command(':load', str(self.root / 'Missing.curry'))
+    self.assertEqual(self.remembered_record(), before)
+    self.assertIs(self.repl.module, module)
+    self.assertEqual(self.ask('answer'), ['42'])
 
   def test_recovery_reset_fails_after_prelude(self):
     original = curry.reset
@@ -590,6 +989,48 @@ print('off refusal leaves the same modules and nine old answers')
         'import pathlib\nroot = pathlib.Path(%r)\nchanged = %r\n' %
             (str(self.root), facts(True)) + code],
         text=True, capture_output=True, timeout=240)
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  def test_off_load_continues_without_notice(self):
+    code = r'''
+import curry, warnings
+from curry.tools.repl.repl import REPL
+from curry.tools.repl import commands
+curry.reset(interpret='off', jit='off')
+repl = REPL([':load', str(root / 'Other.curry')])
+before = repl.module
+path = root / 'Other.curry'
+stamp = path.stat().st_mtime_ns
+import time
+text = 'module Other where\nanswer :: Int\nanswer = 43\n'
+path.write_text(text, encoding='ascii')
+deadline = time.monotonic() + 30
+while path.stat().st_mtime_ns <= stamp:
+  if time.monotonic() >= deadline:  # timing-ok: timestamp wait guard
+    raise AssertionError('source modification time did not advance')
+  time.sleep(0.01)
+  path.write_text(text, encoding='ascii')
+with warnings.catch_warnings(record=True) as caught:
+  warnings.simplefilter('always', curry.CurryWarning)
+  commands.load(repl, str(path))
+assert not [w for w in caught if issubclass(w.category, curry.CurryWarning)], caught
+assert repl.module is before
+assert curry.eval(before.answer).one() == 42
+try:
+  commands.load(repl, str(root / 'Missing.curry'))
+except curry.ModuleLookupError:
+  pass
+else:
+  raise AssertionError('missing file loaded')
+assert repl.module is before
+assert curry.eval(before.answer).one() == 42
+print('off load keeps the module and old answer without a notice')
+'''
+    proc = subprocess.run([sys.executable, '-c',
+        'import pathlib\nroot = pathlib.Path(%r)\n' % str(self.root) + code],
+        text=True, capture_output=True, timeout=240)
+    print(proc.stdout.strip())
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
   def test_process_stdin(self):

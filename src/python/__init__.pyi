@@ -777,7 +777,7 @@ class CurryIndexError(CurryError, IndexError):
   """An index past the successors of a raw node (A20, A23)."""
 
 class CurryWarning(UserWarning):
-  """The category of a warning of the front end (overlapping rules), an import of another file of a loaded module name, or a REPL ``:load`` or ``:add`` of a loaded module whose source changed (naming ``:reload``); ``warnings.filterwarnings`` filters it (A18)."""
+  """The category of a warning of the front end (overlapping rules) or an import of another file of a loaded module name; ``warnings.filterwarnings`` filters it (A18)."""
 
 # Submodules are outside this file's surface. The curry.lib import hook stays.
 class Reference(Term):
@@ -796,5 +796,5 @@ class _ModuleInfo:
 # show(answer) per line, with bindings. No value: *** No value found! (2).
 # EvaluationError: ERROR: msg (1). Suspension: *** Evaluation suspended! (1).
 # IO () has no result line. CompileError prints its first error line (1).
-# REPL evaluation and :load errors keep the session. A failed restart after
-# :reload or a flag change leaves the prompt at Prelude.
+# REPL evaluation errors keep the session. A failed :load, :reload or flag
+# change leaves the prompt at Prelude; :load under interpret:off keeps the session.

@@ -2,7 +2,7 @@ from ..evaluation import report_error
 from . import commands
 from . import options
 from .resolve import resolve
-import importlib, sys
+import importlib, os, sys
 curry = importlib.import_module(__package__[:__package__.find('.')])
 
 __all__ = ['REPL']
@@ -39,6 +39,7 @@ class REPL(object):
     self.module = None
     self.added = []
     self.added_names = []
+    self.session_populated = False
     self.reload_pending = False
     # The last load, retained across a reset or an unsuccessful retry.
     self.loaded = None
@@ -90,6 +91,7 @@ class REPL(object):
       self.command = ':load'
       self.args = ['Prelude']
       self.eval()
+      self.session_populated = False
 
   def read(self):
     '''Read user input.'''
@@ -116,7 +118,7 @@ class REPL(object):
     else:
       commands.eval(self.command, self)
 
-  def set_flags(self, *, _loading=False, **flags):
+  def set_flags(self, *, _loading=None, _restart=True, **flags):
     """Reset with validated flags, then import the session's module again."""
     from ...interpreter.flags import get_default_flags, getflags
     defaults = dict(get_default_flags(), **getflags())
@@ -131,14 +133,19 @@ class REPL(object):
       self.reload_pending = self.loaded is not None
       self.module = None
       self.added = []
-      curry.reset(**settings)
+      if _restart:
+        curry.reset(**settings)
       reset_done = True
+      self.session_populated = True
       self.options.values.update(curry.flags)
-      module, _ = commands.load_program(
-          'Prelude' if _loading else self.loaded_target or 'Prelude')
-      added = [] if _loading else [curry.import_(name) for name in self.added_names]
+      module = (curry.import_(_loading) if _loading is not None else
+          commands.load_program(self.loaded_target or 'Prelude')[0])
+      added = ([] if _loading is not None else
+          [curry.import_(name) for name in self.added_names])
       self.module, self.added = module, added
-      self.reload_pending = _loading and self.loaded is not None
+      self.reload_pending = False
+      if _restart and module.__name__ == 'Prelude' and not added:
+        self.session_populated = False
     except (Exception, KeyboardInterrupt) as failure:
       self.reload_pending = self.loaded is not None
       # An ordinary load error already has a new session with a Prelude.
@@ -150,6 +157,7 @@ class REPL(object):
           self.module, self.added = None, []
           if needs_reset:
             curry.reset(**settings)
+          self.session_populated = True
           self.options.values.update(curry.flags)
           self.module = curry.import_('Prelude')
           break
@@ -177,6 +185,21 @@ class REPL(object):
       self.options.values.update(curry.flags)
       curry.program_name = program_name
       curry.program_arguments = program_arguments
+
+    if (_loading is None and self.loaded is not None
+        and self.loaded_target != 'Prelude'):
+      self._record_program(module)
+
+  def _record_program(self, module):
+    """Record the program imported by load or a successful restart."""
+    info = curry.info(module)
+    self.loaded_name = module.__name__
+    self.loaded_source = info.file
+    curry.program_name = info.name
+    if info.file is not None:
+      dirname = os.path.dirname(os.path.abspath(info.file))
+      if dirname not in curry.path:
+        curry.path.insert(0, dirname)
 
   def defaultaction(self, value):
     '''The default handler for values.'''
