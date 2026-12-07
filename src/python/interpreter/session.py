@@ -114,6 +114,9 @@ def wait(interp, module=None):
       tiered.wait(interp=interp)
     else:
       tiered.wait_for(module.__name__, interp=interp)
+  elif interp.flags['jit'] == 'hot' and getattr(interp, '_jit_backend', None) == 'llvm':
+    from ..backends.cxx import llvmjit
+    llvmjit.wait(interp._its, module)
 
 
 def reset(interp, **flags):

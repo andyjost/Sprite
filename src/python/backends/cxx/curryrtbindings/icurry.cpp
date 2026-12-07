@@ -1,5 +1,7 @@
 #include "curryrt/bigint.hpp"
+#include "curryrt/evaluation.hpp"
 #include "heap.hpp"
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
@@ -15,6 +17,18 @@
 #include "pybind11/stl.h"
 
 namespace py = pybind11;
+
+namespace curryrt
+{
+  // Private hot-queue observation; not part of the generated-code interface.
+  using HotCompletion = std::pair<std::atomic<unsigned>, std::shared_ptr<std::atomic<bool>>>;
+  using HotSnapshot = std::vector<std::pair<std::uintptr_t, std::shared_ptr<HotCompletion>>>;
+  HotSnapshot icurry_hot_snapshot(InterpreterState const &);
+  bool icurry_hot_pending(HotSnapshot const &, bool);
+  void icurry_complete_hot(std::vector<ICurryWork> const &);
+}
+
+PYBIND11_MAKE_OPAQUE(curryrt::HotCompletion);
 
 // The bindings of the ICurry interpreter (curryrt/icurry.hpp).  The emitter of
 // the C++ backend (backends/cxx/bytecode.py) hands the code and the constants
@@ -360,6 +374,17 @@ namespace curryrt { namespace python
       .def_property_readonly("owner", [](ICurryWork const & work) { return work.owner->id; }, curryrt::python::fork_access{})
       .def_readonly("generation", &ICurryWork::generation, curryrt::python::fork_access{})
       .def_property_readonly("valid", &ICurryWork::valid, curryrt::python::fork_access{});
+    py::class_<HotCompletion, std::shared_ptr<HotCompletion>>(mod, "_HotCompletion");
+    mod.def("icurry_hot_snapshot", &icurry_hot_snapshot,
+        "Snapshots addresses and completion states, retaining no work tickets.",
+        curryrt::python::fork_access{});
+    mod.def("icurry_hot_pending", &icurry_hot_pending,
+        py::arg("snapshot"), py::arg("include_queued")=true,
+        "Whether a snapshot has unfinished work; optionally ignore queued work.",
+        curryrt::python::fork_access{});
+    mod.def("icurry_complete_hot", &icurry_complete_hot,
+        "Completes publication observations without ending fork activity.",
+        curryrt::python::fork_access{});
     mod.def("icurry_work", &icurry_work, curryrt::python::fork_access{});
     mod.def("icurry_invalidate", &icurry_invalidate, curryrt::python::fork_access{});
     // The reload caller already owns the heap before taking LLVM's lock.
