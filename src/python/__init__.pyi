@@ -777,7 +777,7 @@ class CurryIndexError(CurryError, IndexError):
   """An index past the successors of a raw node (A20, A23)."""
 
 class CurryWarning(UserWarning):
-  """The category of a warning of the front end (overlapping rules) or of an edited source not read again (at an import or an evaluation of a goal built in Python, once per edit, naming ``curry.reset()`` and the import again, or ``:reload`` in the REPL); ``warnings.filterwarnings`` filters it (A18)."""
+  """The category of a warning of the front end (overlapping rules), an import of another file of a loaded module name, or a REPL ``:load`` or ``:add`` of a loaded module whose source changed (naming ``:reload``); ``warnings.filterwarnings`` filters it (A18)."""
 
 # Submodules are outside this file's surface. The curry.lib import hook stays.
 class Reference(Term):

@@ -2,7 +2,8 @@ from ...utility.filesys import absolute_path
 from ..evaluation import evaluate
 from . import options
 from .resolve import resolve
-import importlib, logging, os, shlex, sys
+from ...interpreter.import_ import edited_source
+import importlib, logging, os, shlex, sys, warnings
 curry = importlib.import_module(__package__[:__package__.find('.')])
 
 __all__ = ['COMMANDS', 'eval', 'load']
@@ -27,7 +28,9 @@ def load(repl, arg):
   if repl.module is None and repl.reload_pending:
     # A failed recovery may have left no usable session at all.
     repl.set_flags(_loading=True)
+  loaded = _loaded_modules()
   module, target = load_program(arg)
+  _notice_edited(module, loaded)
   repl.module = module
   repl.loaded_target = target
   repl.added = []
@@ -81,10 +84,33 @@ def cmdAdd(repl):
     raise ValueError(':add expects one module')
   if repl.reload_pending:
     raise ValueError('Reload is incomplete; use :reload before :add')
+  loaded = _loaded_modules()
   module = curry.import_(repl.args[0])
+  _notice_edited(module, loaded)
   if module not in repl.added:
     repl.added.append(module)
     repl.added_names.append(module.__name__)
+
+
+def _loaded_modules():
+  """Take module objects from one registry copy under the state lock."""
+  interp = curry._interpreter_
+  with interp._state_lock:
+    modules = interp.modules.copy()
+  return tuple(modules.values())
+
+
+def _notice_edited(module, loaded):
+  """Explain a command that returned an already loaded, edited module."""
+  if any(module is old for old in loaded):
+    source = edited_source(module)
+    if source is not None:
+      # No registry: every command reports, while warning filters still apply.
+      warnings.warn_explicit(
+          "module %r was not read again: its source %s changed after it was "
+          "loaded; :reload reads the edited file" % (module.__name__, source),
+          curry.CurryWarning, filename=__file__,
+          lineno=_notice_edited.__code__.co_firstlineno)
 
 
 def imports(repl):
