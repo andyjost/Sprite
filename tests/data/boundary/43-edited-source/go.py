@@ -2,12 +2,12 @@
 An edited source is not read again by curry.import_ in one process (#110).
 
 The driver writes the module Ed with f = 1, imports it, and rewrites the
-file with f = 2.  A second import_ returns the loaded module and warns on
-stderr that the source changed; the running code is the old one.  On the
-C++ backend the background compile does not swap the running code when the
-source changed (the narrower rule of the fix of #110).  A reset and a new
-import read the file again.  The run script runs the driver in a temporary
-copy, so that the file it writes stays out of the corpus.
+file with f = 2.  A second import_ returns the loaded module, as an import
+in Python does; the running code is the old one.  On the C++ backend the
+background compile does not swap the running code when the source changed
+(the narrower rule of the fix of #110).  A reset and a new import read the
+file again.  The run script runs the driver in a temporary copy, so that
+the file it writes stays out of the corpus.
 '''
 import os, time, curry
 

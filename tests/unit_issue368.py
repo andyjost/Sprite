@@ -59,7 +59,7 @@ def check(owner, dep, module, phase):
   assert value == expected, (case, mode, tier, phase, value, expected)
 
 def await_native(info, evaluate):
-  # curry.wait currently waits for the C++ tier. Observe the LLVM step itself.
+  # Observe installation too: wait leaves posted swaps to the next evaluation.
   deadline = time.monotonic() + 120
   while not rt.icurry_is_jit(info):
     evaluate()
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
      contextlib.ExitStack() as patches, contextlib.ExitStack() as hot_tier:
   if tier == 'hot':
     # Finish publication before restoring patches or removing the products.
-    hot_tier.callback(llvmjit._stop_hot_tier)
+    hot_tier.callback(curry.wait)
   root = Path(directory)
   os.environ['SPRITE_JIT_CACHE'] = str(root / 'private')
   deptext, body = source(0)

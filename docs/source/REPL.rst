@@ -109,18 +109,23 @@ strings.
     expressions of ``:eval`` and ``:type`` see the symbols of that module
     and of the Prelude and nothing else: the imports of the module are
     not in scope at the prompt. To use a library at the prompt, define a
-    wrapper or re-export the library from the loaded module. Like
-    ``curry.import_``, a second load returns the loaded module and warns
-    once per edit. Use ``:reload`` to read an edited source again.
+    wrapper or re-export the library from the loaded module. ``:load``
+    starts a new session, as ``:reload`` does, and reads every source again,
+    an edited one included. It drops the ``:add`` scope. When the load fails,
+    the prompt returns to the Prelude and ``:reload`` tries the program again.
+    Under ``interpret:off`` the session continues and a module that it has
+    loaded is used as loaded; use ``:set interpret new``.
 
 ``:reload``
     Starts a new session and loads the program and ordered ``:add`` scope
     again, as ``:load`` was given the program, reading edited imports too.
-    Keeps the prompt, flags, path, program name, arguments and REPL options.
+    Keeps the flags, path, arguments and REPL options; the prompt and program
+    name are those of the program it loads.
     After a load error, the prompt is at Prelude with empty scope; the old
     program does not answer. The program and ``:add`` names stay remembered
     for the next ``:reload``. Under ``interpret:off`` it is refused; use
-    ``:set interpret new``.
+    ``:set interpret new``. See :doc:`AfterAnEdit` for an edit and reload
+    at the prompt.
 
 ``:eval EXPR``
     Compiles the expression, evaluates it and prints each value on a line

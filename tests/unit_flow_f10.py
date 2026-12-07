@@ -24,8 +24,7 @@ compile completion, independent of timing. The reset edit loop follows the
 owner's decision of 2026-12-05. The save/load
 approximation in the facade README is replaced by Appendix A 5848-5857: a name loaded
 from another file raises LoadError on both backends. This departs from py output 15;
-listed as an open point. An edited source must warn through CurryWarning (Appendix A
-6574-6577).
+listed as an open point. amended 2026-12-06: an import of a loaded name gives no warning (the owner's decision).
 
 Lanes refer to the Python API implementation plan. Tests import curry,
 the package. Missing proposed names are only used inside test methods.
@@ -86,11 +85,14 @@ class TestFlowF10(cytest.TestCase):
     self.assertIs(curry.modules['Same'], N)
 
   def test_cached_import_after_edit(self):
+    import warnings
     M = curry.import_('Peano')
     self.assertEqual(str(curry.eval(M.main).one()), 'S (S O)')
     self.edit_source()
-    with self.assertWarns(curry.CurryWarning):
+    with warnings.catch_warnings(record=True) as seen:
+      warnings.simplefilter('always', curry.CurryWarning)
       self.assertIs(curry.import_('Peano'), M)
+    self.assertEqual(seen, [])
     self.assertEqual(str(curry.eval(M.main).one()), 'S (S O)')
 
   def test_reset_file_and_old_term(self):
