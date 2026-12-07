@@ -148,6 +148,7 @@ def _main(program_name, argv):
   '''
   Main function for sprite-make.
   '''
+  build_import = os.environ.pop('_SPRITE_BUILD_IMPORT', None)
   parser = argparse.ArgumentParser(
       prog=program_name
     , description='Compile Curry modules to ICurry, images, C++ or shared objects.'
@@ -186,6 +187,7 @@ def _main(program_name, argv):
   # parent, which sums them, whatever -q says (see cache_line).
   parser.add_argument('--child'      , action='store_true', help=argparse.SUPPRESS)
   args = parser.parse_args(argv)
+  args.image_importing = args.child and build_import == '1'
 
   from ..toolchain import _destination
   with _destination.stage_library(args.stage_library):
@@ -244,8 +246,7 @@ def _make(program_name, args, parser):
     sys.exit(1)
   args.backend_name = 'cxx' if args.cxx else None
   kwds = dict(args._get_kwargs())
-  kwds['image_importing'] = args.cxx and args.child \
-      and os.environ.pop('_SPRITE_BUILD_IMPORT', None) == '1'
+  kwds['image_importing'] = args.cxx and args.image_importing
   error_handler = handle_program_errors(
       program_name
     , exit_status=None if args.keep_going else 1
@@ -281,8 +282,7 @@ def _make(program_name, args, parser):
   if jobs > 1:
     _make_parallel(program_name, plan, args, kwds, error_handler, jobs, counts)
   elif batch:
-    dependency_plan = _dependency_plan(plan) if import_dependencies else plan
-    graph = JobGraph(dependency_plan, config.currypath(), importing=import_dependencies)
+    graph = JobGraph(plan, config.currypath(), importing=import_dependencies)
     deferred = []
     standalone = []
     for name in args.names:
@@ -313,7 +313,7 @@ def _make(program_name, args, parser):
       with error_handler:
         _reset_changed_imports(interp, source, published, plan=plan)
         before = _target_products(plan, source)
-        toolchain.makecurry(dependency_plan if job.importing else plan, source,
+        toolchain.makecurry(plan, source,
             job.currypath, **dict(kwds, output=None,
                 is_sourcefile=True, resolved_path=True,
                 image_importing=plan.disk and job.importing))
@@ -476,15 +476,14 @@ def _make_one(program_name, plan, name, args, kwds, *, dependencies_built=False)
     kwds['resolved_path'] = True
   if args.rewrite_flat:
     if args.cxx:
-      dependency_plan = _dependency_plan(plan)
-      graph = JobGraph(dependency_plan, config.currypath(), importing=True)
+      graph = JobGraph(plan, config.currypath(), importing=True)
       target, _ = graph.add(name, is_sourcefile=kwds['is_sourcefile'])
       for job in graph.jobs:
         if job is target:
           continue
         source = _filenames.curryfilename(job.currentfile)
         _reset_changed_imports(plan.interp, source, plan=plan)
-        toolchain.makecurry(dependency_plan, source, job.currypath,
+        toolchain.makecurry(plan, source, job.currypath,
             is_sourcefile=True, resolved_path=True, image_importing=True)
       _reset_changed_imports(plan.interp, name, plan=plan)
     name = _rewrite_flat(plan, name, kwds)
@@ -550,21 +549,6 @@ def _convert_icy(program_name, name, args, plan, *, dependencies_built=False):
       # timestamps, including ties and future dates, cannot establish identity.
       pipeline.currentfile = image_product
       Maker(plan, pipeline, name, config.currypath(), {}).make()
-
-def _dependency_plan(plan):
-  """Single-target imports historically build objects even for --cxx."""
-  if not plan.disk or plan.flags & plans.MAKE_TARGET_OBJECT:
-    return plan
-  dependencies = plans.makeplan(plan.interp, plans.MAKE_ALL, disk=True)
-  build = next(stage.step.build for stage in plan.stages
-      if getattr(stage.step, 'build', None) is not None)
-  # Both plans belong to one command, including its completed private objects
-  # and the generation checks which survive a compiler-session reset.
-  for stage in dependencies.stages:
-    if getattr(stage.step, 'build', None) is not None:
-      stage.step.build = build
-  return dependencies
-
 
 KEYWORDS = {
     'cxx' : plans.MAKE_TARGET_SOURCE

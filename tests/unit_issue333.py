@@ -26,7 +26,8 @@ if os.environ.get('OBJMAKE_LIBRARY'):
     config.installed_path = installation
     config.system_curry_path = lambda: str(library)
     syslibs = config.syslibs
-    config.syslibs = lambda: list(syslibs()) + ['Dep333']
+    config.syslibs = lambda: list(syslibs()) + [name for name in ('Dep333', 'Lib333')
+        if (library / (name + '.curry')).is_file()]
     config.currypath(reset=True)
     import curry
     curry.path[:] = config.currypath()
@@ -118,8 +119,31 @@ sys.setprofile(entered)
 '''
 
 
+# Product observations for the source-only table. The native/launch probe above
+# is unchanged. These wrappers also see temporary products before cleanup.
+CXX_PRODUCTS = r"""
+if os.environ.get('OBJMAKE_CXX_PRODUCTS'):
+    from curry import config
+    from curry.backends.cxx.toolchain import ICurry2Cpp, Cpp2So
+    from curry.toolchain import _filenames
+    generated = []
+    emit_cpp = ICurry2Cpp.__call__
+    def emit(emitter, *args, **kwds):
+        result = emit_cpp(emitter, *args, **kwds)
+        generated.append(result)
+        return result
+    def forbidden(*args, **kwds):
+        raise AssertionError('C++-only build tried to compile an object or write a stamp')
+    ICurry2Cpp.__call__ = emit
+    Cpp2So.__call__ = Cpp2So.write_stamp = forbidden
+    @atexit.register
+    def report_products():
+        Path(os.environ['OBJMAKE_CXX_PRODUCTS'], str(os.getpid()) + '.json').write_text(json.dumps(generated))
+"""
+
+
 class TestBuildImages(cytest.TestCase):
-  def build(self, body, *, roles):
+  def build(self, body, *, roles, extra_probe=''):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
       (root / 'Dep333.curry').write_text('module Dep333 where\nvalue = True\n')
@@ -127,7 +151,7 @@ class TestBuildImages(cytest.TestCase):
           'module Main333 where\nimport Dep333\nmain = value\n')
       probe = root / 'probe'
       probe.mkdir()
-      (probe / 'sitecustomize.py').write_text(PROBE)
+      (probe / 'sitecustomize.py').write_text(PROBE + extra_probe)
       counts = root / 'counts'
       counts.mkdir()
       setup = '''
@@ -499,6 +523,8 @@ class TestBuildImages(cytest.TestCase):
             expected['Main333'] = 'installation' if form == 'stage' else 'user'
         if form in ('batch', 'jobs-two', 'mixed', 'prepare', 'stage'):
             expected['Other333'] = 'installation' if form == 'stage' else 'user'
+        if form == 'rewrite':
+            expected = {}
         countdir = pathlib.Path(os.environ['OBJMAKE_COUNTS'])
         for iteration in (1, 2):
             before = set(countdir.glob('*.json'))
@@ -507,6 +533,8 @@ class TestBuildImages(cytest.TestCase):
             records = [json.loads(p.read_text()) for p in set(countdir.glob('*.json')) - before]
             events = [event for record in records for event in record.get('compiled', [])]
             wanted = expected if iteration == 1 else {} if graph else {'Dep333': 'private'}
+            if form == 'rewrite':
+                wanted = {}
             if iteration == 2 and form in ('icy', 'mixed'):
                 wanted['Main333' if form == 'icy' else 'Other333'] = 'user'
             observed = Counter(event['name'] for event in events)
@@ -720,8 +748,165 @@ class TestBuildImages(cytest.TestCase):
         run(*(['--rewrite-flat'] if REWRITE else []), '--cxx', main)
         for source in (dep, main):
             assert pathlib.Path(_filenames.replacesuffix(source, '.cpp')).is_file()
-            assert pathlib.Path(_filenames.replacesuffix(source, config.module_object_suffix())).exists() == (source == dep)
+            assert not pathlib.Path(_filenames.replacesuffix(source, config.module_object_suffix())).exists()
+            assert not pathlib.Path(_filenames.replacesuffix(source, config.module_object_suffix()) + '.abi').exists()
         '''.replace('REWRITE', repr(rewrite)), roles=('parent',))
+
+
+  def test_cxx_form_single(self):
+    self.cxx_form('single')
+
+  def test_cxx_form_output(self):
+    self.cxx_form('output')
+
+  def test_cxx_form_batch(self):
+    self.cxx_form('batch')
+
+  def test_cxx_form_shared(self):
+    self.cxx_form('shared')
+
+  def test_cxx_form_jobs_one(self):
+    self.cxx_form('jobs-one')
+
+  def test_cxx_form_jobs_two(self):
+    self.cxx_form('jobs-two')
+
+  def test_cxx_form_rewrite(self):
+    self.cxx_form('rewrite')
+
+  def test_cxx_then_so(self):
+    self.cxx_form('single', then_so=True)
+
+  def cxx_form(self, form, then_so=False):
+    self.build(r"""
+        import shutil
+        from collections import Counter
+        form, then_so = FORM, THEN_SO
+        lib = pathlib.Path(root, 'Lib333.curry')
+        lib.write_text('module Lib333 where\nvalue = True\n')
+        run('--so', str(lib))
+        library = pathlib.Path(root, 'library')
+        shutil.copytree(config.system_curry_path(), library)
+        shutil.copy2(lib, library / lib.name)
+        target = pathlib.Path(_filenames.icurryfilename(str(library / lib.name)))
+        for product in pathlib.Path(_filenames.icurryfilename(str(lib))).parent.glob('Lib333.*'):
+            shutil.copy2(product, target.parent / product.name)
+            product.unlink()
+        lib.unlink()
+        pathlib.Path(str(target)[:-4] + config.module_object_suffix() + '.abi').unlink()
+        pathlib.Path(dep).write_text('module Dep333 where\nimport Lib333\ndep = value\n')
+        pathlib.Path(main).write_text('module Main333 where\nimport Dep333\nmain = dep\n')
+        other = pathlib.Path(root, 'Other333.curry')
+        other.write_text('module Other333 where\nimport Lib333\nmain = value\n')
+        private = pathlib.Path(root, 'private')
+        private.mkdir()
+        cpp_records = pathlib.Path(root, 'cpp-records')
+        cpp_records.mkdir()
+        env = dict(os.environ, OBJMAKE_LIBRARY=str(library),
+            OBJMAKE_CXX_PRODUCTS=str(cpp_records), TMPDIR=str(private),
+            TMP=str(private), TEMP=str(private), SPRITE_FRONTEND_WARNINGS='0')
+        cmd = [sys.executable, '-m', 'curry.tools.make']
+        args = {
+            'single': ['--cxx', main],
+            'output': ['--cxx', '--output', root + '/output.cpp', main],
+            'batch': ['--cxx', dep, main],
+            'shared': ['--cxx', main, str(other)],
+            'jobs-one': ['--cxx', '--jobs', '2', main],
+            'jobs-two': ['--cxx', '--jobs', '2', main, str(other)],
+            'rewrite': ['--rewrite-flat', '--cxx', main],
+        }[form]
+        suffix = config.module_object_suffix()
+        def artifacts():
+            return {str(p): (p.stat().st_mtime_ns, p.read_bytes())
+                for p in pathlib.Path(root).rglob('*')
+                if p.is_file() and (p.name.endswith(suffix) or p.name.endswith(suffix + '.abi'))}
+        original = artifacts()
+        cpp_before = {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in library.rglob('*.cpp')}
+        wanted = {'Main333', 'Dep333'}
+        if form in ('shared', 'jobs-two'):
+            wanted.add('Other333')
+        for iteration in (1, 2):
+            before = set(cpp_records.glob('*.json'))
+            child = subprocess.run(cmd + args, env=env, timeout=240, capture_output=True, text=True)
+            assert child.returncode == 0, child.stdout + child.stderr
+            generated = [p for record in set(cpp_records.glob('*.json')) - before
+                for p in json.loads(record.read_text())]
+            expected = wanted if iteration == 1 else set()
+            assert Counter(pathlib.Path(p).stem for p in generated) == Counter({name: 1 for name in expected}), (form, iteration, generated)
+            assert all(pathlib.Path(p).parent == pathlib.Path(_filenames.icurryfilename(main)).parent for p in generated), generated
+            assert artifacts() == original, (form, iteration)
+            assert {str(p): (p.stat().st_mtime_ns, p.read_bytes()) for p in library.rglob('*.cpp')} == cpp_before
+            assert not list(private.rglob('*.cpp'))
+            for name in wanted:
+                assert pathlib.Path(_filenames.replacesuffix(root + '/' + name + '.curry', '.cpp')).is_file()
+            if form == 'output':
+                assert pathlib.Path(root, 'output.cpp').read_bytes() == pathlib.Path(_filenames.replacesuffix(main, '.cpp')).read_bytes()
+        if then_so:
+            env.pop('OBJMAKE_CXX_PRODUCTS')
+            countdir = pathlib.Path(os.environ['OBJMAKE_COUNTS'])
+            before = set(countdir.glob('*.json'))
+            code = "\n".join([
+                "import sitecustomize",
+                "from curry.tools import make",
+                "from curry.backends.cxx.toolchain import Cpp2So",
+                "from curry import interpreter",
+                "make.main('sprite-make', ['--so', %r])" % main,
+                "checker = Cpp2So(interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'}))",
+                "for event in sitecustomize.compiled:",
+                "    assert event['stamped'], event",
+                "    assert checker.stamp_is_current(event['object'], %r), event" % [root, str(library)],
+            ])
+            child = subprocess.run([sys.executable, '-c', code], env=env,
+                timeout=240, capture_output=True, text=True)
+            assert child.returncode == 0, child.stdout + child.stderr
+            events = [e for record in set(countdir.glob('*.json')) - before
+                for e in json.loads(record.read_text())['compiled']]
+            assert Counter(e['name'] for e in events) == Counter(dict(Lib333=1, Dep333=1, Main333=1)), events
+        """.replace('FORM', repr(form)).replace('THEN_SO', repr(then_so)),
+        roles=None, extra_probe=CXX_PRODUCTS)
+
+  def test_build_import_environment(self):
+    self.build(r"""
+        from unittest import mock
+        os.environ['SPRITE_DEBUG'] = '1'
+        original_plan = make._buildplan
+        observed = []
+        def plan(interp, **kwds):
+            assert '_SPRITE_BUILD_IMPORT' not in os.environ
+            observed.append(kwds['image_importing'])
+            return original_plan(interp, **kwds)
+        original_popen = subprocess.Popen
+        original_jobs = make.run_jobs
+        launches = []
+        def jobs(program, graph_jobs, *args, **kwds):
+            for job in graph_jobs:
+                job.importing = pathlib.Path(job.currentfile).stem == 'Dep333'
+            return original_jobs(program, graph_jobs, *args, **kwds)
+        def launch(argv, *args, **kwds):
+            env = kwds.get('env', os.environ)
+            if '--child' in argv:
+                expected = '1' if pathlib.Path(argv[-1]).stem == 'Dep333' else '0'
+                assert env.get('_SPRITE_BUILD_IMPORT') == expected
+                launches.append(expected)
+            else:
+                assert '_SPRITE_BUILD_IMPORT' not in env
+            return original_popen(argv, *args, **kwds)
+        with mock.patch.object(make, '_buildplan', plan), mock.patch.object(subprocess, 'Popen', launch), mock.patch.object(make, 'run_jobs', jobs):
+            for args, value in ((['--icy', main], '1'), (['--cxx', main], '1'),
+                    (['--cxx', '--child', main], '1'), (['--cxx', '--child', main], '0'),
+                    (['--cxx', '--jobs', '2', dep, main], '1')):
+                if '--jobs' in args:
+                    for source in (dep, main):
+                        pathlib.Path(_filenames.replacesuffix(source, '.cpp')).unlink()
+                os.environ['_SPRITE_BUILD_IMPORT'] = value
+                run(*args)
+                assert '_SPRITE_BUILD_IMPORT' not in os.environ
+            os.environ['_SPRITE_BUILD_IMPORT'] = '1'
+            run('--subdir')
+            assert '_SPRITE_BUILD_IMPORT' not in os.environ
+        assert observed == [False, False, True, False, False], observed
+        assert launches == ['1', '0'], launches
+        """, roles=None)
 
   def test_python_frontend_launcher(self):
     self.build(r'''

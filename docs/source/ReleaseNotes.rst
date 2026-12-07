@@ -7,6 +7,8 @@ Unreleased
 
 An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
 the modules it imports from their images and does not load their compiled objects. A batch on Windows completes in one run (#333).
+A build that stops at C++ (``--cxx`` without ``--so``) no longer compiles
+the objects of the modules it imports.
 
 ``curry.save`` publishes the object and its record of imports as whole files.
 A save over a file that the process has loaded no longer changes the loaded
