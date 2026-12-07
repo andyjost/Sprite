@@ -13,6 +13,12 @@ link is replaced by the saved file; the file it named is left as it is. On
 Windows a save can be refused while another process has the destination or
 its record open.
 
+``curry.wait()`` now waits for LLVM hot compilation and cache publication
+of functions already hot at the call. ``curry.wait(module)`` selects that
+module's hot functions; queued work in a stopped tier or work without a live
+worker is left intact, and posted swaps take effect at a scheduler
+safepoint or the next evaluation (#372).
+
 On POSIX, a ``..`` component after a symbolic link to an existing directory
 now steps to the parent of the link's target. This applies to file arguments
 and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
