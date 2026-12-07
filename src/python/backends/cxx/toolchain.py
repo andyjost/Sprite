@@ -411,15 +411,16 @@ def generator_digest():
     digest.update(b'\0')
   return digest.hexdigest()[:16]
 
-def extend_plan_skeleton(interp, skeleton):
+def extend_plan_skeleton(interp, skeleton, *, disk=False):
   assert interp is not None
-  if interp.flags['interpret'] == 'all':
+  if interp.flags['interpret'] == 'all' and not disk:
     # Every module is interpreted from its image (see ICurry2Cpp.ends_plan).
     # The plan ends there, so a compiled object is never looked for.
     return
+  build = DiskBuild(interp) if disk else None
   flag, suffixes, _ = skeleton[-1]
-  skeleton[-1] = flag, suffixes, ICurry2Cpp(interp)
-  skeleton.append((plans.MAKE_TARGET_OBJECT, ['.cpp'], Cpp2So(interp)))
+  skeleton[-1] = flag, suffixes, ICurry2Cpp(interp, build=build)
+  skeleton.append((plans.MAKE_TARGET_OBJECT, ['.cpp'], Cpp2So(interp, build=build)))
   skeleton.append((plans.UNCONDITIONAL, [config.module_object_suffix()] , None))
 
 # The format stamp of a generated .cpp file.  The stamp heads the file.
@@ -515,9 +516,151 @@ def source_is_stale(file_in, currypath=None, interp=None):
       _interfaces.objects_current(source_interfaces(file_in),
           _interfaces.search_path(file_in, currypath))
 
+class DiskBuild:
+  """Receipts of this build, independent of the compiler's image session."""
+  def __init__(self, interp):
+    self.interp = interp
+    self.objects = {}
+
+  def _source(self, name, currypath):
+    if name.endswith(('.curry', '.icy', '.img', '.cpp', config.module_object_suffix())):
+      return name
+    plan = plans.makeplan(self.interp, plans.MAKE_ALL)
+    return next(_findcurry._modulefiles(plan, name, currypath), None)
+
+  def _imports(self, source):
+    from . import image
+    from ...toolchain import _curry2icurry
+    curryfile = _filenames.sourcefilename(source)
+    icy = _filenames.icurryfilename(source)
+    if curryfile.endswith('.curry') and os.path.isfile(curryfile) \
+        and not _curry2icurry.source_matches(curryfile, icy):
+      with open(curryfile, 'rb') as stream:
+        names = list(cache.SourceInfo(curryfile, stream.read()).imports)
+    else:
+      try:
+        names = list(image.read(_filenames.replacesuffix(source, '.img'))['imports'])
+      except (OSError, ValueError):
+        try:
+          names = list(_interfaces.imports(icy))
+        except (OSError, ValueError):
+          names = []
+    if _filenames.module_name(source) != 'Prelude' and 'Prelude' not in names:
+      names.insert(0, 'Prelude')
+    return names
+
+  @_findcurry.with_resolution
+  def prepare(self, name, currypath):
+    """Read dependencies using the image receipts of current disk objects."""
+    source = self._source(name, currypath)
+    if source is not None and not os.path.isdir(source):
+      self.imports(self._imports(source), currypath)
+
+  @_findcurry.with_resolution
+  def imports(self, names, currypath):
+    from . import image
+    from ...utility.binding import binding
+    currypath = _findcurry.import_path(self.interp, currypath)
+    if currypath is None:
+      currypath = list(self.interp.path)
+    seen = set()
+    checker = Cpp2So(self.interp)
+    def visit(name):
+      if name in seen or _findcurry.loaded_generation(name, self.interp) is not None:
+        return
+      seen.add(name)
+      source = self._source(name, currypath)
+      if source is None or os.path.isdir(source):
+        return # Let the ordinary importer diagnose missing modules/packages.
+      for dependency in self._imports(source):
+        visit(dependency)
+      objectfile = _filenames.replacesuffix(source, config.module_object_suffix())
+      if not os.path.isfile(objectfile) or not checker.stamp_is_current(objectfile, currypath):
+        return # The dependency graph must schedule missing/stale objects first.
+      try:
+        budget = image.read(_filenames.replacesuffix(source, '.img'))['budget']
+      except (OSError, ValueError, KeyError):
+        return
+      # Execution accepted a current object regardless of its image budget.
+      # Preserve that declaration/receipt view without opening the object.
+      # The ordinary image importer still validates source, route and imports.
+      with binding(self.interp.flags, 'inline_budget', budget):
+        self.interp._import_(name, currypath=currypath)
+    for name in names:
+      visit(name)
+
+  def reset(self):
+    from . import image
+    from ...utility.binding import binding
+    budget = self.interp.flags['inline_budget']
+    generation = _findcurry.loaded_generation('Prelude', self.interp)
+    if generation is not None and generation.source_spelling:
+      objectfile = _filenames.replacesuffix(
+          generation.source_spelling, config.module_object_suffix())
+      if os.path.isfile(objectfile) and Cpp2So(self.interp).stamp_is_current(objectfile):
+        budget = image.read(generation.image)['budget']
+    # reset reloads a previously loaded Prelude. Its declaration view must
+    # remain the one a current object supplied, even for a foreign budget.
+    with binding(self.interp.flags, 'inline_budget', budget):
+      self.interp.reset()
+
+  def remember(self, path):
+    from . import image
+    if path is not None and path.endswith(config.module_object_suffix()):
+      self.objects[_filenames.module_name(path)] = (
+          path, image.digest(path), image.digest(Cpp2So.stampfile(path)))
+    return path
+
+  def object(self, name, compiler, currypath):
+    from . import image
+    saved = self.objects.get(name)
+    if saved is not None:
+      path, digest, stamp = saved
+      for filename, expected in ((path, digest), (Cpp2So.stampfile(path), stamp)):
+        if image.digest(filename) != expected:
+          raise exceptions.CompileError(
+              'the completed product of module %s changed outside this batch: %r; '
+              'run sprite-make again' % (name, filename))
+      generation = _findcurry.loaded_generation(name, self.interp)
+      # A reset may resolve the same name from another source. Reuse only
+      # the translation represented by that newly loaded image.
+      icy = _filenames.icurryfilename(path)
+      same_input = generation is None or all(
+          image.digest(_filenames.replacesuffix(icy, suffix)) ==
+          generation.product_digest(suffix)
+          for suffix in ('.icy', '.fint', '.icurry'))
+      if same_input and compiler.stamp_is_current(path, currypath):
+        return path
+      del self.objects[name]
+    return None
+
+  def verify(self, except_path=None):
+    # Retiring a compiler session must not hide an unrelated outside write.
+    for name in list(self.interp.modules):
+      generation = _findcurry.loaded_generation(name, self.interp)
+      if generation is not None:
+        for path in generation.digests:
+          if except_path is None or path != os.path.realpath(except_path):
+            _findcurry.verify_product(generation, path)
+
+
 class ICurry2Cpp(ICurry2TargetSource):
   NAME = 'icurry2cpp'
   SUFFIX = '.cpp'
+
+  def __init__(self, interp, *, build=None):
+    super().__init__(interp)
+    self.build = build
+
+  def __call__(self, *args, **kwds):
+    if self.build is not None:
+      self.build.prepare(args[0], args[1])
+      self.build.verify()
+    product = super().__call__(*args, **kwds)
+    if self.build is not None:
+      self.build.verify(except_path=product)
+      self.build.reset()
+    return product
 
   def ends_plan(self, filename):
     '''
@@ -529,7 +672,7 @@ class ICurry2Cpp(ICurry2TargetSource):
     compile its interpreted functions after loading (see tiered.py).  A module with a current object never reaches this
     step: the object is the newest file.
     '''
-    return self.interp.flags['interpret'] == 'new' \
+    return self.build is None and self.interp.flags['interpret'] == 'new' \
         and filename.endswith(('.img',))
 
   @_findcurry.with_resolution
@@ -764,8 +907,9 @@ class Cpp2So(object):
   STAMP_SUFFIX = '.abi'
   manages_product_lock = True
 
-  def __init__(self, interp):
+  def __init__(self, interp, *, build=None):
     self.interp = interp
+    self.build = build
 
   def __repr__(self):
     return 'cpp2so'
@@ -778,7 +922,7 @@ class Cpp2So(object):
     compile that was cancelled) is interpreted from the image beside the
     file, which loadcurry reads. The jit flags select any later compile.  Without the image the plan goes on.
     '''
-    return self.interp.flags['interpret'] == 'new' \
+    return self.build is None and self.interp.flags['interpret'] == 'new' \
         and filename.endswith('.cpp') \
         and os.path.isfile(_filenames.icurryfilename(filename))
 
@@ -935,6 +1079,8 @@ class Cpp2So(object):
     trusted; the loader reads them once more before it opens the object
     (loader.load_module).
     '''
+    if self.build is not None:
+      return False
     from . import loader
     cppfile = _filenames.replacesuffix(sofile, '.cpp')
     _findcurry.verify_loaded_product(cppfile, self.interp)
@@ -1113,6 +1259,10 @@ class Cpp2So(object):
     'all' (extend_plan_skeleton), so the object is found by its name beside
     the current product, not through the plan.
     '''
+    if self.build is not None:
+      completed = self.build.object(modulename, self, currypath)
+      if completed is not None:
+        return completed
     generation = _findcurry.loaded_generation(modulename, self.interp)
     if generation is not None and generation.object:
       return _findcurry.verify_product(generation, generation.object)
@@ -1143,6 +1293,8 @@ class Cpp2So(object):
 
   def _object_provenance(self, name):
     """Destination identity of a link input, independent of its snapshot."""
+    if self.build is not None and name in self.build.objects:
+      return self.build.objects[name][0]
     h = getHandle(self.interp.modules[name])
     if h.sofilename is not None:
       return h.sofilename
@@ -1319,12 +1471,14 @@ class Cpp2So(object):
     file_in = _destination.canonical(file_in)
     _findcurry.verify_loaded_product(file_in, self.interp)
     names = self._importedModules(file_in)
+    if self.build is not None:
+      self.build.imports(names, _findcurry.imports_path(currypath, **ignored))
     self.interp._import_(names,
         currypath=_findcurry.import_path(self.interp,
             _findcurry.imports_path(currypath, **ignored)))
     imports = _findcurry.imports_path(currypath, **ignored)
     products = _destination.images(self.interp, names)
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or self.build is not None:
       for name in names:
         self._sofilename(name, imports)
         products.append(self._object_provenance(name))
@@ -1333,7 +1487,7 @@ class Cpp2So(object):
       # Regenerate C++ from the selected translation before compiling it.
       icyfile = _filenames.icurryfilename(selected)
       if os.path.isfile(icyfile):
-        file_in = ICurry2Cpp(self.interp)(icyfile, currypath, **ignored)
+        file_in = ICurry2Cpp(self.interp, build=self.build)(icyfile, currypath, **ignored)
       else:
         # A source-free generated input carries its own import receipt.
         # Validate it below before compiling into the private destination.
@@ -1556,17 +1710,19 @@ class Cpp2So(object):
       return None
     if not _productcache.enabled() or config.force_recompile_cxx():
       return None
-    if self.interp.flags['interpret'] == 'new':
+    if self.build is None and self.interp.flags['interpret'] == 'new':
       return None
     if _productcache.excluded(_filenames.curryfilename(file_in)):
       return None
     from ...toolchain import _destination
     names = _interfaces.imports(_filenames.icurryfilename(file_in))
+    if self.build is not None:
+      self.build.imports(names, _findcurry.imports_path(currypath, **kwds))
     self.interp._import_(names,
         currypath=_findcurry.import_path(self.interp,
             _findcurry.imports_path(currypath, **kwds)))
     products = _destination.images(self.interp, names)
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or self.build is not None:
       try:
         for name in names:
           self._sofilename(name, _findcurry.imports_path(currypath, **kwds))
