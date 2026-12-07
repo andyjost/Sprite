@@ -280,7 +280,11 @@ a reset as well, and loads the object it wrote; the object of a module
 that runs, or ran, interpreted without a library of its name loaded is
 refused, before and after a reset; issue #109), and the save-then-load
 sequence of the Quickstart twice with an edit between, each in a child
-process.  unit_loadsave.py
+process.  unit_issue357.py tests whole-file publication by curry.save,
+retained descriptors and mapped objects, interrupted publication with and
+without an old build stamp, permission preservation, replacement of destination
+links, refusal of directory destinations, directory write permission, cleanup,
+and executable programs (issue #357).  unit_loadsave.py
 tests the refusal of a second object of a loaded module name, decided
 before the object is opened (issue #109).  unit_reload.py tests that an
 edited source is not read again in one process and that the process says

@@ -6,8 +6,9 @@ from ..objects import CurryPackage
 from ..objects.handle import getHandle
 from ..objects.terms import check_live, check_module, Term
 from . import flags as flagmod
-import base64, os, re, shutil, sys, tempfile
+import base64, os, re, sys, tempfile
 from collections.abc import Mapping
+from contextlib import contextmanager
 
 
 class Flags(Mapping):
@@ -175,6 +176,8 @@ def save(interp, module, path, *, main=None, program_arguments=False):
     from .loadsave import goal_scheme_text
     scheme = goal_scheme_text(interp, getHandle(module).getsymbol(goal))
   try:
+    if os.path.isdir(path):
+      raise OSError('destination is a directory')
     with tempfile.TemporaryDirectory(prefix='sprite-save-') as work:
       directory = os.path.join(work, '.curry', config.intermediate_subdir())
       os.makedirs(directory)
@@ -197,8 +200,7 @@ def save(interp, module, path, *, main=None, program_arguments=False):
 
       if main is None:
         product = compile_module(module)
-        shutil.copyfile(product, path)
-        shutil.copyfile(product + '.imports', path + '.imports')
+        _publish_saved_object(product, path)
       else:
         # Keep imports before their users: the dynamic linker needs their
         # SONAMEs mapped before it opens an object that refers to them.
@@ -246,11 +248,67 @@ with tempfile.TemporaryDirectory(prefix='sprite-program-') as work:
         if sys.platform == 'win32':
           _save_windows_program(interp, path, program, work)
         else:
-          with open(path, 'w', encoding='utf-8') as stream:
-            stream.write(program)
-          os.chmod(path, os.stat(path).st_mode | 0o111)
+          from .. import cache
+          with _save_temporary(path) as pending:
+            cache.write_file(pending, program)
+            mode = _saved_mode(path, pending)
+            os.chmod(pending, mode | 0o111)
+            os.replace(pending, path)
   except (OSError, exceptions.CurryError) as error:
     raise exceptions.LoadError('cannot save %r on backend %r: %s' % (path, backend, error)) from None
+
+
+@contextmanager
+def _save_temporary(path):
+  """Own a sibling temporary file until publication, including on interrupt."""
+  fd, pending = tempfile.mkstemp(prefix='.sprite-save-', suffix=os.path.splitext(path)[1],
+      dir=os.path.dirname(absolute_path(path)))
+  try:
+    os.close(fd)
+    yield pending
+  finally:
+    try:
+      os.unlink(pending)
+    except FileNotFoundError:
+      pass
+
+
+def _saved_mode(path, pending):
+  """Keep destination permissions, or the ordinary creation mode if absent."""
+  import stat
+  try:
+    mode = os.stat(path).st_mode
+  except FileNotFoundError:
+    mode = os.stat(pending).st_mode
+  return stat.S_IMODE(mode)
+
+
+def _publish_saved_object(product, path):
+  """Invalidate provenance, publish the whole object, then its whole record."""
+  from .. import cache
+  from ..backends.cxx import toolchain, curryrtbindings
+  path = absolute_path(path)
+  record_path = path + '.imports'
+  with open(product + '.imports', 'rb') as stream:
+    receipt = stream.read()
+  with _save_temporary(path) as pending, _save_temporary(record_path) as record:
+    with open(product, 'rb') as stream:
+      cache.write_file(pending, stream.read())
+    cache.write_file(record, receipt)
+    if os.name == 'posix':
+      os.chmod(pending, _saved_mode(path, pending))
+      os.chmod(record, _saved_mode(record_path, record))
+    # Without either form of provenance a fresh load refuses the object.
+    toolchain.Cpp2So.remove_stamp(path)
+    try:
+      os.unlink(record_path)
+    except FileNotFoundError:
+      pass
+    try:
+      curryrtbindings.publish_object(pending, path)
+    except RuntimeError as error:
+      raise exceptions.LoadError(str(error)) from None
+    os.replace(record, record_path)
 
 
 def _save_windows_program(interp, path, program, work):
