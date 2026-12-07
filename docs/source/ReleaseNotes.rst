@@ -5,6 +5,14 @@ Release Notes
 Unreleased
 ==========
 
+``curry.save`` publishes the object and its record of imports as whole files.
+A save over a file that the process has loaded no longer changes the loaded
+object (#357). Saving requires write permission in the destination directory,
+even when the existing file is writable. A destination that is a symbolic
+link is replaced by the saved file; the file it named is left as it is. On
+Windows a save can be refused while another process has the destination or
+its record open.
+
 ``curry.wait()`` now waits for LLVM hot compilation and cache publication
 of functions already hot at the call. ``curry.wait(module)`` selects that
 module's hot functions; queued work in a stopped tier or work without a live
