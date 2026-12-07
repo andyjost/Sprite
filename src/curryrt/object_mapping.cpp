@@ -9,6 +9,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <list>
+#include <iostream>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
@@ -27,9 +30,12 @@ namespace curryrt
     struct File
     {
       ObjectMapping facts;
-      std::vector<unsigned char> bytes;
+      // Only header/data blocks are retained for inspection; executable code
+      // is hashed directly from the stream and discarded.
+      std::map<size_t, std::vector<unsigned char>> blocks;
       explicit File(std::string const & path)
       {
+        auto read_start=std::chrono::steady_clock::now();
 #if defined(_WIN32)
         auto raw = _wfopen(std::filesystem::u8path(path).c_str(), L"rb");
 #else
@@ -54,35 +60,95 @@ namespace curryrt
           facts.inode = info.st_ino;
         }
 #endif
+        facts.read_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-read_start).count();
+        ObjectDigest digest;
         unsigned char buffer[65536];
-        while(auto n = std::fread(buffer, 1, sizeof(buffer), raw))
-          bytes.insert(bytes.end(), buffer, buffer+n);
-        if(std::ferror(raw)) { bytes.clear(); return; }
-        facts.size = bytes.size();
-        // mapping_open reads this before opening the target. These are NOT
-        // certified mapped bytes: publication before the loader is issue #361.
-        // The failed-open inventory can only read a discovered dependency
-        // afterwards; pre-open evidence there needs a caller-selected file.
-        auto start = std::chrono::steady_clock::now();
-        facts.sha256 = object_sha256(bytes.data(), bytes.size());
-        facts.digest_seconds = std::chrono::duration<double>(
-            std::chrono::steady_clock::now()-start).count();
+        std::vector<std::pair<uint64_t,uint64_t>> ranges;
+        bool keep_all=false;
+        for(;;)
+        {
+          auto start=std::chrono::steady_clock::now();
+          auto n=std::fread(buffer,1,sizeof(buffer),raw);
+          facts.read_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+          if(!n) break;
+          start=std::chrono::steady_clock::now();
+          digest.update(buffer,n);
+          facts.digest_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+          start=std::chrono::steady_clock::now();
+          if(!facts.size)
+          {
+            blocks[0]={buffer,buffer+n};
+            // Inspect the file headers from the first block, before streaming
+            // the rest. ELF names/BOM data and PE exports are in data segments.
+            try
+            {
+              if(number(0,4)==0x464c457f)
+              {
+                bool wide=number(4,1)==2, little=number(5,1)==1;
+                auto e=[&](size_t p,unsigned w){return number(p,w,little);};
+                auto ph=e(wide?32:28,wide?8:4), stride=e(wide?54:42,2), count=e(wide?56:44,2);
+                for(size_t i=0;i<count;++i)
+                {
+                  auto p=ph+i*stride;
+                  auto flags=e(p+(wide?4:24),4);
+                  if(e(p,4)==1 && !(flags&1))
+                  {
+                    auto offset=e(p+(wide?8:4),wide?8:4);
+                    ranges.emplace_back(offset,offset+e(p+(wide?32:16),wide?8:4));
+                  }
+                }
+              }
+              else if(number(0,2)==0x5a4d)
+              {
+                auto nt=number(0x3c,4), opt=nt+24, count=number(nt+6,2), size=number(nt+20,2);
+                for(size_t i=0;i<count;++i)
+                {
+                  auto p=opt+size+i*40;
+                  if(!(number(p+36,4)&0x20000000))
+                  {
+                    auto offset=number(p+20,4);
+                    ranges.emplace_back(offset,offset+number(p+16,4));
+                  }
+                }
+              }
+              else if(number(0,4)==0xfeedfacf || number(0,4)==0xcffaedfe)
+                ranges.emplace_back(0,32+number(20,4,number(0,4)==0xfeedfacf));
+            }
+            catch(std::out_of_range const &) { keep_all=true; }
+          }
+          else if(keep_all || std::any_of(ranges.begin(),ranges.end(),[&](auto range) {
+              return facts.size<range.second && facts.size+n>range.first;
+            })) blocks[facts.size]={buffer,buffer+n};
+          facts.size+=n;
+          facts.inspect_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+        }
+        if(std::ferror(raw)) { blocks.clear(); facts.sha256.clear(); return; }
+        // Identity and digest come from this same stream, once. They do not
+        // certify bytes mapped after a concurrent publication (issue #361).
+        auto start=std::chrono::steady_clock::now();
+        facts.sha256=digest.finish();
+        facts.digest_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+      }
+      unsigned char byte(size_t offset) const
+      {
+        auto i=blocks.upper_bound(offset);
+        if(i==blocks.begin()) throw std::out_of_range("object header");
+        --i;
+        if(offset-i->first>=i->second.size()) throw std::out_of_range("object header");
+        return i->second[offset-i->first];
       }
       uint64_t number(size_t offset, unsigned width, bool little=true) const
       {
-        if(offset > bytes.size() || width > bytes.size()-offset)
-          throw std::out_of_range("object header");
         uint64_t n=0;
-        for(unsigned i=0; i<width; ++i)
-          n = (n<<8) | bytes[offset+(little ? width-1-i : i)];
+        for(unsigned i=0;i<width;++i)
+          n=(n<<8)|byte(offset+(little ? width-1-i : i));
         return n;
       }
       std::string string(size_t offset) const
       {
-        if(offset >= bytes.size()) throw std::out_of_range("object string");
-        auto end = std::find(bytes.begin()+offset, bytes.end(), 0);
-        if(end == bytes.end()) throw std::out_of_range("object string");
-        return std::string(bytes.begin()+offset, end);
+        std::string result;
+        while(auto c=byte(offset++)) result+=char(c);
+        return result;
       }
     };
 
@@ -97,7 +163,6 @@ namespace curryrt
     struct Names
     {
       std::string own;
-      std::vector<std::pair<std::string, std::string>> imports;
     };
 
     // Read names only; malformed/foreign headers are left to the OS loader.
@@ -126,25 +191,18 @@ namespace curryrt
             if(type==2) { dynamic=off; length=size; }
           }
           uint64_t strings=0, own=0;
-          std::vector<uint64_t> needed;
           for(size_t p=dynamic; dynamic && p<dynamic+length; p+=wide?16:8)
           {
             auto tag=e(p,wide?8:4), value=e(p+(wide?8:4),wide?8:4);
             if(!tag) break;
             if(tag==5) strings=value;
             if(tag==14) own=value;
-            if(tag==1) needed.push_back(value);
           }
           for(auto s: segments)
             if(strings>=s.address && strings-s.address<s.size)
             {
               auto base=s.offset+strings-s.address;
               if(own) out.own=module_name(f.string(base+own));
-              for(auto offset: needed)
-              {
-                auto path=f.string(base+offset), name=module_name(path);
-                if(!name.empty()) out.imports.emplace_back(name,path);
-              }
               break;
             }
         }
@@ -158,12 +216,7 @@ namespace curryrt
           {
             auto cmd=e(p,4)&0x7fffffff, size=e(p+4,4);
             if(size<8) break;
-            if(cmd==0xc || cmd==0xd || cmd==0x18 || cmd==0x1f || cmd==0x23)
-            {
-              auto path=f.string(p+e(p+8,4)), name=module_name(path);
-              if(cmd==0xd) out.own=name;
-              else if(!name.empty()) out.imports.emplace_back(name,path);
-            }
+            if(cmd==0xd) out.own=module_name(f.string(p+e(p+8,4)));
             p+=size;
           }
         }
@@ -194,12 +247,6 @@ namespace curryrt
               if(at(record,4)!=bom::VERSION) break;
               auto fullname=at(record+8,8);
               if(fullname) out.own=f.string(offset(fullname-base));
-              auto imports=at(record+24,8), count=at(record+32,4);
-              for(size_t j=0;j<count;++j)
-              {
-                auto name=f.string(offset(at(imports-base+8*j,8)-base));
-                out.imports.emplace_back(name,name+".dll");
-              }
               break;
             }
         }
@@ -208,90 +255,209 @@ namespace curryrt
       return out;
     }
 
+    struct Entry : ObjectMapping
+    {
+      size_t owners = 0;
+      uint64_t order = 0;
+      bool pinned = false;
+    };
     struct Store
     {
-      std::mutex mutex; // Leaf: snapshots and transitions only.
-      std::vector<ObjectMapping> entries;
+      std::mutex mutex; // Leaf; every public entry first takes HeapScope.
+      std::string inventory_error;
+      uint64_t next_order = 0;
+      std::list<Entry> entries;
+      std::unordered_map<std::string, std::vector<Entry *>> names;
+      std::unordered_map<void *, Entry *> handles;
+      std::unordered_map<Entry *, std::list<Entry>::iterator> positions;
     };
     Store & store() { static auto * s=new Store; return *s; }
-    [[noreturn]] void uncertain(ObjectMapping const & entry)
+    std::string refusal(ObjectMapping const & entry)
     {
-      throw DynloadError("Cannot load compiled object for module '" + entry.name +
+      return "Cannot load compiled object for module '" + entry.name +
           "': the first load of its compiled object failed after the object was mapped: '" +
-          entry.failure + "'. Start a new process.");
+          entry.failure + "'. Start a new process.";
+    }
+    void check_name_locked(std::string const & name)
+    {
+      if(name.empty()) return;
+      auto found=store().names.find(name);
+      if(found!=store().names.end())
+        for(auto e: found->second)
+          if(e->state=="uncertain") throw MappingRefusal(refusal(*e));
     }
     void check_name(std::string const & name)
     {
-      if(name.empty()) return;
       std::lock_guard<std::mutex> lock(store().mutex);
-      for(auto const & e: store().entries)
-        if(e.name==name && e.state=="uncertain") uncertain(e);
+      check_name_locked(name);
     }
-    size_t append(ObjectMapping facts, std::string const & name,
+    void name_entry(Entry & e, std::string const & name)
+    {
+      auto & old=store().names[e.name];
+      old.erase(std::remove(old.begin(),old.end(),&e),old.end());
+      if(old.empty()) store().names.erase(e.name);
+      else old.front()->first=true;
+      e.name=name;
+      auto & entries=store().names[name];
+      auto position=std::lower_bound(entries.begin(),entries.end(),e.order,
+          [](Entry const * prior, uint64_t order) { return prior->order<order; });
+      e.first=position==entries.begin();
+      if(e.first && !entries.empty()) entries.front()->first=false;
+      entries.insert(position,&e);
+    }
+    Entry * append(ObjectMapping facts, std::string const & name,
                   std::string const & requested, std::string const & path, void * handle)
     {
-      facts.name=name; facts.requested_path=requested; facts.load_path=path; facts.handle=handle;
+      facts.requested_path=requested; facts.load_path=path; facts.handle=handle;
       std::lock_guard<std::mutex> lock(store().mutex);
-      facts.first=std::none_of(store().entries.begin(),store().entries.end(),
-          [&](auto const & e){return e.name==name;});
-      store().entries.push_back(std::move(facts));
-      return store().entries.size()-1;
+      store().entries.emplace_back();
+      auto & e=store().entries.back();
+      e.order=store().next_order++;
+      store().positions[&e]=std::prev(store().entries.end());
+      static_cast<ObjectMapping &>(e)=std::move(facts);
+      name_entry(e,name);
+      if(handle) store().handles[handle]=&e;
+      return &e;
+    }
+    void discard(Entry * entry)
+    {
+      std::lock_guard<std::mutex> lock(store().mutex);
+      auto & named=store().names[entry->name];
+      named.erase(std::remove(named.begin(),named.end(),entry),named.end());
+      if(named.empty()) store().names.erase(entry->name);
+      else named.front()->first=true;
+      auto position=store().positions.at(entry);
+      store().positions.erase(entry);
+      store().entries.erase(position);
     }
     bool recorded(void * handle)
     {
       std::lock_guard<std::mutex> lock(store().mutex);
-      for(auto const & e: store().entries) if(e.handle==handle) return true;
-      return false;
+      return store().handles.count(handle);
     }
-    void * reuse(std::string const & requested, std::string const & path,
-                  std::string const & name)
+    void attach(Entry * entry, void * handle)
     {
-      if(auto handle=platform::retain_loaded(path))
+      std::lock_guard<std::mutex> lock(store().mutex);
+      entry->handle=handle;
+      store().handles[handle]=entry;
+    }
+    double inventory()
+    {
+      auto start=std::chrono::steady_clock::now();
+      double evidence_seconds=0;
+      // No record mutex across enumeration, symbol lookup, or loader calls.
+      // NOLOAD does not replay dependency search or create a mapping.
+      // Recorded handles skip inspection. Non-Curry images are re-probed:
+      // foreign unloads can recycle their handles between snapshots.
+      std::string error;
+      auto images=platform::mapped_images(&error);
       {
-        bool known=recorded(handle);
-        platform::unload(handle,nullptr);
-        if(!known) return nullptr;
-        mapping_check(handle);
-        auto record=static_cast<bom::Module const *>(platform::symbol(handle,"_bom_"));
-        if(!name.empty() && record && record->version==bom::VERSION && record->fullname && name!=record->fullname)
-        {
-          auto failure="cannot load " + requested + ": module name " + record->fullname + " differs from stated name " + name;
-          mapping_failed(handle,failure);
-          throw DynloadError(failure);
-        }
-        return handle;
+        std::lock_guard<std::mutex> lock(store().mutex);
+        store().inventory_error=std::move(error);
       }
-      return nullptr;
+      for(auto const & path: images)
+      {
+        if(path.empty()) continue;
+        auto handle=platform::retain_loaded(path);
+        if(!handle) continue; // A foreign unload raced the snapshot.
+        if(recorded(handle)) { platform::unload(handle,nullptr); continue; }
+        auto record=static_cast<bom::Module const *>(platform::symbol(handle,"_bom_"));
+        if(!record) { platform::unload(handle,nullptr); continue; }
+        auto actual=platform::path_of_object_holding(record);
+        // dlsym also searches dependencies: retain the image that owns _bom_.
+        auto own=platform::retain_loaded(actual);
+        platform::unload(handle,nullptr);
+        if(!own) continue;
+        if(recorded(own)) { platform::unload(own,nullptr); continue; }
+        File file(actual);
+        auto inspect_start=std::chrono::steady_clock::now();
+        auto name=inspect(file).own;
+        file.facts.inspect_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-inspect_start).count();
+        evidence_seconds+=file.facts.read_seconds+file.facts.inspect_seconds+file.facts.digest_seconds;
+        if(record->version==bom::VERSION && record->fullname) name=record->fullname;
+        file.facts.found_mapped=true;
+        file.facts.evidence_after_mapping=true;
+        file.facts.state="found";
+        auto e=append(file.facts,name,actual,actual,own);
+        e->pinned=true;
+      }
+      return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count()-evidence_seconds;
     }
-    void inventory(Names const & names, std::string const & failure)
+    void validate(void * handle, std::string const & requested, std::string name)
     {
-      for(auto const & imp: names.imports)
-        if(auto handle=platform::retain_loaded(imp.second))
+      mapping_check(handle);
+      try
+      {
+        auto record=static_cast<bom::Module const *>(platform::symbol(handle,"_bom_"));
+        if(!record) throw DynloadError("no symbol _bom_ in " + requested);
+        if(record->version!=bom::VERSION)
+          throw DynloadError("cannot load " + requested + ": its bill of materials has layout version " +
+              std::to_string(record->version) + ", and this runtime reads version " +
+              std::to_string(bom::VERSION) + ".  Compile the module again.");
+        if(!record->fullname)
+          throw DynloadError("cannot load " + requested + ": the module has no name");
+        if(name.empty())
         {
-          if(recorded(handle)) { platform::unload(handle,nullptr); continue; }
-          auto addr=platform::symbol(handle,"_bom_");
-          auto path=addr ? platform::path_of_object_holding(addr) : imp.second;
-          File file(path);
-          append(file.facts,imp.first,path,imp.second,handle);
-          mapping_failed(handle,failure);
-          inventory(inspect(file),failure);
+          name=record->fullname;
+          std::lock_guard<std::mutex> lock(store().mutex);
+          auto & e=*store().handles.at(handle);
+          if(e.name!=name) name_entry(e,name);
         }
+        check_name(name);
+        if(name!=record->fullname)
+          throw DynloadError("cannot load " + requested + ": module name " + record->fullname + " differs from stated name " + name);
+      }
+      catch(std::exception const & e) { mapping_failed(handle,e.what()); throw; }
     }
   }
 
-  void mapping_preflight(std::string const & name) { check_name(name); }
-
+  namespace { thread_local bool adoption_failure=false; }
+  void mapping_test_adoption_failure(bool enabled) { adoption_failure=enabled; }
+  void mapping_adoption_checkpoint()
+  {
+    if(adoption_failure)
+    {
+      adoption_failure=false;
+      throw DynloadError("injected failure after adoption steps");
+    }
+  }
+  std::string mapping_inventory_error()
+  {
+    HeapScope heap;
+    std::lock_guard<std::mutex> lock(store().mutex);
+    return store().inventory_error;
+  }
+  void mapping_preflight(std::string const & name) { HeapScope heap; check_name(name); }
+  void mapping_rethrow_refusal(std::string const & text)
+  {
+    HeapScope heap;
+    std::string prefix="Cannot load compiled object for module '";
+    if(text.compare(0,prefix.size(),prefix)!=0) return;
+    auto end=text.find("':",prefix.size());
+    if(end==std::string::npos) return;
+    std::lock_guard<std::mutex> lock(store().mutex);
+    auto found=store().names.find(text.substr(prefix.size(),end-prefix.size()));
+    if(found!=store().names.end())
+      for(auto e: found->second)
+        if(e->state=="uncertain" && refusal(*e)==text) throw MappingRefusal(text);
+  }
   ObjectMapping object_file_digest(std::string const & path) { return File(path).facts; }
 
   std::vector<ObjectMapping> object_mappings(std::string const & name)
   {
+    HeapScope heap;
     std::lock_guard<std::mutex> lock(store().mutex);
     std::vector<ObjectMapping> out;
-    for(auto const & e: store().entries)
-      if(name.empty() || name==e.name) out.push_back(e);
+    if(name.empty())
+      for(auto const & e: store().entries) out.push_back(e);
+    else
+    {
+      auto found=store().names.find(name);
+      if(found!=store().names.end())
+        for(auto e: found->second) out.push_back(*e);
+    }
     return out;
   }
-
   bool first_object_matches(std::string const & name, std::string const & path)
   {
     auto entries=object_mappings(name);
@@ -299,120 +465,178 @@ namespace curryrt
     auto file=object_file_digest(path);
     return !file.sha256.empty() && file.size==entries[0].size && file.sha256==entries[0].sha256;
   }
-
   void mapping_check(void * handle)
   {
+    HeapScope heap;
     std::lock_guard<std::mutex> lock(store().mutex);
-    for(auto const & e: store().entries)
-      if(e.handle==handle)
-      {
-        if(e.state=="uncertain") uncertain(e);
-        // A shortcut can reuse an older bound handle after another mapping
-        // of this name failed. The quarantine belongs to the whole name.
-        if(!e.name.empty())
-          for(auto const & other: store().entries)
-            if(other.name==e.name && other.state=="uncertain") uncertain(other);
-        return;
-      }
-    throw DynloadError("compiled object has no mapping record");
+    auto found=store().handles.find(handle);
+    if(found==store().handles.end()) throw DynloadError("compiled object has no mapping record");
+    if(found->second->state=="uncertain") throw MappingRefusal(refusal(*found->second));
+    check_name_locked(found->second->name);
   }
-
   void mapping_failed(void * handle, std::string const & failure)
   {
+    HeapScope heap;
     std::lock_guard<std::mutex> lock(store().mutex);
-    for(auto & e: store().entries)
-      if(e.handle==handle && e.state!="uncertain") { e.state="uncertain"; e.failure=failure; }
+    auto & e=*store().handles.at(handle);
+    if(e.state!="uncertain") { e.state="uncertain"; e.failure=failure; }
   }
-
   void mapping_bound(void * handle)
   {
+    HeapScope heap;
     mapping_check(handle);
     std::lock_guard<std::mutex> lock(store().mutex);
-    for(auto & e: store().entries) if(e.handle==handle) e.state="bound";
+    store().handles.at(handle)->state="bound";
+  }
+  void mapping_acquire(void * handle)
+  {
+    HeapScope heap;
+    std::lock_guard<std::mutex> lock(store().mutex);
+    ++store().handles.at(handle)->owners;
+  }
+  void mapping_pin(void * handle)
+  {
+    HeapScope heap;
+    std::lock_guard<std::mutex> lock(store().mutex);
+    store().handles.at(handle)->pinned=true;
+  }
+  void mapping_release(void * handle)
+  {
+    // Finalizers in an unusable fork child must not touch inherited locks.
+    if(fork_poisoned()) return;
+    HeapScope heap(false);
+    bool release=false;
+    {
+      std::lock_guard<std::mutex> lock(store().mutex);
+      auto found=store().handles.find(handle);
+      if(found==store().handles.end()) return;
+      auto & e=*found->second;
+      if(e.owners && --e.owners==0 && !e.pinned && e.state=="bound")
+      {
+        e.state="released";
+        e.handle=nullptr;
+        store().handles.erase(found);
+        release=true;
+      }
+    }
+    // The round 1 compatibility exception lives here alone.
+    if(release)
+    {
+      std::string error;
+      if(!platform::unload(handle,&error)) std::cerr << error << std::endl;
+    }
   }
 
   void * mapping_open(std::string const & requested, std::string const & path,
-                      std::string const & stated)
+                      std::string const & stated, bool * os_failed)
   {
-    // The heap gate serializes the complete transaction, including Binder.
-    // No OS loader or runtime call occurs with the leaf mutex held.
+    if(os_failed) *os_failed=false;
+    auto start=std::chrono::steady_clock::now();
     HeapScope heap;
+    double wait=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
     check_name(stated);
-    // No digest is needed for a retained mapping: this operation opens no file.
-    if(!stated.empty())
-      if(auto handle=reuse(requested,path,stated)) return handle;
-    File file(path);
+    // A foreign caller may already have mapped this very target. Discover
+    // that origin before reserving an explicit open, including relative paths.
+    // The actual load below still selects the handle, and is inventoried too.
+    double before_inventory=inventory();
+    // Even a retained full-path mapping goes through the actual load: this
+    // preserves loader selection and promotion from local to global scope.
+    // The no-load query only avoids hashing evidence we already retain.
+    if(std::filesystem::u8path(path).is_absolute())
+      if(auto queried=platform::retain_loaded(path))
+      {
+        bool known=recorded(queried);
+        platform::unload(queried,nullptr);
+        if(known)
+        {
+          mapping_check(queried);
+          std::string error;
+          auto handle=platform::load(path,&error);
+          if(!handle)
+          {
+            inventory();
+            if(os_failed) *os_failed=true;
+            throw DynloadError(error);
+          }
+          if(recorded(handle)) platform::unload(handle,nullptr);
+          else
+          {
+            auto actual=platform::loaded_path(handle);
+            File evidence(actual);
+            evidence.facts.found_mapped=true;
+            evidence.facts.evidence_after_mapping=true;
+            append(evidence.facts,stated,requested,actual,handle);
+          }
+          inventory();
+          validate(handle,requested,stated);
+          return handle;
+        }
+      }
+    bool bare=!std::filesystem::u8path(path).has_parent_path();
+    File file(bare ? std::string() : path);
+    auto inspect_start=std::chrono::steady_clock::now();
     Names names=inspect(file);
+    file.facts.inspect_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-inspect_start).count();
+    file.facts.wait_seconds=wait;
     auto name=stated.empty() ? names.own : stated;
     check_name(name);
-    // A no-load reference cannot map anything. Deduplicate by retained handle,
-    // not path or digest; a path may now name different bytes (#361).
-    if(stated.empty())
-      if(auto handle=reuse(requested,path,name)) return handle;
-    size_t index=append(file.facts,name,requested,path,nullptr);
+    auto entry=append(file.facts,name,requested,path,nullptr);
     std::string error;
+    auto load_start=std::chrono::steady_clock::now();
     auto handle=platform::load(path,&error);
+    entry->loader_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-load_start).count();
     if(!handle)
     {
-      // OS failure alone proves nothing. Query target and known dependencies.
-      handle=platform::retain_loaded(path);
-      if(handle)
+      // Settle the target separately. A surviving target keeps its own
+      // reservation; dependencies discovered below are merely found mapped.
+      auto target=bare ? nullptr : platform::retain_loaded(path);
+      if(target && !recorded(target))
       {
-        { std::lock_guard<std::mutex> lock(store().mutex); store().entries[index].handle=handle; }
-        mapping_failed(handle,error);
+        attach(entry,target);
+        mapping_failed(target,error);
       }
-      inventory(names,error);
-      if(!handle)
+      else
       {
-        std::lock_guard<std::mutex> lock(store().mutex);
-        store().entries.erase(store().entries.begin()+index);
+        if(target) platform::unload(target,nullptr);
+        inventory();
+        discard(entry); // The loader did not map an unrecorded target.
+        if(os_failed) *os_failed=true;
+        throw DynloadError(error);
       }
+      inventory();
+      if(os_failed) *os_failed=true;
       throw DynloadError(error);
     }
-    // Distinct spellings can still resolve to the same retained handle.
-    // The reservation did not create a second mapping in that case.
     if(recorded(handle))
     {
       platform::unload(handle,nullptr);
-      {
-        std::lock_guard<std::mutex> lock(store().mutex);
-        store().entries.erase(store().entries.begin()+index);
-      }
-      mapping_check(handle);
-      auto record=static_cast<bom::Module const *>(platform::symbol(handle,"_bom_"));
-      if(!name.empty() && record && record->version==bom::VERSION && record->fullname && name!=record->fullname)
-      {
-        auto failure="cannot load " + requested + ": module name " + record->fullname + " differs from stated name " + name;
-        mapping_failed(handle,failure);
-        throw DynloadError(failure);
-      }
-      return handle;
+      discard(entry);
+      entry=nullptr;
     }
-    // The open's reference is transferred immediately, before even _bom_.
-    { std::lock_guard<std::mutex> lock(store().mutex); store().entries[index].handle=handle; }
-    try
+    else
     {
-      auto record=static_cast<bom::Module const *>(platform::symbol(handle,"_bom_"));
-      if(!record) throw DynloadError("no symbol _bom_ in " + requested);
-      if(record->version!=bom::VERSION)
-        throw DynloadError("cannot load " + requested + ": its bill of materials has layout version " +
-            std::to_string(record->version) + ", and this runtime reads version " +
-            std::to_string(bom::VERSION) + ".  Compile the module again.");
-      if(!record->fullname || !*record->fullname)
-        throw DynloadError("cannot load " + requested + ": the module has no name");
-      if(name.empty())
+      attach(entry,handle); // Own the loader reference before _bom_.
+      if(bare)
       {
-        name=record->fullname;
+        auto actual=platform::loaded_path(handle);
+        File evidence(actual);
+        auto duration=entry->loader_seconds;
         std::lock_guard<std::mutex> lock(store().mutex);
-        auto & e=store().entries[index]; e.name=name;
-        e.first=std::none_of(store().entries.begin(),store().entries.begin()+index,
-            [&](auto const & prior){return prior.name==name;});
+        static_cast<ObjectMapping &>(*entry)=evidence.facts;
+        entry->name=name; entry->requested_path=requested; entry->load_path=actual;
+        entry->handle=handle; entry->first=store().names[name].front()==entry;
+        entry->found_mapped=true; entry->evidence_after_mapping=true;
+        entry->loader_seconds=duration; entry->wait_seconds=wait;
       }
-      check_name(name);
-      if(name!=record->fullname)
-        throw DynloadError("cannot load " + requested + ": module name " + record->fullname + " differs from stated name " + name);
     }
-    catch(std::exception const & e) { mapping_failed(handle,e.what()); throw; }
+    double inventory_seconds=before_inventory+inventory();
+    validate(handle,requested,name);
+    if(entry)
+    {
+      std::lock_guard<std::mutex> lock(store().mutex);
+      entry->inventory_seconds=inventory_seconds;
+      entry->open_seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+    }
     return handle;
   }
 }

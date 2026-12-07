@@ -1,4 +1,4 @@
-"""Every compiled Curry mapping has one retained native record."""
+"""Native records of explicit and loader-discovered Curry mappings."""
 import cytest # from ./lib; must be first
 from curry import config
 import os, pathlib, tempfile, unittest
@@ -16,34 +16,46 @@ root = pathlib.Path(directory)
 suffix = config.module_object_suffix()
 
 def complete():
+    assert not rt._curryrtbindings._mapping_inventory_error()
     if sys.platform != 'linux':
-        print('SKIP mapping-table completeness: requires Linux /proc/self/maps')
+        print('SKIP mapping-table completeness: this reader uses Linux dl_iterate_phdr')
         return
+    class Image(ctypes.Structure):
+        _fields_ = [('base', ctypes.c_size_t), ('name', ctypes.c_char_p),
+                    ('headers', ctypes.c_void_p), ('count', ctypes.c_ushort)]
+    class Address(ctypes.Structure):
+        _fields_ = [('filename', ctypes.c_char_p), ('base', ctypes.c_void_p),
+                    ('symbol', ctypes.c_char_p), ('address', ctypes.c_void_p)]
+    callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(Image),
+                               ctypes.c_size_t, ctypes.c_void_p)
+    images = []
+    @callback
+    def visit(info, size, context):
+        images.append((info.contents.base, os.fsdecode(info.contents.name or b'')))
+        return 0
+    process = ctypes.CDLL(None)
+    process.dl_iterate_phdr.argtypes = [callback, ctypes.c_void_p]
+    process.dl_iterate_phdr(visit, None)
+    process.dladdr.argtypes = [ctypes.c_void_p, ctypes.POINTER(Address)]
+    process.dladdr.restype = ctypes.c_int
     entries = rt.object_mappings()
-    identities = {(e['device'], e['inode']) for e in entries if e['identity']}
-    for line in pathlib.Path('/proc/self/maps').read_text().splitlines():
-        fields = line.split(None, 5)
-        if len(fields) < 6 or not fields[5].removesuffix(' (deleted)').endswith(suffix):
-            continue
-        path = fields[5].removesuffix(' (deleted)')
-        major, minor = (int(n, 16) for n in fields[3].split(':'))
-        identity = os.makedev(major, minor), int(fields[4])
-        if identity in identities:
-            continue
-        # Include private tier/first-use objects outside .curry directories.
-        # RTLD_NOLOAD cannot create a mapping; only Curry objects export _bom_.
-        is_module = '/.curry/' in path or path.startswith(str(root))
+    handles = {e['handle'] for e in entries if e['handle']}
+    import _ctypes
+    for base, path in images:
+        lib = ctypes.CDLL(path or None, mode=os.RTLD_NOLOAD | os.RTLD_LAZY)
         try:
-            lib = ctypes.CDLL(path, mode=os.RTLD_NOLOAD)
-        except OSError:
-            lib = None
-        if lib is not None:
-            import _ctypes
             try:
-                is_module = is_module or hasattr(lib, '_bom_')
-            finally:
-                _ctypes.dlclose(lib._handle)
-        assert not is_module, (path, identity, entries)
+                symbol = ctypes.addressof(ctypes.c_char.in_dll(lib, '_bom_'))
+            except ValueError:
+                continue
+            owner = Address()
+            assert process.dladdr(symbol, ctypes.byref(owner))
+            # dlsym can find a dependency's symbol. Inspect the owning image.
+            if owner.base == base:
+                assert lib._handle in handles, (path, base, entries)
+        finally:
+            _ctypes.dlclose(lib._handle)
+    _ctypes.dlclose(process._handle)
 
 def mapped(path):
     if os.name == 'nt':
@@ -92,7 +104,9 @@ def handmade(name, body, runtime=False):
     src = root / (name + '.cpp')
     target = root / (name + suffix)
     src.write_text('#include "curryrt/bom.hpp"\n#include <stdexcept>\n'
-        '#include <cstdlib>\n#include "curryrt/object_mapping.hpp"\n'
+        '#include <cstdlib>\n#include <atomic>\n#include <thread>\n'
+        '#include "curryrt/object_mapping.hpp"\n#include "curryrt/dynload.hpp"\n'
+        '#include "curryrt/evaluation.hpp"\n#include "curryrt/module.hpp"\n#include "curryrt/platform.hpp"\n'
         'using namespace curryrt;\n'
         '#if defined(_WIN32)\n#define EXPORT __declspec(dllexport)\n'
         '#else\n#define EXPORT\n#endif\nextern "C" {\n' + body + '\n}\n')
@@ -105,7 +119,8 @@ def handmade(name, body, runtime=False):
         library = 'libcurryrt.lib' if os.name == 'nt' else (
             'libcurryrt.dylib' if sys.platform == 'darwin' else 'libcurryrt.so')
         cmd.append(config.installed_path('lib', library))
-    subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120, cwd=root)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=root)
+    assert result.returncode == 0, result.stdout + result.stderr
     return str(target)
 
 RECORD = ('extern EXPORT bom::Module const _bom_;\n'
@@ -126,7 +141,7 @@ class TestFirstMapping(cytest.TestCase):
 
   def test_sha256(self):
     self.scenario(r'''
-for size in (0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 65536):
+for size in (0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 65536, 65537, 131071, 131072, 131073):
     path = root / 'bytes'
     data = bytes(i % 251 for i in range(size))
     path.write_bytes(data)
@@ -164,7 +179,7 @@ entry('MappingOff', obj)
   def test_saved_object(self):
     self.scenario(r'''
 path = source('MappingSaved')
-payload = root / ('saved' + suffix)
+payload = root / 'saved.unusual'
 code = "import curry; curry.reset(interpret='off', jit='off'); curry.save(curry.import_(source), payload)"
 subprocess.run([sys.executable, '-c', 'source, payload = %r\n' % ((str(path), str(payload)),) + code],
                check=True, timeout=120)
@@ -193,17 +208,28 @@ entry('MappingFirstUse')
 os.environ['SPRITE_JIT_THRESHOLD'] = '1'
 curry.reset(interpret='new', jit='hot', jit_backend='cxx', inline_budget=0)
 dep = root / 'MappingHotDep.curry'
-dep.write_text('module MappingHotDep where\ndata Box = Box Int\nbox :: Int -> Box\nbox = Box\n')
+dep.write_text('module MappingHotDep where\ndata Box = Box Int\n')
 path = root / 'MappingHot.curry'
-path.write_text('module MappingHot where\nimport MappingHotDep\nanswer :: Int\nanswer = case box 7 of Box x -> x\n')
+path.write_text('module MappingHot where\nimport MappingHotDep\nunbox :: Box -> Int\nunbox (Box x) = x\nanswer :: Int\nanswer = unbox (Box 7)\n')
 curry.path.insert(0, directory)
 module = curry.import_(path)
+observed = []
+native_results = rt.tiered_results
+def capture_results():
+    rows = native_results()
+    observed.extend(rows)
+    return rows
+rt.tiered_results = capture_results
+assert not rt.object_mappings('MappingHotDep')
 assert curry.eval(module.answer).one() == 7
 assert rt.tiered_wait(120), 'compile did not finish'
 tiered.poll(curry._interpreter_)
 assert curry.eval(module.answer).one() == 7
 entry('MappingHot')
-entry('MappingHotDep')
+assert entry('MappingHotDep')['found_mapped'] is False
+assert any(r['module'] == 'MappingHot' and 'MappingHotDep' in r['mapped']
+           for r in observed), observed
+print('MappingHotDep mapped by MappingHot map_import:', observed)
 ''')
 
   def test_native_import_without_runtime_owner(self):
@@ -427,7 +453,10 @@ for thread in threads:
     assert not thread.is_alive()
 assert not errors and len(libs) == 2, errors
 entry('MappingThreads', path)
-print('GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())
+gil = getattr(sys, '_is_gil_enabled', lambda: True)()
+expected = bool(int(os.environ.get('PYTHON_GIL', '0' if sysconfig.get_config_var('Py_GIL_DISABLED') else '1')))
+assert gil == expected, (gil, expected)
+print('GIL mode tested:', 'enabled' if gil else 'disabled')
 print('Free-threaded build:', bool(sysconfig.get_config_var('Py_GIL_DISABLED')))
 ''')
 
@@ -451,4 +480,284 @@ if pid == 0:
 _, status = os.waitpid(pid, 0)
 assert os.waitstatus_to_exitcode(status) == 0
 assert rt.object_mappings() == before
+''')
+
+  def test_first_use_refusal_repeats(self):
+    self.scenario(r'''
+curry.reset(interpret='off', jit='off')
+name = 'MappingFirstUseRefused'
+path = source(name)
+plan = plans.makeplan(None, flags=plans.MAKE_ICURRY)
+icy = curry.toolchain.makecurry(plan, str(path), [directory], is_sourcefile=True)
+interp = curry._interpreter_
+module = interp.import_(curry.toolchain.loadicurry(icy), currypath=list(interp.path))
+assert rt.is_trapped(getHandle(module).symbols['answer'].info)
+bad = handmade(name, 'EXPORT int no_bom = 1;')
+try:
+    rt.SharedCurryModule(bad, name=name)
+    assert False
+except curry.LoadError as error:
+    original = str(error)
+from curry.backends.cxx import materialize
+info = getHandle(module).symbols['answer'].info
+for attempt in range(2):
+    try:
+        materialize.first_use(info)
+        assert False, attempt
+    except curry.LoadError as error:
+        assert type(error) is curry.LoadError, type(error)
+        assert original in str(error) and 'Start a new process' in str(error), error
+    assert rt.is_trapped(info)
+observed = []
+for attempt in range(2):
+    try:
+        interp.eval(module.answer).one()
+        assert False, attempt
+    except curry.CurryError as error:
+        observed.append(error)
+assert all(type(error) is curry.LoadError and original in str(error) and
+           'Start a new process' in str(error) for error in observed), observed
+''')
+
+  def test_last_unlinked_owner_releases(self):
+    self.scenario(r'''
+import gc
+name = 'MappingReleased'
+path = handmade(name, RECORD % ('bom::VERSION', '"MappingReleased"', '') +
+    '\nEXPORT int value() { return 7; }')
+lib = rt.SharedCurryModule(path, name=name)
+first = entry(name, path)
+del lib
+gc.collect()
+rows = rt.object_mappings(name)
+assert rows[0]['state'] == 'released' and rows[0]['handle'] == 0, rows
+assert not mapped(path)
+pathlib.Path(path).unlink() # Windows must permit this after the last owner.
+path = handmade(name, RECORD % ('bom::VERSION', '"MappingReleased"', '') +
+    '\nEXPORT int value() { return 9; }')
+lib = rt.SharedCurryModule(path, name=name)
+rows = rt.object_mappings(name)
+assert len(rows) == 2 and rows[1]['state'] == 'bound' and not rows[1]['first'], rows
+query = ctypes.CDLL(path)
+assert query.value() == 9
+assert rows[1]['sha256'] != first['sha256']
+''')
+
+  @cytest.posix_only('ELF dependency fixture uses DT_NEEDED and SONAME')
+  @unittest.skipUnless(__import__('sys').platform == 'linux', 'requires the ELF linker')
+  def test_implicit_dependency_and_foreign_open(self):
+    self.scenario(r'''
+dep = handmade('ImplicitDependency', RECORD % ('bom::VERSION', '"ImplicitDependency"', ''))
+versioned = root / 'sprite-ImplicitDependency.so.1'
+pathlib.Path(dep).rename(versioned)
+consumer = handmade('ImplicitConsumer', RECORD % ('bom::VERSION', '"ImplicitConsumer"', ''))
+base = [config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
+        '-I'+os.path.realpath(config.installed_path('include'))]
+subprocess.run(base + [str(root / 'ImplicitDependency.cpp'),
+    '-Wl,-soname,'+versioned.name, '-o', str(versioned)], check=True, timeout=120)
+subprocess.run(base + [str(root / 'ImplicitConsumer.cpp'), '-Wl,--no-as-needed',
+    str(versioned), '-Wl,-rpath,'+str(root), '-o', consumer], check=True, timeout=120)
+lib = rt.SharedCurryModule(consumer, name='ImplicitConsumer')
+rows = rt.object_mappings('ImplicitDependency')
+assert len(rows) == 1 and rows[0]['state'] == 'found', rows
+assert rows[0]['found_mapped'] and rows[0]['evidence_after_mapping'], rows
+assert rows[0]['sha256'] == hashlib.sha256(versioned.read_bytes()).hexdigest()
+complete()
+depowner = rt.SharedCurryModule(str(versioned), name='ImplicitDependency')
+assert entry('ImplicitDependency')['found_mapped']
+foreign = handmade('MappingForeign', RECORD % ('bom::VERSION', '"MappingForeign"', ''))
+foreign_owner = ctypes.CDLL(foreign)
+assert not rt.object_mappings('MappingForeign')
+try:
+    rt.SharedCurryModule(str(root / 'absent.so'), name='Absent')
+    assert False
+except curry.LoadError:
+    pass
+rows = rt.object_mappings('MappingForeign')
+assert len(rows) == 1 and rows[0]['state'] == 'found', rows
+assert rows[0]['found_mapped'] and rows[0]['evidence_after_mapping']
+assert not rt.object_mappings('Absent')
+''')
+
+  def test_foreign_target_keeps_discovery_markers(self):
+    self.scenario(r'''
+first_path = None
+for relative in (False, True):
+    name = 'MappingForeignTarget' + str(int(relative))
+    path = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
+    foreign_owner = ctypes.CDLL(path)
+    assert not rt.object_mappings(name)
+    requested = path
+    if relative:
+        os.chdir(root)
+        if os.name == 'nt':
+            # LOAD_WITH_ALTERED_SEARCH_PATH leaves relative paths undefined;
+            # bare names are supported and must select the first loaded DLL.
+            import shutil
+            other_dir = root / 'another'
+            other_dir.mkdir()
+            other_path = other_dir / os.path.basename(path)
+            shutil.copyfile(first_path, other_path)
+            other_foreign = ctypes.CDLL(str(other_path))
+            assert other_foreign._handle != foreign_owner._handle
+            requested = os.path.basename(path)
+        else:
+            requested = os.path.join('.', os.path.basename(path))
+    else:
+        first_path = path
+    lib = rt.SharedCurryModule(requested, name=name)
+    record = entry(name, path)
+    assert record['found_mapped'] and record['evidence_after_mapping'], record
+    assert record['handle'] == foreign_owner._handle
+''')
+
+  def test_mid_adoption_failure(self):
+    self.scenario(r'''
+path = handmade('MappingAdoptFault', RECORD % ('bom::VERSION', '"MappingAdoptFault"', '') +
+    '\nEXPORT tag_type compiled(RuntimeState *, Configuration *) { return 0; }')
+helper = handmade('AdoptionHelper', r"""
+EXPORT int exercise(char const * path) {
+  HeapScope heap;
+  auto lib = std::make_shared<SharedCurryModule>(path);
+  auto owner = Module::find_or_create(process_registry(), "MappingAdoptFault");
+  InfoTable info(0, 0, 0, 0, "probe", "", &trap_step, nullptr);
+  mapping_test_adoption_failure(true);
+  try { owner->adopt(lib, {{"compiled", &info}}); return 1; }
+  catch(DynloadError const &) {}
+  if(info.step == &trap_step || owner->shlib()) return 2;
+  auto rows = object_mappings("MappingAdoptFault");
+  if(rows.size()!=1 || rows[0].state!="uncertain" ||
+      rows[0].failure!="injected failure after adoption steps") return 3;
+  return 0;
+}
+""", runtime=True)
+helper_owner = ctypes.CDLL(helper)
+helper_owner.exercise.argtypes = [ctypes.c_char_p]
+assert helper_owner.exercise(os.fsencode(path)) == 0
+assert mapped(path)
+try:
+    rt.SharedCurryModule(path, name='MappingAdoptFault')
+    assert False
+except curry.LoadError as error:
+    assert 'injected failure after adoption steps' in str(error)
+''')
+
+  def test_native_opening_rendezvous(self):
+    self.scenario(r'''
+path = handmade('MappingOverlap', RECORD % ('bom::VERSION', '"MappingOverlap"', '') + r"""
+static std::atomic<bool> entered{false};
+EXPORT int ready() { return entered.load(); }
+EXPORT void _sprite_init_() {
+  auto before=heap_status().waits;
+  auto rows=object_mappings("MappingOverlap");
+  if(rows.size()!=1 || rows[0].state!="opening") std::abort();
+  entered.store(true);
+  while(heap_status().waits==before) std::this_thread::yield();
+}
+""", runtime=True)
+helper = handmade('OverlapHelper', r"""
+EXPORT int exercise(char const * path) {
+  std::shared_ptr<SharedCurryModule> first, second;
+  std::thread a([&]{first=std::make_shared<SharedCurryModule>(path);});
+  void * handle=nullptr;
+  while(!handle) { handle=platform::retain_loaded(path); std::this_thread::yield(); }
+  auto ready=(int(*)())platform::symbol(handle,"ready");
+  while(!ready()) std::this_thread::yield();
+  std::thread b([&]{second=std::make_shared<SharedCurryModule>(path);});
+  a.join(); b.join();
+  auto rows=object_mappings("MappingOverlap");
+  int result=rows.size()!=1 || rows[0].state!="bound" || first->handle()!=second->handle();
+  platform::unload(handle,nullptr);
+  return result;
+}
+""", runtime=True)
+helper_owner = ctypes.CDLL(helper)
+helper_owner.exercise.argtypes = [ctypes.c_char_p]
+assert helper_owner.exercise(os.fsencode(path)) == 0
+print('Native threads overlapped an opening entry; GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())
+''')
+
+  def test_tier_validation_text(self):
+    self.scenario(r'''
+state = curry._interpreter_._its
+for name, body, text in [
+    ('TierMissing', 'EXPORT int no_bom = 1;', 'no symbol _bom_ in '),
+    ('TierVersion', RECORD % ('bom::VERSION-1', '"TierVersion"', ''), 'cannot load '),
+    ('TierNoName', RECORD % ('bom::VERSION', 'nullptr', ''), 'cannot load '),
+]:
+    path = handmade(name, body)
+    owner = rt.Module.find_or_create(state, name, compiled=True)
+    result = rt.tiered_adopt(state, name, path, [])
+    assert not result['ok'], result
+    assert result['error'].startswith(text), result
+    assert not result['error'].startswith('cannot load the object: '), result
+    assert rt.object_mappings(name)[0]['failure'] == result['error']
+''')
+
+  @unittest.skipUnless(__import__('sys').platform == 'linux', 'ELF SONAME fixture')
+  def test_bare_loader_name_uses_actual_mapping(self):
+    self.scenario(r'''
+name = 'MappingBare'
+path = handmade(name, RECORD % ('bom::VERSION', '"MappingBare"', ''))
+subprocess.run([config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
+    '-I'+os.path.realpath(config.installed_path('include')), str(root / (name+'.cpp')),
+    '-Wl,-soname,MappingBare.so', '-o', path], check=True, timeout=120)
+foreign_owner = ctypes.CDLL(path, mode=os.RTLD_GLOBAL)
+assert not rt.object_mappings(name)
+lib = rt.SharedCurryModule('MappingBare.so', name=name)
+row = entry(name, path)
+assert row['handle'] == foreign_owner._handle
+assert row['found_mapped'] and row['evidence_after_mapping'], row
+assert pathlib.Path(row['load_path']).resolve() == pathlib.Path(path).resolve()
+''')
+
+  @cytest.posix_only('requires os.fork and the busy-child fence')
+  def test_native_query_in_busy_fork_child(self):
+    self.scenario(r'''
+path = handmade('MappingBusyFork', RECORD % ('bom::VERSION', '"MappingBusyFork"', ''))
+lib = rt.SharedCurryModule(path, name='MappingBusyFork')
+helper = handmade('ForkQueryHelper', r"""
+EXPORT int query() {
+  try { object_mappings("MappingBusyFork"); }
+  catch(ForkError const &) { return 1; }
+  return 0;
+}
+""", runtime=True)
+probe = ctypes.CDLL(helper)
+native = rt._curryrtbindings
+token = native._fork_work_begin()
+pid = os.fork()
+if pid == 0:
+    del lib
+    os._exit(0 if probe.query() == 1 else 1)
+native._fork_work_end(token)
+_, status = os.waitpid(pid, 0)
+assert os.waitstatus_to_exitcode(status) == 0
+entry('MappingBusyFork', path)
+''')
+
+  @unittest.skipUnless(__import__('sys').platform == 'linux', 'ELF dependency fixture')
+  def test_unnamed_entry_keeps_insertion_order(self):
+    self.scenario(r'''
+dep = handmade('OrderDependency', RECORD % ('bom::VERSION', '"MappingOrder"', ''))
+parent = handmade('OrderParent', RECORD % ('bom::VERSION', '"MappingOrder"', ''))
+subprocess.run([config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
+    '-I'+os.path.realpath(config.installed_path('include')), str(root/'OrderParent.cpp'),
+    '-Wl,--no-as-needed', dep, '-Wl,-rpath,'+str(root), '-o', parent],
+    check=True, timeout=120)
+lib = rt.SharedCurryModule(parent)
+rows = rt.object_mappings('MappingOrder')
+assert len(rows) == 2, rows
+assert rows == [e for e in rt.object_mappings() if e['name'] == 'MappingOrder']
+assert rows[0]['first'] and not rows[1]['first'], rows
+assert rows[0]['requested_path'] == parent and rows[1]['found_mapped'], rows
+dep = handmade('EmptyNameDependency', RECORD % ('bom::VERSION', '""', ''))
+parent = handmade('EmptyNameParent', RECORD % ('bom::VERSION', '"MappingNamedParent"', ''))
+subprocess.run([config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
+    '-I'+os.path.realpath(config.installed_path('include')), str(root/'EmptyNameParent.cpp'),
+    '-Wl,--no-as-needed', dep, '-Wl,-rpath,'+str(root), '-o', parent],
+    check=True, timeout=120)
+named_parent = rt.SharedCurryModule(parent)
+unnamed = [row for row in rt.object_mappings() if row['name'] == '']
+assert len(unnamed) == 1 and unnamed[0]['first'], unnamed
 ''')

@@ -426,6 +426,8 @@ def first_use(info):
   except (KeyboardInterrupt, SystemExit):
     raise
   except BaseException as exc:
+    if getattr(exc, '_first_mapping_refusal', False):
+      raise
     logger.warning(
         'cannot compile module %r on its first use: %s', entry.name, exc
       )
@@ -520,6 +522,7 @@ def compile_pending(entry):
         ))
   result = curryrt.tiered_adopt(interp._its, name, sofile, steps)
   if not result['ok']:
+    curryrt._curryrtbindings._mapping_rethrow_refusal(result['error'])
     output = result['output'].strip()
     raise CompileError(
         'cannot load the object of module %r: %s%s'

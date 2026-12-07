@@ -252,7 +252,8 @@ namespace curryrt
 
   SharedLib::~SharedLib()
   {
-    if(this->_recorded || !this->_handle) return;
+    if(this->_recorded) { if(this->_handle) mapping_release(this->_handle); return; }
+    if(!this->_handle) return;
     std::string error;
     if(!platform::unload(this->_handle, &error))
       std::cerr << error << std::endl;
@@ -294,6 +295,7 @@ namespace curryrt
     _sofilename = sofilename;
     _recorded = true;
     _handle = mapping_open(sofilename, loadpath, name);
+    mapping_acquire(_handle);
     try
     {
       init(fresh, references);

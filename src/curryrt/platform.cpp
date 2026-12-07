@@ -7,15 +7,23 @@
 #include <limits>
 #include <memory>
 #include <ctime>
+#include <mutex>
+#include <unordered_map>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <process.h>
+#include <psapi.h>
 #include <malloc.h>
 #include <cstring>
 #else
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#else
+#include <link.h>
+#endif
 #include <pthread.h>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -370,6 +378,99 @@ namespace curryrt { namespace platform {
   long long process_id() { return getpid(); }
 
 #endif
+
+#if defined(__APPLE__)
+  namespace
+  {
+    struct DyldImages
+    {
+      std::mutex mutex;
+      std::unordered_map<mach_header const *, std::string> paths;
+    };
+    DyldImages & dyld_images() { static auto * images=new DyldImages; return *images; }
+    void dyld_added(mach_header const * header, intptr_t)
+    {
+      auto path=path_of_object_holding(header);
+      auto & images=dyld_images();
+      std::lock_guard<std::mutex> lock(images.mutex);
+      images.paths[header]=std::move(path);
+    }
+    void dyld_removed(mach_header const * header, intptr_t)
+    {
+      auto & images=dyld_images();
+      std::lock_guard<std::mutex> lock(images.mutex);
+      images.paths.erase(header);
+    }
+  }
+#endif
+
+  std::vector<std::string> mapped_images(std::string * error)
+  {
+    if(error) error->clear();
+    std::vector<std::string> paths;
+#if defined(_WIN32)
+    std::vector<HMODULE> modules(128);
+    DWORD needed = 0;
+    for(;;)
+    {
+      if(!K32EnumProcessModules(GetCurrentProcess(), modules.data(),
+          static_cast<DWORD>(modules.size()*sizeof(HMODULE)), &needed))
+      {
+        if(error) *error="K32EnumProcessModules: " + last_error_text();
+        return {}; // Report unavailable inventory, never invent a load refusal.
+      }
+      if(needed <= modules.size()*sizeof(HMODULE)) break;
+      modules.resize(needed/sizeof(HMODULE));
+    }
+    for(size_t i=0; i<needed/sizeof(HMODULE); ++i)
+      paths.push_back(path_of_object_holding(modules[i]));
+#elif defined(__APPLE__)
+    // Iterating _dyld_image_count is not thread safe. Registration visits
+    // existing images and callbacks maintain that same list under dyld.
+    static bool registered=[] {
+      // A foreign load callback can own this mutex without the runtime heap.
+      // Fork takes it on the surviving thread and releases it in both images.
+      at_fork([] { dyld_images().mutex.lock(); },
+              [] { dyld_images().mutex.unlock(); },
+              [] { dyld_images().mutex.unlock(); });
+      _dyld_register_func_for_remove_image(dyld_removed);
+      _dyld_register_func_for_add_image(dyld_added);
+      return true;
+    }();
+    (void) registered;
+    auto & images=dyld_images();
+    std::lock_guard<std::mutex> lock(images.mutex);
+    for(auto const & image: images.paths) paths.push_back(image.second);
+#else
+    dl_iterate_phdr([](dl_phdr_info * info, size_t, void * data) {
+      if(info->dlpi_name && *info->dlpi_name)
+        static_cast<std::vector<std::string> *>(data)->emplace_back(info->dlpi_name);
+      return 0;
+    }, &paths);
+#endif
+    return paths;
+  }
+
+  std::string loaded_path(void * handle)
+  {
+#if defined(_WIN32)
+    return path_of_object_holding(handle);
+#elif !defined(__APPLE__)
+    link_map * image=nullptr;
+    if(dlinfo(handle,RTLD_DI_LINKMAP,&image)==0 && image && image->l_name)
+      return image->l_name;
+    return {};
+#else
+    for(auto const & path: mapped_images())
+      if(auto retained=retain_loaded(path))
+      {
+        bool same=retained==handle;
+        unload(retained,nullptr);
+        if(same) return path;
+      }
+    return {};
+#endif
+  }
 
   bool windows_publication()
   {

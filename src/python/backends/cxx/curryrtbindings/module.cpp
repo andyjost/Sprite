@@ -372,6 +372,9 @@ namespace
     catch(py::error_already_set & exc)
     {
       fork_check();
+      if(py::hasattr(exc.value(), "_first_mapping_refusal")
+          && py::cast<bool>(exc.value().attr("_first_mapping_refusal")))
+        throw;
       if(exc.matches(PyExc_KeyboardInterrupt) || exc.matches(PyExc_SystemExit))
         throw;
       std::string text;

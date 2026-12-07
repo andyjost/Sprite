@@ -439,8 +439,7 @@ namespace curryrt
         std::string const & name
       )
     {
-      try { mapping_preflight(name); }
-      catch(std::exception const & e) { *error=e.what(); return nullptr; }
+      mapping_preflight(name);
       loadpath = sofile;
 #if defined(_WIN32)
       if(platform::loaded(sofile))
@@ -466,10 +465,17 @@ namespace curryrt
       // follows (SharedCurryModule), may give kept tables steps that point
       // into it.  The handle is never closed on a failure after this
       // point, so the object stays mapped.
-      try { return mapping_open(sofile, loadpath, name); }
+      bool os_failed=false;
+      try
+      {
+        auto handle=mapping_open(sofile, loadpath, name, &os_failed);
+        mapping_pin(handle);
+        return handle;
+      }
+      catch(MappingRefusal const &) { throw; }
       catch(std::exception const & e)
       {
-        *error = "cannot load the object: " + std::string(e.what());
+        *error = (os_failed ? "cannot load the object: " : "") + std::string(e.what());
         return nullptr;
       }
     }
@@ -673,6 +679,7 @@ namespace curryrt
         result.mapped.push_back(imp.module);
         ok = true;
       }
+      catch(MappingRefusal const &) { throw; }
       catch(std::exception const & e)
       {
         mapping_failed(raw, e.what());
@@ -890,7 +897,7 @@ namespace curryrt
       {
         result = apply(done, in_evaluation);
       }
-      catch(DynloadError const & e)
+      catch(MappingRefusal const & e)
       {
         result.registry_id = done.job.registry.storage->id;
         result.module = done.job.module;
@@ -925,7 +932,7 @@ namespace curryrt
     {
       result = apply(done, in_evaluation);
     }
-    catch(DynloadError const & e)
+    catch(MappingRefusal const & e)
     {
       result.registry_id = done.job.registry.storage->id;
       result.module = done.job.module;

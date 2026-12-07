@@ -1,5 +1,6 @@
 #include "curryrt/object_digest.hpp"
 #include <cstring>
+#include <algorithm>
 
 namespace curryrt
 {
@@ -39,24 +40,39 @@ namespace curryrt
     }
   }
 
-  std::string object_sha256(unsigned char const * data, size_t size)
+  void ObjectDigest::update(unsigned char const * data, size_t count)
   {
-    uint32_t h[] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
-                    0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-    size_t whole = size & ~size_t(63);
-    for(size_t i=0; i<whole; i+=64) block(h, data+i);
-    unsigned char tail[128] = {};
-    if(size != whole) std::memcpy(tail, data+whole, size-whole);
-    tail[size-whole] = 0x80;
-    size_t end = size-whole < 56 ? 64 : 128;
-    uint64_t bits = uint64_t(size)*8;
-    for(unsigned i=0; i<8; ++i) tail[end-1-i] = (bits >> (8*i)) & 255;
-    block(h, tail);
-    if(end == 128) block(h, tail+64);
+    size += count;
+    if(used)
+    {
+      auto n=std::min(count,64-used);
+      std::memcpy(tail+used,data,n);
+      used+=n; data+=n; count-=n;
+      if(used==64) { block(h,tail); used=0; }
+    }
+    while(count>=64) { block(h,data); data+=64; count-=64; }
+    if(count) { std::memcpy(tail,data,count); used=count; }
+  }
+  std::string ObjectDigest::finish()
+  {
+    unsigned char final[128] = {};
+    std::memcpy(final,tail,used);
+    final[used]=0x80;
+    size_t end=used<56 ? 64 : 128;
+    uint64_t bits=size*8;
+    for(unsigned i=0;i<8;++i) final[end-1-i]=(bits>>(8*i))&255;
+    block(h,final);
+    if(end==128) block(h,final+64);
     std::string result;
     for(auto word: h)
-      for(int shift=28; shift>=0; shift-=4)
-        result += "0123456789abcdef"[(word >> shift) & 15];
+      for(int shift=28;shift>=0;shift-=4)
+        result += "0123456789abcdef"[(word>>shift)&15];
     return result;
+  }
+  std::string object_sha256(unsigned char const * data, size_t size)
+  {
+    ObjectDigest digest;
+    digest.update(data,size);
+    return digest.finish();
   }
 }

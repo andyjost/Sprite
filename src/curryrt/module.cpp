@@ -273,6 +273,7 @@ namespace curryrt
   {
     if(!shlib) return;
     mapping_check(shlib->handle());
+    mapping_pin(shlib->handle());
     try
     {
       assert(shared());
@@ -423,27 +424,37 @@ namespace curryrt
   {
     assert(shlib);
     mapping_check(shlib->handle());
-    size_t swapped = 0;
-    for(auto const & step: steps)
+    mapping_pin(shlib->handle());
+    try
     {
-      InfoTable * info = const_cast<InfoTable *>(step.second);
-      if(!info)
-        continue;
-      if(is_interpreted_step(info->step))
+      size_t swapped = 0;
+      for(auto const & step: steps)
       {
-        auto compiled = (stepfunc_type) platform::symbol(
-            shlib->handle(), step.first.c_str()
-          );
-        if(!compiled)
+        InfoTable * info = const_cast<InfoTable *>(step.second);
+        if(!info)
           continue;
-        info->step = compiled;
-        info->aux = nullptr;
+        if(is_interpreted_step(info->step))
+        {
+          auto compiled = (stepfunc_type) platform::symbol(
+              shlib->handle(), step.first.c_str()
+            );
+          if(!compiled)
+            continue;
+          info->step = compiled;
+          info->aux = nullptr;
+        }
+        if(info->step && !is_interpreted_step(info->step))
+          ++swapped;
       }
-      if(info->step && !is_interpreted_step(info->step))
-        ++swapped;
+      mapping_adoption_checkpoint();
+      this->link(shlib);
+      return swapped;
     }
-    this->link(shlib);
-    return swapped;
+    catch(std::exception const & error)
+    {
+      mapping_failed(shlib->handle(), error.what());
+      throw;
+    }
   }
 
   // The binding of a compiled object; see module.hpp.

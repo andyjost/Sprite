@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace curryrt { namespace platform {
 
@@ -53,6 +54,9 @@ namespace curryrt { namespace platform {
   bool loaded(std::string const & path);
   // Query only, taking one owned loader reference if already mapped.
   void * retain_loaded(std::string const & path);
+  // Snapshot of the loader image list; no loader references are transferred.
+  std::vector<std::string> mapped_images(std::string * error = nullptr);
+  std::string loaded_path(void * handle);
   void * symbol(void * handle, char const * name);
   bool unload(void * handle, std::string * error);
 

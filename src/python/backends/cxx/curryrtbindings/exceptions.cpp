@@ -1,6 +1,7 @@
 #include "pybind11/pybind11.h"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
+#include "curryrt/object_mapping.hpp"
 
 namespace py = pybind11;
 static auto constexpr reference = py::return_value_policy::reference;
@@ -55,6 +56,13 @@ namespace curryrt { namespace python
       {
         auto type = py::module_::import("curry.exceptions").attr("ReentrancyError");
         PyErr_SetString(type.ptr(), error.what());
+      }
+      catch(MappingRefusal const & error)
+      {
+        auto type = py::module_::import("curry.exceptions").attr("LoadError");
+        auto value = type(error.what());
+        value.attr("_first_mapping_refusal") = py::bool_(true);
+        PyErr_SetObject(type.ptr(), value.ptr());
       }
       catch(DynloadError const & error)
       {

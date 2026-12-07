@@ -57,9 +57,19 @@ namespace curryrt { namespace python
       out["failure"] = entry.failure;
       out["first"] = entry.first;
       out["handle"] = reinterpret_cast<uintptr_t>(entry.handle);
+      out["found_mapped"] = entry.found_mapped;
+      out["evidence_after_mapping"] = entry.evidence_after_mapping;
+      out["read_seconds"] = entry.read_seconds;
+      out["inspect_seconds"] = entry.inspect_seconds;
+      out["loader_seconds"] = entry.loader_seconds;
+      out["wait_seconds"] = entry.wait_seconds;
       out["digest_seconds"] = entry.digest_seconds;
+      out["inventory_seconds"] = entry.inventory_seconds;
+      out["open_seconds"] = entry.open_seconds;
       return out;
     };
+    mod.def("_mapping_inventory_error", &mapping_inventory_error, curryrt::python::heap_access{});
+    mod.def("_mapping_rethrow_refusal", &mapping_rethrow_refusal, curryrt::python::heap_access{});
     mod.def("object_mappings", [mapping_dict](std::string const & name) {
       py::list out;
       for(auto const & entry: object_mappings(name)) out.append(mapping_dict(entry));

@@ -1376,11 +1376,26 @@ cover mapped readers, live/dead generation collection and read-only products. Ne
 .tiered copies may appear in a staged library or Windows wheel.
 
 unit_first_mapping.py checks the native process record of Curry object
-mappings, including failure retention, replacement, thread serialization and
-idle fork inheritance. Scenarios that retain uncertain or replacement objects
-run in bounded child processes. Its mapping-table completeness check reads
-/proc/self/maps on Linux; other systems skip that check because this suite has
-no portable process mapping-table reader. The direct native and route scenarios
-select their required mode locally, so they also run in the all/off CI shards.
-The thread scenario uses the staged interpreter's GIL setting; the free-threaded
-CI shard exercises the same rendezvous without the GIL.
+mappings: explicit opens, loader-discovered dependencies and foreign opens,
+post-open failures, first-use refusal and retry, release of the last unlinked
+native owner, replacement, thread serialization, idle fork inheritance, and
+a native query in a busy-fork child.
+Scenarios run in bounded child processes. Linux completeness walks the loader's
+image list and inspects each image's own _bom_, without filtering its suffix; the fixtures include a
+versioned dependency and a saved object with an unusual suffix. Other systems
+skip that completeness reader because it uses dl_iterate_phdr and dladdr.
+ELF dependency and ordering fixtures are Linux-only; fork and replacement
+fixtures carry their POSIX marks.
+The adoption fault is armed explicitly and fires after step changes, before
+linking. A native rendezvous waits for the heap wait counter to prove that a
+second opener overlaps an opening entry. Python threads assert and print their
+GIL mode; the free-threaded CI shard runs the same scenario without the GIL.
+Direct-native and route scenarios select the mode they need locally and also
+run in the all/off CI shards. The record's found_mapped and
+evidence_after_mapping markers describe loader-discovered evidence; released
+entries have no retained handle. Neither marker certifies the mapped bytes. An
+unnamed parent and a discovered dependency with the same name also check
+insertion order after late naming.
+An already mapped foreign target keeps its discovery markers for an absolute
+request, a relative POSIX request, and a bare Windows name with two loaded DLLs
+sharing that basename. The Windows loader flags remain those of the baseline.
