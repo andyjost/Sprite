@@ -120,7 +120,11 @@ class _ImportTransaction:
       # Keep provisional undo records until the enclosing commit. Normal
       # unpublication can itself be interrupted and must be finished there.
       self.enclosing.undos.append(publication)
-    publication.__enter__()
+    try:
+      publication.__enter__()
+    finally:
+      if mapping is self.interp.modules:
+        self.interp.sigtable.invalidate_types()
 
   def __exit__(self, *exc):
     if not self.committed:
@@ -133,7 +137,11 @@ class _ImportTransaction:
       for publication in reversed(self.undos):
         if hasattr(publication, 'prev'):
           publication.committed = False
-          publication.__exit__(*exc)
+          try:
+            publication.__exit__(*exc)
+          finally:
+            if publication.mapping is self.interp.modules:
+              self.interp.sigtable.invalidate_types()
       if self.owner is not None:
         from ...backends.cxx import image
         image.discard(self.interp, self.owner, self.bom)

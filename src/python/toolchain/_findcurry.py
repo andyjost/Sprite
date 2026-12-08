@@ -3,11 +3,12 @@ from .. import config
 from . import _filenames
 from ..tools.utility import make_exception
 from ..utility import curryname, filesys, formatDocstring
-import logging, os
+import logging, os, weakref
 from contextvars import ContextVar
 from ..utility.procfork import work as fork_work
 from contextlib import contextmanager
 from dataclasses import dataclass
+from ..utility.locking import Lock
 
 __all__ = ['currentfile', 'import_path', 'imports_path', 'program_path']
 logger = logging.getLogger(__name__)
@@ -21,18 +22,153 @@ def reserved_module_names():
 _loader_inputs = ContextVar('loader_inputs', default=None)
 
 
+class _GenerationIndex:
+  """Weak reverse indexes; membership is checked against the caller's view."""
+  def __init__(self):
+    self.entries = {}
+    self.receipts = {}
+    self.input_order = {}
+    self.serial = 0
+    self.pending = []
+    self.lock = Lock()
+
+  def _purge(self):
+    while self.pending:
+      key, name, identity, ref, receipt = self.pending.pop()
+      kind, path = key
+      paths = self.entries.get(kind, {})
+      bucket = paths.get(path)
+      generations = None if bucket is None else bucket.get(name)
+      if generations is not None and generations.get(identity) is ref:
+        del generations[identity]
+        if kind == 'input':
+          records = self.receipts[path]
+          owners = records[receipt]
+          refs = owners[name]
+          if refs.get(identity) is ref:
+            del refs[identity]
+          if not refs:
+            del owners[name]
+          if not owners:
+            del records[receipt]
+          if not records:
+            del self.receipts[path]
+          if not generations:
+            del self.input_order[path, name]
+        if not generations:
+          del bucket[name]
+        if not bucket:
+          del paths[path]
+
+  def add(self, generation, keys):
+    identity = id(generation)
+    name = generation.name
+    with self.lock:
+      self._purge()
+      for key in keys:
+        kind, path = key
+        receipt = tuple(sorted(generation.inputs[path].items())) if kind == 'input' else None
+        def forget(ref, key=key, receipt=receipt):
+          self.pending.append((key, name, identity, ref, receipt))
+        bucket = self.entries.setdefault(kind, {}).setdefault(path, {}).setdefault(name, {})
+        ref = bucket[identity] = weakref.ref(generation, forget)
+        if kind == 'input':
+          if (path, name) not in self.input_order:
+            self.input_order[path, name] = self.serial
+            self.serial += 1
+          owners = self.receipts.setdefault(path, {}).setdefault(receipt, {})
+          new_owner = name not in owners
+          owners.setdefault(name, {})[identity] = ref
+          if new_owner and self.input_order[path, name] != self.serial - 1:
+            self.receipts[path][receipt] = dict(sorted(owners.items(),
+                key=lambda item: self.input_order[path, item[0]]))
+
+  def find(self, kind, path, modules):
+    with self.lock:
+      self._purge()
+      names = tuple(self.entries.get(kind, {}).get(path, {}))
+    from ..objects import CurryModule
+    from ..objects.handle import getHandle
+    # One lookup per name, even when callers retain many retired versions.
+    for name in names:
+      module = modules.get(name)
+      if isinstance(module, CurryModule):
+        generation = getattr(getHandle(module).icurry, '_loaded_generation', None)
+        if generation is not None and (
+            generation.source == path if kind == 'source' else
+            path in (generation.inputs if kind == 'input' else generation.digests)):
+          yield generation
+
+  def receipt(self, path, modules):
+    """Choose the last visible owner in the original name insertion order.
+
+    Equal receipts share ownership. Usually one candidate proves a record
+    live; only a hidden or retired candidate needs the remaining owners.
+    Inspect modules outside the index lock, as for source/product lookups.
+    """
+    with self.lock:
+      self._purge()
+      records = []
+      for record, owners in self.receipts.get(path, {}).items():
+        name = next(reversed(owners))
+        records.append((record, name, self.input_order[path, name]))
+    from ..objects import CurryModule
+    from ..objects.handle import getHandle
+    def visible(name, record):
+      module = modules.get(name)
+      if isinstance(module, CurryModule):
+        generation = getattr(getHandle(module).icurry, '_loaded_generation', None)
+        return generation is not None and generation.inputs.get(path) == dict(record)
+      return False
+    winner = None
+    for record, name, order in records:
+      if visible(name, record):
+        candidate = (order, record)
+      else:
+        with self.lock:
+          alternatives = tuple((self.input_order[path, n], n)
+              for n in reversed(self.receipts.get(path, {}).get(record, {})))
+        candidate = next(((rank, record) for rank, n in alternatives
+            if n != name and visible(n, record)), None)
+      if candidate is not None and (winner is None or candidate[0] > winner[0]):
+        winner = candidate
+    return None if winner is None else dict(winner[1])
+
+
+class _LoaderInputs(dict):
+  """A complete receipt mapping, inherited through the receipt-only index."""
+  def __init__(self, records, interp):
+    super().__init__(records or {})
+    self.inherit(interp)
+
+  def inherit(self, interp):
+    if interp is not None:
+      modules = interp.modules.copy()
+      index = getattr(interp, '_generation_index', None)
+      if index is None:
+        return
+      with index.lock:
+        index._purge()
+        paths = tuple(index.entries.get('input', {}))
+      # Authorization already captured by this job survives an unlink or
+      # reset inside it. Exporters see all receipts through ordinary dict
+      # operations, without scanning modules that have no receipts.
+      for path in paths:
+        if path not in self:
+          receipt = index.receipt(path, modules)
+          if receipt is not None:
+            self[path] = receipt
+
+
 @contextmanager
 def loader_inputs(records=None, interp=None):
   current = _loader_inputs.get()
-  token = _loader_inputs.set(dict(records or {})) if current is None or records is not None else None
+  token = _loader_inputs.set(_LoaderInputs(records, interp)) \
+      if current is None or records is not None else None
   try:
-    active = _loader_inputs.get()
-    # Copy under the dict's lock; iterating the live registry can race imports.
-    for name in getattr(interp, 'modules', {}).copy():
-      generation = loaded_generation(name, interp)
-      if generation is not None:
-        active.update(generation.inputs)
-    yield active
+    if token is None:
+      current.inherit(interp)
+    yield _loader_inputs.get()
   finally:
     if token is not None:
       _loader_inputs.reset(token)
@@ -55,7 +191,7 @@ def is_loader_snapshot(modulename, filename, records=None):
   try:
     source = os.path.realpath(_filenames.curryfilename(filename))
     records = _loader_inputs.get() if records is None else records
-    record = (records or {}).get(source)
+    record = records.get(source) if records is not None else None
     if record is None:
       return False
     with open(source, 'rb') as stream:
@@ -184,6 +320,11 @@ class LoadedGeneration:
   inputs: dict
   text_imports: tuple | None = None # translator's imports, before loader completion
 
+  def _index_products(self, paths):
+    index = getattr(self, '_index', None)
+    if index is not None:
+      index.add(self, (('product', path) for path in paths))
+
   def product_digest(self, kind):
     stem = os.path.splitext(_filenames.icurryfilename(self.source_spelling)
         if self.source_spelling else self.object)[0] if self.source_spelling or self.object else None
@@ -212,6 +353,7 @@ class LoadedGeneration:
           (path, os.path.splitext(path)[0] + '.cpp', path + '.abi', path + '.imports')}
       self.digests.update(digests)
       self.object = path
+      self._index_products(digests)
 
   def acquire_image(self, path):
     from ..backends.cxx import tiered
@@ -225,6 +367,7 @@ class LoadedGeneration:
       if self.image is None:
         self.digests[os.path.realpath(path)] = digest(path)
         self.image = path
+        self._index_products((os.path.realpath(path),))
 
 
 def loaded_generation(name, interp=None):
@@ -245,10 +388,9 @@ def generation_for_source(source, interp=None):
     if source.endswith(suffix):
       source = source[:-len(suffix)]
   source = os.path.realpath(_filenames.sourcefilename(source))
-  for name in getattr(interp, 'modules', {}).copy():
-    generation = loaded_generation(name, interp)
-    if generation is not None and generation.source == source:
-      return generation
+  index = getattr(interp, '_generation_index', None)
+  if index is not None:
+    return next(index.find('source', source, interp.modules), None)
   return None
 
 
@@ -264,12 +406,11 @@ def verify_loaded_product(filename, interp=None, identity=None):
   """Check a disk input against the generation owned by this interpreter."""
   interp = _translation_interp.get() if interp is None else interp
   path = os.path.realpath(filename if identity is None else identity)
-  for name in getattr(interp, 'modules', {}).copy():
-    generation = loaded_generation(name, interp)
-    if generation is None:
-      continue
-    if generation.digests.get(path) is not None:
-      verify_product(generation, filename, identity=path)
+  index = getattr(interp, '_generation_index', None)
+  if index is not None:
+    for generation in index.find('product', path, interp.modules):
+      if generation.digests.get(path) is not None:
+        verify_product(generation, filename, identity=path)
   return filename
 
 
@@ -340,6 +481,14 @@ def capture_generation(module, interp):
   raw._loaded_generation = LoadedGeneration(
       info, texts, source, sourcefile, provenance, imports, raw.fullname, objectfile, digests,
       dict(_loader_inputs.get() or {}), text_imports=text_imports)
+  index = getattr(interp, '_generation_index', None)
+  if index is None:
+    index = interp._generation_index = _GenerationIndex()
+  generation = raw._loaded_generation
+  generation._index = index
+  index.add(generation, [('source', source)]
+      + [('input', path) for path in generation.inputs]
+      + [('product', path) for path in generation.digests])
 
 
 def module_path(name, search):

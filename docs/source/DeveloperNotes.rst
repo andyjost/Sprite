@@ -943,6 +943,14 @@ Cached symbol terms also check their module's session. Module ownership
 used to find an infix operator remains, as do the session checks on iterator
 conversion and metadata reads.
 
+JIT backend discovery
+=====================
+
+After failed llvmlite discovery, Sprite remembers the miss for the process.
+A package that becomes importable later is discovered after the program
+successfully imports ``llvmlite`` and resets the interpreter. Installing the
+package or changing ``sys.path`` alone does not retry discovery.
+
 Persistent LLVM objects
 =======================
 

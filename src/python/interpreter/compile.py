@@ -209,7 +209,10 @@ def _retain_expression(interp, module, currypath):
     # A private registry snapshot may outlive the pending-name entry.
     setattr(module, '.expression', True)
     check_module(module)
-    interp.modules.pop(module.__name__, None)
+    try:
+      interp.modules.pop(module.__name__, None)
+    finally:
+      interp.sigtable.invalidate_types()
     setattr(module, '.compile_path', tuple(currypath))
     interp._expression_modules.append(module)
     interp._conversion_symbols = None
