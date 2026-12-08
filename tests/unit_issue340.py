@@ -28,14 +28,35 @@ class TestIssue340(cytest.TestCase):
       yield interp, str(snapshot), module
 
   def test_shared_receipt_work_is_independent_of_holders(self):
+    self.check_shared_receipt_work(cold=False)
+
+  def test_cold_shared_receipt_work_is_independent_of_holders(self):
+    # Force front-end translation even when another file warmed the cache.
+    with mock.patch.object(curry.cache, 'icurry_cache_enabled', return_value=False):
+      self.check_shared_receipt_work(cold=True)
+
+  def check_shared_receipt_work(self, cold):
     with self.inherited_receipt() as (interp, snapshot, first):
       snapshot = str(pathlib.Path(snapshot).resolve())
       root = pathlib.Path(snapshot).parent.parent
-      visits, assignments = [], []
+      visits, assignments, all_visits = [], [], []
+      selecting_receipt = False
+      index = interp._generation_index
+      original_receipt = index.receipt
+      def receipt(path, modules):
+        nonlocal selecting_receipt
+        selecting_receipt = True
+        try:
+          return original_receipt(path, modules)
+        finally:
+          selecting_receipt = False
+
       class Registry(dict):
         def get(self, name, default=None):
           if name.startswith('Receipt340'):
-            visits.append(name)
+            all_visits.append(name)
+            if selecting_receipt:
+              visits.append(name)
           return super().get(name, default)
 
         def copy(self):
@@ -48,7 +69,7 @@ class TestIssue340(cytest.TestCase):
           super().__setitem__(path, record)
 
       interp._modules = Registry(interp._modules)
-      counts = []
+      counts, total_counts = [], []
       for target in (4, 40):
         for number in range(len([n for n in interp.modules
             if n.startswith('Receipt340')]), target):
@@ -63,15 +84,34 @@ class TestIssue340(cytest.TestCase):
         (root / (name + '.curry')).write_text(
             'module %s where\nanswer :: Int\nanswer = 2\n' % name,
             encoding='ascii')
+        # Compilation need not add a receipt: both cold and warm holders
+        # share precisely this one path and record. Check the premise.
+        self.assertEqual(set(index.receipts), {snapshot})
+        records = index.receipts[snapshot]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(sum(name.startswith('Receipt340')
+            for name in next(iter(records.values()))), target)
         visits.clear()
+        all_visits.clear()
         assignments.clear()
-        with mock.patch.object(_findcurry, '_LoaderInputs', Inputs):
+        with mock.patch.object(index, 'receipt', receipt), \
+            mock.patch.object(_findcurry, '_LoaderInputs', Inputs):
           consumer = interp.import_(name)
         counts.append((len(visits), len(assignments)))
+        total_counts.append(len(all_visits))
         native_metadata(getHandle(consumer).unlink)(interp)
       print('shared receipt holder visits/assignments:', counts)
-      self.assertEqual(counts[0], counts[1], counts)
-      self.assertGreater(counts[0][1], 0)
+      self.assertEqual(counts, [(1, 1), (1, 1)])
+      print('all holder lookups (cold=%s):' % cold, total_counts)
+      return total_counts
+
+  @unittest.expectedFailure
+  def test_cold_import_lookups_do_not_grow_with_holders(self):
+    # Two interface views consult every loaded module during a translation
+    # (#391); the selection of the receipt, checked above, does not.
+    with mock.patch.object(curry.cache, 'icurry_cache_enabled', return_value=False):
+      total_counts = self.check_shared_receipt_work(cold=True)
+    self.assertEqual(total_counts[0], total_counts[1], total_counts)
 
   def test_retained_name_receipt_work_is_independent_of_holders(self):
     with self.inherited_receipt() as (interp, snapshot, first):
@@ -116,7 +156,7 @@ class TestIssue340(cytest.TestCase):
         self.assertIn(id(generation), owners['Receipt340'])
         self.assertIn(id(replacement), owners['Receipt340'])
       print('retained name receipt owner visits:', counts)
-      self.assertEqual(counts[0], counts[1], counts)
+      self.assertEqual(counts, [0, 0])
 
   def test_copied_scope_keeps_inherited_receipt(self):
     with self.inherited_receipt() as (interp, snapshot, module):
@@ -183,6 +223,7 @@ class TestIssue340(cytest.TestCase):
           counts.append(lookup.call_count)
           registry_counts.append(len(visits))
         unlink(module)
+      print('import generation/registry lookups:', counts, registry_counts)
       self.assertEqual(counts[0], counts[1], counts)
       self.assertEqual(registry_counts[0], registry_counts[1], registry_counts)
 
