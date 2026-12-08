@@ -12,4 +12,4 @@ eval('natToInt O') !! ConversionError: a str goal needs curry.parse(text) for co
 typeof 'toEnum 65' -> Enum a => a
 eval 'toEnum 65' without a type !! DefaultingError: cannot handle the overloaded goal toEnum 65 of type Enum a => a | Cannot handle arbitrary overloaded top-level expressions | state the type: curry.term(goal, type='T')
 'toEnum 65 :: Char' -> A
-a syntax error !! CompileError: Interactive_9.curry:3:5 Error: Unexpected token `='
+a syntax error !! CompileError: Interactive_9.curry:2:5 Error: Unexpected token `='
