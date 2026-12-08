@@ -115,6 +115,7 @@ def _module_diagnostic(report, original, source, edits, filename):
   mapped = []
   own = False
   excerpt = None
+  caret_gutter = None
   anchor = None
   for part in report.splitlines(keepends=True):
     ending = part[len(part.rstrip('\r\n')):]
@@ -124,19 +125,24 @@ def _module_diagnostic(report, original, source, edits, filename):
       own = match[1].replace('\\', '/') == filename.replace('\\', '/')
       anchor = (int(match[2]), int(match[3])) if own else None
       excerpt = None
+      caret_gutter = None
     elif own and (match := gutter.match(text)):
       excerpt = int(match[2])
+      caret_gutter = None
       column = anchor[1] if anchor and anchor[0] == excerpt else 1
       target = position(excerpt, column)
       if target:
-        text = match[1] + str(target[0]) + match[3] + originals[target[0] - 1]
+        number = str(target[0]).rjust(len(match[2]))
+        prefix = match[1] + number + match[3]
+        caret_gutter = ' ' * (len(match[1]) + len(number)) + match[3]
+        text = prefix + originals[target[0] - 1].expandtabs(8)
       mapped.append(text + ending)
       continue
     elif own and excerpt is not None and (match := caret.match(text)):
       first = position(excerpt, len(match[2]) + 1)
       last = position(excerpt, len(match[2]) + len(match[3]))
-      if first and last and first[0] == last[0]:
-        text = match[1] + ' ' * (first[1] - 1) + '^' * (last[1] - first[1] + 1) + match[4]
+      if caret_gutter is not None and first and last and first[0] == last[0]:
+        text = caret_gutter + ' ' * (first[1] - 1) + '^' * (last[1] - first[1] + 1) + match[4]
 
     added = False
     def replace(match):

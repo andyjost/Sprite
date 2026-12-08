@@ -481,9 +481,14 @@ def is_program_error(stderr):
      and _MISSING_MODULE.search(stderr) is None
 
 def rename_in_message(text, old, new):
-  '''Renames a module in a message of the front end, word by word.'''
-  pattern = re.compile(r'(?<!\w)%s(?!\w)' % re.escape(old))
-  return pattern.sub(lambda match: new, text)
+  '''Renames module words without changing paths of other source files.'''
+  # The slot has already rebound the exact input path. Protect qualified
+  # paths before substituting module words (including a bare input filename).
+  component = r'''[^\s'"<>:;,()]*'''
+  pattern = re.compile(
+      r'(?P<path>' + component + r'[/\\]' + component + r'\.curry\b)'
+      r'|(?<!\w)%s(?!\w)' % re.escape(old))
+  return pattern.sub(lambda match: match[0] if match['path'] else new, text)
 
 def icurry_modulename(text):
   '''The module name an ICurry text declares, or None.'''

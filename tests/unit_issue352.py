@@ -1,15 +1,70 @@
 '''Diagnostics for modules compiled from text use the caller's positions.'''
 import cytest # from ./lib; must be first
 import curry
+from contextvars import copy_context
 import os
 import re
 import tempfile
+import threading
 import unittest
 from unittest import mock
-from curry.toolchain import _system
+from curry.toolchain import _frontend, _system
 
 
 class TestIssue352(cytest.TestCase):
+  def test_warning_mapping_copied_context_expires(self):
+    raw = 'T.curry:4:1 Warning: overlap'
+    for failed in (False, True):
+      with self.subTest(failed=failed):
+        contexts = []
+        def callback(*args, **kwargs):
+          contexts.append(copy_context())
+        with mock.patch.object(_frontend.warnings, 'warn', side_effect=callback) as warn:
+          with mock.patch.object(_frontend, '_deferred_log'):
+            try:
+              with _frontend.diagnostic_mapping('T.curry',
+                  lambda report, filename: report.replace(':4:1', ':3:1')):
+                _frontend.report_warnings(raw, '.')
+                self.assertIn(':3:1', warn.call_args.args[0])
+                if failed:
+                  raise curry.CompileError('compile failed')
+            except curry.CompileError:
+              pass
+            contexts[0].run(_frontend.report_warnings, raw, '.')
+        self.assertEqual(warn.call_args.args[0], raw)
+
+  def test_warning_mapping_inherited_thread(self):
+    raw = 'T.curry:4:1 Warning: overlap'
+    with mock.patch.object(_frontend.warnings, 'warn') as warn:
+      with mock.patch.object(_frontend, '_deferred_log'):
+        with _frontend.diagnostic_mapping('T.curry',
+            lambda report, filename: report.replace(':4:1', ':3:1')):
+          # Explicit inheritance also exercises this on Python versions whose
+          # threads do not inherit contexts by default.
+          context = copy_context()
+          worker = threading.Thread(target=context.run,
+              args=(_frontend.report_warnings, raw, '.'))
+          worker.start()
+          worker.join(10)
+          self.assertFalse(worker.is_alive())
+        self.assertEqual(warn.call_args.args[0], raw)
+
+  def test_excerpt_caret_alignment(self):
+    for prefix, body, column in (('module T where\n', '\tx = True', 9),
+        ('module T where\n' + '-- padding\n' * 7, 'x = True', 1)):
+      with self.subTest(body=body, line=prefix.count('\n') + 1):
+        line = prefix.count('\n') + 2
+        width = len(str(line))
+        def report(path):
+          return (path + ':%d:%d Error: bad token\n' % (line, column) +
+              ' %d | %s\n' % (line, body.expandtabs(8)) +
+              ' ' * (width + 2) + '| ' + ' ' * (column - 1) + '^\n')
+        error = self.synthetic_error(prefix + body + '\n', report)
+        notes = '\n'.join(error.__notes__).splitlines()
+        excerpt = next(part for part in notes if 'x = True' in part).expandtabs(8)
+        caret = next(part for part in notes if '^' in part).expandtabs(8)
+        self.assertEqual(excerpt.index('x'), caret.index('^'))
+
   def compile_error(self, text, **kwargs):
     reports = []
     real_compile = _system.pexec

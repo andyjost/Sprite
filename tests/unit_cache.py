@@ -758,6 +758,21 @@ class TestSlot(cytest.TestCase):
     first.db.commit()
     self.assertIsNone(self.slot('T', text='f=x\n', subdir='third').error)
 
+  def test_anonymous_error_keeps_foreign_paths(self):
+    first = self.slot('Interactive_3', text='f=x\n', subdir='first')
+    foreign = ('Other/Interactive_3.curry', 'Other\\Interactive_3.curry',
+        'Other/Interactive_3/Dependency.curry')
+    report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n' +
+        ''.join(path + ':4:1 Error: dependency\n    previous at ' + path +
+            ':3:1\n' for path in foreign))
+    error = curry.CompileError(report)
+    error.stderr = report
+    first.update_error(error)
+    second = self.slot('Interactive_4', text='f=x\n', subdir='second')
+    expected = report.replace(first.file_in, second.file_in).replace(
+        'undefined in Interactive_3', 'undefined in Interactive_4')
+    self.assertEqual(second.error, expected)
+
   def test_program_error(self):
     '''A positioned error of the front end is stored; another failure is not.'''
     def failure(stderr):
