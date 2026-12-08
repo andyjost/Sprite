@@ -325,8 +325,8 @@ class ImportEx(object):
     toolchain.mergebuiltins(imodule, self.interp.backend)
     toolchain.validatemodule(imodule)
     # The provisional registry is local to this context, including symbol
-    # resolution by the materializer. Shared parent attributes still have
-    # the provisional-child visibility limitation tracked in #335.
+    # resolution by the materializer. Parent bindings wait until the
+    # completed module is published below: parent objects are shared.
     registry = self.interp.modules
     with self.interp._private_modules():
       with _provisionalModule(self.interp, imodule, commit=False, enclosing=transaction) as moduleobj:
@@ -460,15 +460,16 @@ def _provisionalModule(interp, imodule, commit=True, enclosing=None):
   Context manager that creates a provisional :class:`CurryModule
   <{0}.objects.CurryModule>`.
 
-  The provisional module is inserted into interp.modules and its parent
-  package, if any.  If the context exits abnormally then those changes are
-  rolled back.
+  The provisional module is inserted into interp.modules. When commit is
+  false, only the private registry is changed; shared parent bindings wait
+  for publication of the completed module. Otherwise its parent package is
+  bound too. If the context exits abnormally those changes are rolled back.
   '''
   obj = objects.create_module_or_package(interp, imodule)
   with _ImportTransaction(interp, enclosing) as transaction:
     transaction.publish(interp.modules, imodule.fullname, obj)
     packagename, _, modulename = imodule.fullname.rpartition('.')
-    if packagename:
+    if packagename and commit:
       packageobj = interp.modules[packagename]
       packageicur = getattr(packageobj, '.icurry')
       transaction.publish(vars(packageobj), modulename, obj)
