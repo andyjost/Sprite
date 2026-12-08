@@ -1,6 +1,7 @@
 '''Issue #340: importing a module visits only relevant loaded generations.'''
 import cytest # from ./lib; must be first
-import curry, pathlib, shutil, tempfile, unittest
+import curry, json, pathlib, shutil, tempfile, unittest
+from contextlib import contextmanager
 from unittest import mock
 from curry.objects.handle import getHandle
 from curry.toolchain import _findcurry
@@ -8,6 +9,53 @@ from curry.utility.locking import native_metadata
 
 
 class TestIssue340(cytest.TestCase):
+  @contextmanager
+  def inherited_receipt(self):
+    interp = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    interp.import_('Prelude')
+    with tempfile.TemporaryDirectory() as directory:
+      root = pathlib.Path(directory)
+      snapshot = root / 'snapshot' / 'Prelude.curry'
+      snapshot.parent.mkdir()
+      installed = curry.config.installed_path('curry', 'lib', 'Prelude.curry')
+      shutil.copyfile(installed, snapshot)
+      (root / 'Receipt340.curry').write_text(
+          'module Receipt340 where\nanswer :: Int\nanswer = 1\n', encoding='ascii')
+      interp.path.insert(0, directory)
+      with _findcurry.loader_inputs():
+        _findcurry.record_loader_input('Prelude', snapshot, installed)
+        module = interp.import_('Receipt340')
+      yield interp, str(snapshot), module
+
+  def test_copied_scope_keeps_inherited_receipt(self):
+    with self.inherited_receipt() as (interp, snapshot, module):
+      with _findcurry.loader_inputs(interp=interp) as inherited:
+        with _findcurry.loader_inputs(records=inherited):
+          self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot))
+
+  def test_generation_capture_exports_inherited_receipt(self):
+    with self.inherited_receipt() as (interp, snapshot, module):
+      with _findcurry.loader_inputs(interp=interp):
+        _findcurry.capture_generation(module, interp)
+      records = getHandle(module).icurry._loaded_generation.inputs
+      self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot, records))
+
+  def test_make_job_exports_inherited_receipt(self):
+    from curry.tools.make import Job
+    with self.inherited_receipt() as (interp, snapshot, module):
+      with _findcurry.loader_inputs(interp=interp):
+        records = Job('Receipt340', getHandle(module).icurry.filename).loader_inputs
+      self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot, records))
+
+  def test_tiered_environment_exports_inherited_receipt(self):
+    from curry.backends.cxx import msvc, tiered
+    with self.inherited_receipt() as (interp, snapshot, module):
+      with _findcurry.loader_inputs(interp=interp):
+        with mock.patch.object(msvc, 'environment', return_value={}):
+          env = dict(item.split('=', 1) for item in tiered._environment(interp))
+      records = json.loads(env['_SPRITE_LOADER_INPUTS'])
+      self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot, records))
+
   def test_import_work_does_not_visit_unrelated_modules(self):
     interp = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
     visits = []
@@ -28,7 +76,10 @@ class TestIssue340(cytest.TestCase):
       interp.path.insert(0, directory)
       def unlink(module):
         native_metadata(getHandle(module).unlink)(interp)
-      unlink(interp.import_('Consumer340'))
+      # Retain the previous generation at both sizes: weak index cleanup
+      # must not make the first import differ from the later warm import.
+      module = interp.import_('Consumer340')
+      unlink(module)
       counts = []
       registry_counts = []
       for target in (30, 300):

@@ -32,14 +32,16 @@ class _GenerationIndex:
   def _purge(self):
     while self.pending:
       key, name, identity, ref = self.pending.pop()
-      bucket = self.entries.get(key)
+      kind, path = key
+      paths = self.entries.get(kind, {})
+      bucket = paths.get(path)
       generations = None if bucket is None else bucket.get(name)
       if generations is not None and generations.get(identity) is ref:
         del generations[identity]
         if not generations:
           del bucket[name]
         if not bucket:
-          del self.entries[key]
+          del paths[path]
 
   def add(self, generation, keys):
     identity = id(generation)
@@ -49,13 +51,14 @@ class _GenerationIndex:
       for key in keys:
         def forget(ref, key=key):
           self.pending.append((key, name, identity, ref))
-        bucket = self.entries.setdefault(key, {}).setdefault(name, {})
+        kind, path = key
+        bucket = self.entries.setdefault(kind, {}).setdefault(path, {}).setdefault(name, {})
         bucket[identity] = weakref.ref(generation, forget)
 
   def find(self, kind, path, modules):
     with self.lock:
       self._purge()
-      names = tuple(self.entries.get((kind, path), {}))
+      names = tuple(self.entries.get(kind, {}).get(path, {}))
     from ..objects import CurryModule
     from ..objects.handle import getHandle
     # One lookup per name, even when callers retain many retired versions.
@@ -70,26 +73,27 @@ class _GenerationIndex:
 
 
 class _LoaderInputs(dict):
-  """Materialize only the inherited receipts actually used by this job."""
+  """A complete receipt mapping, inherited through the receipt-only index."""
   def __init__(self, records, interp):
     super().__init__(records or {})
-    self.views = []
     self.inherit(interp)
 
   def inherit(self, interp):
     if interp is not None:
-      modules = interp.modules
+      modules = interp.modules.copy()
+      index = getattr(interp, '_generation_index', None)
+      if index is None:
+        return
+      with index.lock:
+        index._purge()
+        paths = tuple(index.entries.get('input', {}))
       # Authorization already captured by this job survives an unlink or
-      # reset inside it. Nested scopes must not replace those older views.
-      self.views.append((getattr(interp, '_generation_index', None), modules.copy()))
-
-  def get(self, path, default=None):
-    if path not in self:
-      for index, modules in self.views.copy():
-        if index is not None:
+      # reset inside it. Exporters see all receipts through ordinary dict
+      # operations, without scanning modules that have no receipts.
+      for path in paths:
+        if path not in self:
           for generation in index.find('input', path, modules):
             self[path] = generation.inputs[path]
-    return super().get(path, default)
 
 
 @contextmanager
