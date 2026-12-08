@@ -1396,7 +1396,10 @@ unit_one_object.py checks byte-identical reuse, conflicting source images and
 explicit loads, A/B/A reuse, descriptor-based digest hand-over, native-first
 binding ownership, partial adoption, and notices keyed by session and name.
 It also checks independent C++ jobs of the same build in both adoption orders,
-and refusals for an edited import or another inline budget.
+and refusals for an edited import or another inline budget. Before the second
+adoption, each positive recipe case asserts different candidate bytes and equal
+nonempty recipes, then checks reuse of the first handle. A platform producing
+identical bytes reports a skip because it did not exercise recipe reuse.
 Scenarios that leave a mapping run in bounded child processes. Native heap and
 thread tests rendezvous through events or counters, without fixed sleeps. Linux
 allocation interposition checks failure while constructing a loader error and

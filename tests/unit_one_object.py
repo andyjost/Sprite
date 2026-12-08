@@ -71,6 +71,8 @@ class TestOneObject(cytest.TestCase):
           'directory = %r\n' % directory + FIXTURE + CHECKS + code + '\ncomplete()\n',
           240, address_space=2_000_000_000)
       print(result.stdout, end='')
+      if result.returncode == 77:
+        self.skipTest(result.stdout.strip().splitlines()[-1])
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
   def test_stated_name_is_checked_before_open(self):
@@ -274,9 +276,32 @@ if different_budget or edited:
     assert len(rt.object_mappings('RecipeDep')) == 1
     assert not rt.object_mappings('RecipeUser')
     sys.exit(0)
+first_mapping = None
 for name in order:
     rt.tiered_submit(*jobs[name])
-    assert tiered.wait(120, interp=curry._interpreter_)
+    # Wait for compilation only; inspect the candidate before adoption.
+    assert rt.tiered_wait(120)
+    if first_mapping is not None:
+        job = jobs[name]
+        candidate = job[5] if name == 'RecipeDep' else next(
+            item[1] for item in job[10] if item[0] == 'RecipeDep')
+        prefix = '_SPRITE_RECIPE_RecipeDep='
+        request_recipe = next(value[len(prefix):].split(':', 1)[0]
+                              for value in job[3] if value.startswith(prefix))
+        assert first_mapping['recipe'] and request_recipe == first_mapping['recipe']
+        candidate_digest = hashlib.sha256(pathlib.Path(candidate).read_bytes()).hexdigest()
+        if candidate_digest == first_mapping['sha256']:
+            print('SKIP: both builds produced identical bytes; recipe reuse was not exercised')
+            sys.exit(77)
+        assert candidate_digest != first_mapping['sha256']
+        print('RecipeDep: different candidate bytes and equal nonempty recipes before adoption')
+    tiered.poll(curry._interpreter_)
+    current = entry('RecipeDep')
+    if first_mapping is None:
+        first_mapping = current
+    else:
+        assert current['handle'] == first_mapping['handle']
+        assert current['sha256'] == first_mapping['sha256']
 assert getHandle(module).sofilename is not None
 assert getHandle(curry.import_('RecipeDep')).sofilename is not None
 assert tiered.status()['failed_modules'] == 0, tiered.status()

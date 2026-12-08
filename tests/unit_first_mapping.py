@@ -553,6 +553,73 @@ lib.exercise.argtypes = [ctypes.c_char_p]
 assert lib.exercise(os.fsencode(path)) == 1
 ''')
 
+  def test_native_initializer_does_not_hold_heap(self):
+    self.scenario(r'''
+path = handmade('NativeHeapInit', RECORD % ('bom::VERSION', '"NativeHeapInit"', '') + r"""
+static int acquired=0;
+EXPORT void _sprite_init_() {
+  std::thread other([] { if(heap_try_lock()) { acquired=1; heap_unlock(); } });
+  other.join();
+}
+EXPORT int heap_was_free() { return acquired; }
+""", runtime=True)
+helper = handmade('HeapInitHelper', r"""
+EXPORT int exercise(char const * path) {
+  SharedCurryModule lib(path,process_registry(),"NativeHeapInit");
+  return ((int(*)())platform::symbol(lib.handle(),"heap_was_free"))();
+}
+""", runtime=True)
+lib = ctypes.CDLL(helper)
+lib.exercise.argtypes = [ctypes.c_char_p]
+assert lib.exercise(os.fsencode(path)) == 1, 'initializer retained the heap'
+''')
+
+  @cytest.posix_only('OS initializer rendezvous is unsafe inside Windows DllMain')
+  def test_native_reservation_rendezvous(self):
+    self.scenario(r'''
+path = handmade('BeforeAttach', RECORD % ('bom::VERSION', '"BeforeAttach"', '') + r"""
+struct Probe {
+  Probe() {
+    auto callback=std::strtoull(std::getenv("SPRITE_MAPPING_RENDEZVOUS"),nullptr,10);
+    ((void(*)())callback)();
+  }
+};
+static Probe probe;
+""", runtime=True)
+helper = handmade('BeforeAttachHelper', r"""
+static std::atomic<bool> entered{false}, proceed{false};
+EXPORT void rendezvous() {
+  entered=true;
+  while(!proceed.load()) std::this_thread::yield();
+}
+EXPORT int exercise(char const * path) {
+  std::shared_ptr<SharedCurryModule> first, second;
+  std::string error;
+  std::thread a([&]{first=std::make_shared<SharedCurryModule>(path,process_registry(),"BeforeAttach");});
+  while(!entered.load()) std::this_thread::yield();
+  auto before=heap_status().entries;
+  std::thread b([&]{
+    try { second=std::make_shared<SharedCurryModule>(path,process_registry(),"BeforeAttach"); }
+    catch(std::exception const & e) { error=e.what(); }
+  });
+  while(heap_status().entries==before) std::this_thread::yield();
+  {
+    HeapScope heap;
+    auto rows=object_mappings("BeforeAttach");
+    if(rows.size()!=1 || rows[0].handle) std::abort();
+    proceed=true;
+  }
+  a.join(); b.join();
+  if(!error.empty()) return 1;
+  return !first || !second || first->handle()!=second->handle();
+}
+""", runtime=True)
+lib = ctypes.CDLL(helper)
+os.environ['SPRITE_MAPPING_RENDEZVOUS'] = str(ctypes.cast(lib.rendezvous, ctypes.c_void_p).value)
+lib.exercise.argtypes = [ctypes.c_char_p]
+assert lib.exercise(os.fsencode(path)) == 0, 'identical contender failed before attachment'
+''')
+
   def test_native_opening_rendezvous(self):
     self.scenario(r'''
 path = handmade('MappingOverlap', RECORD % ('bom::VERSION', '"MappingOverlap"', '') + r"""
