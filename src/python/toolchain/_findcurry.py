@@ -3,11 +3,12 @@ from .. import config
 from . import _filenames
 from ..tools.utility import make_exception
 from ..utility import curryname, filesys, formatDocstring
-import logging, os
+import logging, os, weakref
 from contextvars import ContextVar
 from ..utility.procfork import work as fork_work
 from contextlib import contextmanager
 from dataclasses import dataclass
+from ..utility.locking import Lock
 
 __all__ = ['currentfile', 'import_path', 'imports_path', 'program_path']
 logger = logging.getLogger(__name__)
@@ -21,18 +22,85 @@ def reserved_module_names():
 _loader_inputs = ContextVar('loader_inputs', default=None)
 
 
+class _GenerationIndex:
+  """Weak reverse indexes; membership is checked against the caller's view."""
+  def __init__(self):
+    self.entries = {}
+    self.pending = []
+    self.lock = Lock()
+
+  def _purge(self):
+    while self.pending:
+      key, name, identity, ref = self.pending.pop()
+      bucket = self.entries.get(key)
+      generations = None if bucket is None else bucket.get(name)
+      if generations is not None and generations.get(identity) is ref:
+        del generations[identity]
+        if not generations:
+          del bucket[name]
+        if not bucket:
+          del self.entries[key]
+
+  def add(self, generation, keys):
+    identity = id(generation)
+    name = generation.name
+    with self.lock:
+      self._purge()
+      for key in keys:
+        def forget(ref, key=key):
+          self.pending.append((key, name, identity, ref))
+        bucket = self.entries.setdefault(key, {}).setdefault(name, {})
+        bucket[identity] = weakref.ref(generation, forget)
+
+  def find(self, kind, path, modules):
+    with self.lock:
+      self._purge()
+      names = tuple(self.entries.get((kind, path), {}))
+    from ..objects import CurryModule
+    from ..objects.handle import getHandle
+    # One lookup per name, even when callers retain many retired versions.
+    for name in names:
+      module = modules.get(name)
+      if isinstance(module, CurryModule):
+        generation = getattr(getHandle(module).icurry, '_loaded_generation', None)
+        if generation is not None and (
+            generation.source == path if kind == 'source' else
+            path in (generation.inputs if kind == 'input' else generation.digests)):
+          yield generation
+
+
+class _LoaderInputs(dict):
+  """Materialize only the inherited receipts actually used by this job."""
+  def __init__(self, records, interp):
+    super().__init__(records or {})
+    self.views = []
+    self.inherit(interp)
+
+  def inherit(self, interp):
+    if interp is not None:
+      modules = interp.modules
+      # Authorization already captured by this job survives an unlink or
+      # reset inside it. Nested scopes must not replace those older views.
+      self.views.append((getattr(interp, '_generation_index', None), modules.copy()))
+
+  def get(self, path, default=None):
+    if path not in self:
+      for index, modules in self.views.copy():
+        if index is not None:
+          for generation in index.find('input', path, modules):
+            self[path] = generation.inputs[path]
+    return super().get(path, default)
+
+
 @contextmanager
 def loader_inputs(records=None, interp=None):
   current = _loader_inputs.get()
-  token = _loader_inputs.set(dict(records or {})) if current is None or records is not None else None
+  token = _loader_inputs.set(_LoaderInputs(records, interp)) \
+      if current is None or records is not None else None
   try:
-    active = _loader_inputs.get()
-    # Copy under the dict's lock; iterating the live registry can race imports.
-    for name in getattr(interp, 'modules', {}).copy():
-      generation = loaded_generation(name, interp)
-      if generation is not None:
-        active.update(generation.inputs)
-    yield active
+    if token is None:
+      current.inherit(interp)
+    yield _loader_inputs.get()
   finally:
     if token is not None:
       _loader_inputs.reset(token)
@@ -55,7 +123,7 @@ def is_loader_snapshot(modulename, filename, records=None):
   try:
     source = os.path.realpath(_filenames.curryfilename(filename))
     records = _loader_inputs.get() if records is None else records
-    record = (records or {}).get(source)
+    record = records.get(source) if records is not None else None
     if record is None:
       return False
     with open(source, 'rb') as stream:
@@ -184,6 +252,11 @@ class LoadedGeneration:
   inputs: dict
   text_imports: tuple | None = None # translator's imports, before loader completion
 
+  def _index_products(self, paths):
+    index = getattr(self, '_index', None)
+    if index is not None:
+      index.add(self, (('product', path) for path in paths))
+
   def product_digest(self, kind):
     stem = os.path.splitext(_filenames.icurryfilename(self.source_spelling)
         if self.source_spelling else self.object)[0] if self.source_spelling or self.object else None
@@ -212,6 +285,7 @@ class LoadedGeneration:
           (path, os.path.splitext(path)[0] + '.cpp', path + '.abi', path + '.imports')}
       self.digests.update(digests)
       self.object = path
+      self._index_products(digests)
 
   def acquire_image(self, path):
     from ..backends.cxx import tiered
@@ -225,6 +299,7 @@ class LoadedGeneration:
       if self.image is None:
         self.digests[os.path.realpath(path)] = digest(path)
         self.image = path
+        self._index_products((os.path.realpath(path),))
 
 
 def loaded_generation(name, interp=None):
@@ -245,10 +320,9 @@ def generation_for_source(source, interp=None):
     if source.endswith(suffix):
       source = source[:-len(suffix)]
   source = os.path.realpath(_filenames.sourcefilename(source))
-  for name in getattr(interp, 'modules', {}).copy():
-    generation = loaded_generation(name, interp)
-    if generation is not None and generation.source == source:
-      return generation
+  index = getattr(interp, '_generation_index', None)
+  if index is not None:
+    return next(index.find('source', source, interp.modules), None)
   return None
 
 
@@ -264,12 +338,11 @@ def verify_loaded_product(filename, interp=None, identity=None):
   """Check a disk input against the generation owned by this interpreter."""
   interp = _translation_interp.get() if interp is None else interp
   path = os.path.realpath(filename if identity is None else identity)
-  for name in getattr(interp, 'modules', {}).copy():
-    generation = loaded_generation(name, interp)
-    if generation is None:
-      continue
-    if generation.digests.get(path) is not None:
-      verify_product(generation, filename, identity=path)
+  index = getattr(interp, '_generation_index', None)
+  if index is not None:
+    for generation in index.find('product', path, interp.modules):
+      if generation.digests.get(path) is not None:
+        verify_product(generation, filename, identity=path)
   return filename
 
 
@@ -340,6 +413,14 @@ def capture_generation(module, interp):
   raw._loaded_generation = LoadedGeneration(
       info, texts, source, sourcefile, provenance, imports, raw.fullname, objectfile, digests,
       dict(_loader_inputs.get() or {}), text_imports=text_imports)
+  index = getattr(interp, '_generation_index', None)
+  if index is None:
+    index = interp._generation_index = _GenerationIndex()
+  generation = raw._loaded_generation
+  generation._index = index
+  index.add(generation, [('source', source)]
+      + [('input', path) for path in generation.inputs]
+      + [('product', path) for path in generation.digests])
 
 
 def module_path(name, search):
