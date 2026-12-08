@@ -76,7 +76,7 @@ def handmade(name, body, runtime=False, libraries=()):
         '#include "curryrt/bom.hpp"\n#include <stdexcept>\n'
         '#include <cstdlib>\n#include <atomic>\n#include <thread>\n'
         '#include "curryrt/object_mapping.hpp"\n#include "curryrt/dynload.hpp"\n'
-        '#include "curryrt/evaluation.hpp"\n#include "curryrt/module.hpp"\n#include "curryrt/platform.hpp"\n'
+        '#include "curryrt/evaluation.hpp"\n#include "curryrt/module.hpp"\n#include "curryrt/platform.hpp"\n#include "curryrt/builtins.hpp"\n'
         'using namespace curryrt;\n'
         '#if defined(_WIN32)\n#define EXPORT __declspec(dllexport)\n'
         '#else\n#define EXPORT\n#endif\nextern "C" {\n' + body + '\n}\n')
@@ -510,7 +510,7 @@ static tag_type forwarded_trap(RuntimeState * rts, Configuration * C) {
   return trap_step(rts, C);
 }
 EXPORT int exercise() {
-  InfoTable info(T_FUNC, 0, 0, 0, "probe", "", &forwarded_trap, nullptr);
+  InfoTable info(T_FUNC, 0, sizeof(FwdNode), 0, "probe", "", &forwarded_trap, nullptr);
   if(is_trapped(&info)) return 1;
   info.step = nullptr;
   install_trap(&info);
@@ -540,7 +540,7 @@ EXPORT int exercise(char const * path) {
   auto owner = Module::find_or_create(process_registry(), "MappingAdoptFault");
   auto raw = mapping_open(path, path, "MappingAdoptFault");
   auto lib = std::make_shared<SharedCurryModule>(path, raw, process_registry(), true);
-  InfoTable info(T_FUNC, 0, 0, 0, "probe", "", nullptr, nullptr);
+  InfoTable info(T_FUNC, 0, sizeof(FwdNode), 0, "probe", "", nullptr, nullptr);
   // Store and recognize the runtime's address, not this DLL's import thunk.
   install_trap(&info);
   trapped_before = is_trapped(&info);
