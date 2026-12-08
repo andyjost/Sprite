@@ -197,8 +197,10 @@ class Handle(object):
       return h.get_builtin_typename
 
   def unlink(self, interp, keep_package=False):
-    del interp.modules[self.fullname]
-    interp.sigtable.invalidate_types()
+    try:
+      del interp.modules[self.fullname]
+    finally:
+      interp.sigtable.invalidate_types()
     interp.backend.module_unlinked(interp, self.obj)
     pkg = self.package(interp)
 

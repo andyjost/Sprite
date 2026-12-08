@@ -8,6 +8,42 @@ from curry.utility.locking import native_metadata
 
 
 class TestIssue356(cytest.TestCase):
+  def interrupted_removal(self, retire):
+    curry.reset(interpret='all', jit='off')
+    interp = cytest.raw.interp()
+    curry.compile('data Token = Token\n', name='First356')
+    second = curry.compile('data Token = Other\n', name='Second356')
+    with self.assertRaisesRegex(curry.CurryTypeError, 'qualify it'):
+      exprtype.parse_type(interp, 'Token')
+
+    class InterruptedRegistry(dict):
+      def __delitem__(self, key):
+        super().__delitem__(key)
+        raise RuntimeError('interrupted removal')
+
+      def pop(self, key, default=None):
+        super().pop(key, default)
+        raise RuntimeError('interrupted removal')
+
+    interp._modules = InterruptedRegistry(interp._modules)
+    try:
+      with self.assertRaisesRegex(RuntimeError, 'interrupted removal'):
+        retire(interp, second)
+      self.assertNotIn('Second356', interp.modules)
+      self.assertEqual(exprtype.parse_type(interp, 'Token')[0].name,
+          ('First356', 'Token'))
+    finally:
+      interp._modules = dict(interp._modules)
+
+  def test_interrupted_unlink_invalidates_resolution(self):
+    self.interrupted_removal(
+        lambda interp, module: native_metadata(getHandle(module).unlink)(interp))
+
+  def test_interrupted_expression_retirement_invalidates_resolution(self):
+    from curry.interpreter.compile import _retain_expression
+    self.interrupted_removal(
+        lambda interp, module: _retain_expression(interp, module, interp.path))
+
   def test_conversion_work_does_not_visit_unrelated_modules(self):
     curry.reset(interpret='all', jit='off')
     counts = []
