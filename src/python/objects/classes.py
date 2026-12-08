@@ -6,7 +6,7 @@ from ..utility import locking
 
 from .terms import (
     ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module
+  , check_module, _graph_key, variable_nodes
   )
 
 
@@ -58,7 +58,7 @@ class _ConstructorMeta(type):
       return repr(constructor_term(cls))
     except StaleError:
       return '<Constructor %s (stale)>' % cls.__name__
-  def __hash__(cls): return hash(constructor_term(cls))
+  def __hash__(cls): return hash(cls._comparison_key)
   def __eq__(cls, other):
     # Type comparisons, the ABC caches among them, never read a held class
     # as a Curry term: with the Prelude's tables owned by the process, a
@@ -67,7 +67,9 @@ class _ConstructorMeta(type):
       return cls is other
     if not isinstance(other, Term):
       return False
-    return constructor_term(cls) == constructor_term(other)
+    if other._session is not getattr(cls.symbol._module, '.session'):
+      return False
+    return cls._comparison_key == _graph_key(other._node, variable_nodes(other))
   def __bool__(cls): return bool(constructor_term(cls))
 
 
@@ -158,6 +160,11 @@ def build_classes(interp, module):
           '__module__': module.__name__, '__match_args__': names
         , 'symbol': symbol, 'datatype': datatype
         }
+      # Keep the unapplied graph's key without typing or reading the symbol
+      # again. Hashing and equality remain valid after the module is stale.
+      partial = interp.backend.fundamental_symbols.PartApplic if symbol._info.info.arity else None
+      attrs['_comparison_key'] = _graph_key(
+          interp.backend.make_node(symbol._info, partial_info=partial))
       for index, name in enumerate(names):
         attrs[name] = property(lambda self, index=index: self.args[index])
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
