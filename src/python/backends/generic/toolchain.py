@@ -56,7 +56,22 @@ class ICurry2TargetSource(object):
     resolved = image.Resolver(self.interp, icurry).inputs
     inputs = {name: raw if resolved.get(name) is raw else None
         for name, raw in inputs.items()}
-    return self._bootstrap(file_in, currypath, icurry, session, inputs, **ignored)
+    publications = []
+    file_in, file_out, text = self._bootstrap(file_in, currypath, icurry, session, inputs,
+        publications=publications, **ignored)
+    # Only immutable serialized products escape the temporary native owner.
+    for path, data in publications:
+      image._publish(path, data)
+    _system.makeOutputDir(file_out)
+    with _productlock.locked(file_out):
+      try:
+        with open(file_out, encoding='utf-8') as stream:
+          current = stream.read()
+      except OSError:
+        current = None
+      if current != text or filesys.newer(file_in, file_out):
+        cache.write_file(file_out, text)
+    return file_out
 
   @native_metadata
   def _bootstrap(self, file_in, currypath, icurry, session, inputs, **ignored):
@@ -105,7 +120,7 @@ class ICurry2TargetSource(object):
           raise
         return self._generate(file_in, currypath, icurry, **ignored)
 
-  def _generate(self, file_in, currypath, icurry, **ignored):
+  def _generate(self, file_in, currypath, icurry, publications=None, **ignored):
     # The importer creates parent namespaces without loading their modules:
     # a parent module may itself import this child (issue #168).
     # The module is imported only to bootstrap the call to 'save'.  Remove it
@@ -115,7 +130,6 @@ class ICurry2TargetSource(object):
       # An earlier target can already have imported this module. Render
       # its immutable generation rather than bootstrapping the name again.
       file_out = _filenames.replacesuffix(file_in, self.SUFFIX)
-      _system.makeOutputDir(file_out)
       text = self.interp._save(existing, None, module_main=False)
     else:
       if self.interp.backend.backend_name == 'cxx':
@@ -140,18 +154,9 @@ class ICurry2TargetSource(object):
           )
         if self.interp.backend.backend_name == 'cxx':
           from ..cxx import image
-          image.write(self.interp, getattr(module, '.icurry'), currypath)
+          image.write(self.interp, getattr(module, '.icurry'), currypath,
+              publications=publications)
         file_out = _filenames.replacesuffix(file_in, self.SUFFIX)
-        _system.makeOutputDir(file_out)
         text = self.interp._save(module, None, module_main=False)
-    # The bootstrap holds the native gate; this lock only publishes the file.
-    with _productlock.locked(file_out):
-      try:
-        with open(file_out, encoding='utf-8') as stream:
-          current = stream.read()
-      except OSError:
-        current = None
-      if current != text or filesys.newer(file_in, file_out):
-        cache.write_file(file_out, text)
     assert self.interp.modules.get(icurry.fullname) is existing
-    return file_out
+    return file_in, file_out, text
