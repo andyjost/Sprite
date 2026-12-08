@@ -528,6 +528,7 @@ namespace curryrt
                       std::string const & recipe)
   {
     ForkWork work;
+    HeapScope heap;
     if(os_failed) *os_failed=false;
     auto start=std::chrono::steady_clock::now();
     bool bare=!std::filesystem::u8path(path).has_parent_path();
@@ -543,25 +544,23 @@ namespace curryrt
       throw DynloadError("cannot load " + requested + ": module name " + own + " differs from stated name " + stated);
     auto name=stated.empty() ? own : stated;
     if(name.empty()) throw DynloadError("Cannot load compiled object without a module name: state the name before opening the object.");
-    Entry * entry;
+    check_name(name);
+    if(auto prior=first_entry(name))
     {
-      HeapScope heap;
-      check_name(name);
-      if(auto prior=first_entry(name))
-      {
-        if(!((!file.facts.sha256.empty() && file.facts.sha256==prior->sha256 && file.facts.size==prior->size) ||
-             (!recipe.empty() && recipe==prior->recipe))) mapping_conflict(name);
-        if(!prior->handle) throw DynloadError("compiled object is still opening for module '"+name+"'");
-        validate(prior->handle,requested,name);
-        return prior->handle;
-      }
-      file.facts.recipe=recipe;
-      entry=append(file.facts,name,requested,evidence_path,nullptr);
+      if(!((!file.facts.sha256.empty() && file.facts.sha256==prior->sha256 && file.facts.size==prior->size) ||
+           (!recipe.empty() && recipe==prior->recipe))) mapping_conflict(name);
+      // Other openers serialize on the heap. Only initializer re-entry can
+      // reach an unfinished open, including after the handle is attached.
+      if(prior->state=="opening") throw DynloadError("compiled object is still opening for module '"+name+"'");
+      validate(prior->handle,requested,name);
+      return prior->handle;
     }
+    file.facts.recipe=recipe;
+    Entry * entry=append(file.facts,name,requested,evidence_path,nullptr);
     struct Reservation
     {
       Entry * entry;
-      ~Reservation() { if(entry && !entry->handle) { HeapScope heap(false); discard(entry); } }
+      ~Reservation() { if(entry && !entry->handle) discard(entry); }
     } reservation{entry};
     std::string error;
     auto load_start=std::chrono::steady_clock::now();
@@ -573,7 +572,6 @@ namespace curryrt
       if(os_failed) *os_failed=true;
       throw DynloadError(error);
     }
-    HeapScope heap;
     auto handle=opened.handle;
     if(recorded(handle))
     {

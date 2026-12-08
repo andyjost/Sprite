@@ -46,7 +46,8 @@ namespace curryrt
   bool mapping_is_refusal(std::string const &);
   void mapping_rethrow_refusal(std::string const &);
 
-  // Reserve under the heap, open outside any added heap hold, bind under it.
+  // Hold the heap across reservation and OS open. The caller retains its
+  // outer hold through binding and initialization.
   // The returned handle is borrowed; the process record retains it for life.
   void * mapping_open(std::string const & requested, std::string const & path,
                       std::string const & name, bool * os_failed = nullptr,

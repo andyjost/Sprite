@@ -292,10 +292,12 @@ namespace curryrt
       std::string const & name)
   {
     ForkWork work;
+    // Native callers need the same uninterrupted hold as Python and the tier:
+    // both OS constructors and the literal initializer run under the heap.
+    HeapScope heap;
     _sofilename = sofilename;
     _recorded = true;
     _handle = mapping_open(sofilename, loadpath, name);
-    HeapScope heap;
     auto prior=bound_objects.find(_handle);
     bool preserve=prior!=bound_objects.end() && prior->second.info;
     try

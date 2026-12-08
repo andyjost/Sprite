@@ -1391,7 +1391,11 @@ standalone ICurry, cache restoration, output copies and idle builds.
 unit_first_mapping.py checks the native process record of Curry objects opened
 through the runtime: explicit opens, post-open failures, first-use refusal and
 retry, process-lifetime retention, thread serialization, idle fork inheritance,
-and busy-fork query rejection. The record does not inventory foreign loads.
+and busy-fork query rejection. Direct native opens retain the heap through OS
+opening and initialization, protecting literal allocation. Native/native and
+native/Python contenders complete with one mapping; changed bytes are refused.
+An initializer that opens itself fails immediately. The record does not
+inventory foreign loads.
 unit_one_object.py checks byte-identical reuse, conflicting source images and
 explicit loads, A/B/A reuse, descriptor-based digest hand-over, native-first
 binding ownership, partial adoption, and notices keyed by session and name.

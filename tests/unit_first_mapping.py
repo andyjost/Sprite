@@ -528,50 +528,29 @@ except curry.LoadError as error:
     assert 'injected failure after adoption steps' in str(error)
 ''')
 
-  @cytest.posix_only('initializer thread rendezvous would wait inside DllMain on Windows')
-  def test_native_os_open_does_not_hold_heap(self):
-    self.scenario(r'''
-path = handmade('NativeHeapOpen', RECORD % ('bom::VERSION', '"NativeHeapOpen"', '') + r"""
-static int acquired=0;
-struct Probe {
-  Probe() {
-    std::thread other([] { if(heap_try_lock()) { acquired=1; heap_unlock(); } });
-    other.join();
-  }
-};
-static Probe probe;
-EXPORT int heap_was_free() { return acquired; }
-""", runtime=True)
-helper = handmade('HeapOpenHelper', r"""
-EXPORT int exercise(char const * path) {
-  SharedCurryModule lib(path,process_registry(),"NativeHeapOpen");
-  return ((int(*)())platform::symbol(lib.handle(),"heap_was_free"))();
-}
-""", runtime=True)
-lib = ctypes.CDLL(helper)
-lib.exercise.argtypes = [ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path)) == 1
-''')
-
-  def test_native_initializer_does_not_hold_heap(self):
+  def test_native_initializer_holds_heap(self):
+    """The heap protects the literal arena and big-integer counter on native opens."""
     self.scenario(r'''
 path = handmade('NativeHeapInit', RECORD % ('bom::VERSION', '"NativeHeapInit"', '') + r"""
-static int acquired=0;
+static std::atomic<bool> acquired{false};
+static std::thread other;
 EXPORT void _sprite_init_() {
-  std::thread other([] { if(heap_try_lock()) { acquired=1; heap_unlock(); } });
-  other.join();
+  auto before=heap_status().waits;
+  other=std::thread([] { HeapScope heap; acquired=true; });
+  while(heap_status().waits==before) std::this_thread::yield();
+  if(acquired.load()) std::abort();
 }
-EXPORT int heap_was_free() { return acquired; }
+EXPORT int finish_probe() { other.join(); return acquired.load(); }
 """, runtime=True)
 helper = handmade('HeapInitHelper', r"""
 EXPORT int exercise(char const * path) {
   SharedCurryModule lib(path,process_registry(),"NativeHeapInit");
-  return ((int(*)())platform::symbol(lib.handle(),"heap_was_free"))();
+  return ((int(*)())platform::symbol(lib.handle(),"finish_probe"))();
 }
 """, runtime=True)
 lib = ctypes.CDLL(helper)
 lib.exercise.argtypes = [ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path)) == 1, 'initializer retained the heap'
+assert lib.exercise(os.fsencode(path)) == 1, 'waiter did not acquire the heap after open'
 ''')
 
   @cytest.posix_only('OS initializer rendezvous is unsafe inside Windows DllMain')
@@ -580,6 +559,8 @@ assert lib.exercise(os.fsencode(path)) == 1, 'initializer retained the heap'
 path = handmade('BeforeAttach', RECORD % ('bom::VERSION', '"BeforeAttach"', '') + r"""
 struct Probe {
   Probe() {
+    auto rows=object_mappings("BeforeAttach");
+    if(rows.size()!=1 || rows[0].handle || rows[0].state!="opening") std::abort();
     auto callback=std::strtoull(std::getenv("SPRITE_MAPPING_RENDEZVOUS"),nullptr,10);
     ((void(*)())callback)();
   }
@@ -592,32 +573,42 @@ EXPORT void rendezvous() {
   entered=true;
   while(!proceed.load()) std::this_thread::yield();
 }
-EXPORT int exercise(char const * path) {
+EXPORT int exercise(char const * path, char const * changed) {
   std::shared_ptr<SharedCurryModule> first, second;
   std::string error;
   std::thread a([&]{first=std::make_shared<SharedCurryModule>(path,process_registry(),"BeforeAttach");});
   while(!entered.load()) std::this_thread::yield();
-  auto before=heap_status().entries;
+  auto before=heap_status().waits;
   std::thread b([&]{
     try { second=std::make_shared<SharedCurryModule>(path,process_registry(),"BeforeAttach"); }
     catch(std::exception const & e) { error=e.what(); }
   });
-  while(heap_status().entries==before) std::this_thread::yield();
-  {
-    HeapScope heap;
-    auto rows=object_mappings("BeforeAttach");
-    if(rows.size()!=1 || rows[0].handle) std::abort();
-    proceed=true;
-  }
+  while(heap_status().waits==before) std::this_thread::yield();
+  proceed=true;
   a.join(); b.join();
-  if(!error.empty()) return 1;
-  return !first || !second || first->handle()!=second->handle();
+  if(!error.empty() || !first || !second || first->handle()!=second->handle()) return 1;
+  auto rows=object_mappings("BeforeAttach");
+  if(rows.size()!=1 || rows[0].state!="bound" || rows[0].handle!=first->handle()) return 2;
+  bool refused=false;
+  std::thread c([&]{
+    try { SharedCurryModule third(changed,process_registry(),"BeforeAttach"); }
+    catch(MappingRefusal const & e) {
+      refused=std::string(e.what()).find("already mapped a different object")!=std::string::npos;
+    }
+  });
+  c.join();
+  return !refused;
 }
 """, runtime=True)
 lib = ctypes.CDLL(helper)
 os.environ['SPRITE_MAPPING_RENDEZVOUS'] = str(ctypes.cast(lib.rendezvous, ctypes.c_void_p).value)
-lib.exercise.argtypes = [ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path)) == 0, 'identical contender failed before attachment'
+changed = handmade('ChangedBeforeAttach',
+    RECORD % ('bom::VERSION', '"BeforeAttach"', '') + '\nEXPORT int different_bytes = 1;')
+assert pathlib.Path(path).read_bytes() != pathlib.Path(changed).read_bytes()
+lib.exercise.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+assert lib.exercise(os.fsencode(path), os.fsencode(changed)) == 0
+entry('BeforeAttach', path)
+assert not mapped(changed)
 ''')
 
   def test_native_opening_rendezvous(self):
@@ -653,6 +644,67 @@ helper_owner = ctypes.CDLL(helper)
 helper_owner.exercise.argtypes = [ctypes.c_char_p]
 assert helper_owner.exercise(os.fsencode(path)) == 0
 print('Native threads overlapped an opening entry; GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())
+''')
+
+  def test_native_and_python_open_complete(self):
+    """A Python contender waits for a direct native initializer, then reuses it."""
+    self.scenario(r'''
+helper = handmade('MixedOpenHelper', r"""
+static std::atomic<bool> entered{false};
+EXPORT void rendezvous() {
+  auto before=heap_status().waits;
+  entered=true;
+  while(heap_status().waits==before) std::this_thread::yield();
+}
+EXPORT void wait_ready() { while(!entered.load()) std::this_thread::yield(); }
+EXPORT void * open_native(char const * path) {
+  SharedCurryModule lib(path,process_registry(),"MixedOpen");
+  return lib.handle();
+}
+""", runtime=True)
+lib = ctypes.CDLL(helper)
+os.environ['SPRITE_MAPPING_RENDEZVOUS'] = str(ctypes.cast(lib.rendezvous, ctypes.c_void_p).value)
+path = handmade('MixedOpen', RECORD % ('bom::VERSION', '"MixedOpen"', '') + r"""
+EXPORT void _sprite_init_() {
+  auto callback=std::strtoull(std::getenv("SPRITE_MAPPING_RENDEZVOUS"),nullptr,10);
+  ((void(*)())callback)();
+}
+""", runtime=True)
+lib.open_native.argtypes, lib.open_native.restype = [ctypes.c_char_p], ctypes.c_void_p
+handles = []
+native = threading.Thread(target=lambda: handles.append(lib.open_native(os.fsencode(path))))
+native.start()
+lib.wait_ready()
+python = rt.SharedCurryModule(path, name='MixedOpen')
+native.join()
+assert python.bom.fullname == 'MixedOpen'
+assert handles == [entry('MixedOpen', path)['handle']]
+''')
+
+  def test_native_initializer_self_reentry_is_refused(self):
+    """Self re-entry cannot wait for its own initializer to finish."""
+    self.scenario(r'''
+path = handmade('SelfOpen', RECORD % ('bom::VERSION', '"SelfOpen"', '') + r"""
+EXPORT void _sprite_init_() {
+  SharedCurryModule again(std::getenv("SPRITE_MAPPING_SELF"),process_registry(),"SelfOpen");
+}
+""", runtime=True)
+os.environ['SPRITE_MAPPING_SELF'] = path
+helper = handmade('SelfOpenHelper', r"""
+EXPORT int exercise(char const * path) {
+  try { SharedCurryModule lib(path,process_registry(),"SelfOpen"); }
+  catch(DynloadError const & e) {
+    return std::string(e.what())=="compiled object is still opening for module 'SelfOpen'";
+  }
+  return 0;
+}
+""", runtime=True)
+lib = ctypes.CDLL(helper)
+lib.exercise.argtypes = [ctypes.c_char_p]
+assert lib.exercise(os.fsencode(path)) == 1
+row, = rt.object_mappings('SelfOpen')
+assert row['state'] == 'uncertain' and row['handle']
+assert row['failure'] == "compiled object is still opening for module 'SelfOpen'"
 ''')
 
   def test_tier_validation_text(self):
