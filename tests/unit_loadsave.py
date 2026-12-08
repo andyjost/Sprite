@@ -92,7 +92,24 @@ print('SaveLoadFresh' in curry.modules, [str(v) for v in curry.eval(M3.main)])
   @unittest.skipUnless(config.cxx_tool() is not None,
                        'the cold object needs the C++ backend and its compiler')
   def test_cold_cache_off(self):
-    self.check_cold_cache('off')
+    code = self.CODE % {'flags': 'backend:cxx,interpret:off,jit:off'}
+    code = code[:code.index('M3 = curry._interpreter_.load(saved)')] + r"""
+try:
+  curry._interpreter_.load(saved)
+except curry.LoadError as error:
+  assert "module 'SaveLoadFresh'" in str(error) and 'Start a new process' in str(error), error
+else:
+  raise AssertionError('changed bytes accepted after reset')
+import subprocess
+cold = "import curry; m = curry.load(%r); assert curry.eval(m.main).one() == 42; print('cold 42')" % saved
+child = subprocess.run([sys.executable, '-c', cold], capture_output=True, text=True, timeout=120)
+assert child.returncode == 0, child.stdout + child.stderr
+print(child.stdout, end='')
+"""
+    proc = cytest.run_in_subprocess(code, TIMEOUT)
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    self.assertEqual(proc.stdout.splitlines(),
+        ["['42']", config.module_object_suffix(), "True ['42']", 'cold 42'])
 
   def check_cold_cache(self, mode):
     proc = cytest.run_in_subprocess(
@@ -169,7 +186,9 @@ def refused():
   try:
     curry._interpreter_.load(soB)
   except curry.exceptions.LoadError as exc:
-    assert 'already loaded from' in str(exc), exc
+    assert str(exc) == ("Cannot load compiled object for module 'M': "
+        "this process already mapped a different object for that name. "
+        "Start a new process; curry.reset() does not unload compiled objects."), exc
     print('refused')
   else:
     print('not refused')
@@ -490,10 +509,12 @@ assert getattr(curry._interpreter_.modules[parent], local) is module
 
   @cytest.skipUnlessObjectsLoad('curry.load opens a saved module with any suffix')
   def test_nonstandard_suffix_maps_the_requested_file(self):
-    module = curry.compile('answer :: Int\nanswer = 42', name='SavedSuffix')
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
       product = os.path.join(work, 'SavedSuffix.object')
-      curry.save(module, product)
+      build = cytest.run_in_subprocess(
+          "import curry; m = curry.compile('answer :: Int\\nanswer = 42', name='SavedSuffix'); "
+          "curry.save(m, %r)" % product, timeout=120)
+      self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
       curry.reset()
       with mock.patch('shutil.copyfile', side_effect=AssertionError('per-load copy')):
         loaded = curry.load(product)
@@ -511,10 +532,12 @@ assert getattr(curry._interpreter_.modules[parent], local) is module
       self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
 
   def _test_loaded_object_keeps_its_typed_interface(self, work):
-    module = curry.compile('f :: Int -> Int\nf x = x + 1', name='SavedTyped')
     suffix = config.module_object_suffix()
     product = os.path.join(work, 'SavedTyped' + suffix)
-    curry.save(module, product)
+    build = cytest.run_in_subprocess(
+        "import curry; m = curry.compile('f :: Int -> Int\\nf x = x + 1', name='SavedTyped'); "
+        "curry.save(m, %r)" % product, timeout=120)
+    self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
     curry.reset()
     loaded = curry.load(product)
     self.assertEqual(curry.eval(loaded.f(41)).one(), 42)

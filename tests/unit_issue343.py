@@ -86,7 +86,7 @@ assert getHandle(dep).sofilename is not None
 if action == 'saved':
   assert pathlib.Path(getHandle(dep).sofilename) == payload
 assert curry.eval(dep.revision).one() == 1
-mapped = loader._objects['Dep343']
+mapped = tuple(rt.object_mappings('Dep343')[0][key] for key in ('requested_path', 'sha256'))
 source.write_text(NEW, encoding='ascii')
 if action != 'unbuilt':
   build(saved=action == 'saved')
@@ -95,40 +95,57 @@ with warnings.catch_warnings(record=True) as notices:
   if action == 'reset_then_off':
     curry.reset(interpret='new', jit='off')
     adopted = curry.import_(source)
+    assert len(notices) == 1, notices
+    assert "Module 'Dep343' is using its current image" in str(notices[0].message)
     check_current(interp, adopted)
-    assert getHandle(adopted).sofilename is not None
+    assert getHandle(adopted).sofilename is None
   if action == 'second':
     interp = Interpreter(flags={'interpret': mode, 'jit': 'off'})
     interp.path.insert(0, directory)
   else:
     curry.reset(interpret=mode, jit='off')
+  if action == 'saved' or mode == 'off':
+    try:
+      curry.load(payload) if action == 'saved' else session.import_(interp, source)
+    except curry.LoadError as error:
+      assert str(error) == ("Cannot load compiled object for module 'Dep343': "
+          "this process already mapped a different object for that name. "
+          "Start a new process; curry.reset() does not unload compiled objects."), error
+    else:
+      raise AssertionError('different object accepted')
+    assert tuple(rt.object_mappings('Dep343')[0][key] for key in ('requested_path', 'sha256')) == mapped
+    assert old_native.shlib is not None
+    print('ok:', action, 'named refusal; first mapping retained')
+    raise SystemExit(0)
   current = (curry.load(payload) if action == 'saved'
              else session.import_(interp, source))
   check_current(interp, current)
   assert getHandle(current).backend_handle is not old_native
-  assert (getHandle(current).sofilename is None) == (action == 'unbuilt')
+  assert getHandle(current).sofilename is None
   if action == 'consumer_after':
     curry.reset(interpret=mode, jit='off')
     current = curry.import_(source)
     check_current(interp, current)
   if action.startswith('consumer'):
-    # Build only after adoption, then exercise the compiled consumer's own
-    # pattern match against both constructors of the current dependency.
+    # Build after selecting the current dependency, then exercise the
+    # consumer's image pattern match against both current constructors.
     build('Reader343.curry')
     from curry.toolchain import _filenames
     sofile = _filenames.replacesuffix(str(consumer), config.module_object_suffix())
     assert 'Dep343' in loader.needed_modules(sofile)
     reader = curry.import_(consumer)
-    assert getHandle(reader).sofilename is not None
+    assert getHandle(reader).sofilename is None
     assert curry.eval(reader.revisionRead).one() == 2
     assert curry.eval(reader.chooseRead(current.Red)).one() is True
     assert curry.eval(reader.chooseRead(current.Blue)).one() is False
     assert curry.eval(reader.chooseRead(current.make)).one() is True
-  assert not notices, [str(notice.message) for notice in notices]
+  expected_notices = 0 if action == 'unbuilt' else 2 if action == 'consumer_after' else 1
+  assert len(notices) == expected_notices, [str(notice.message) for notice in notices]
+  assert all("Module 'Dep343' is using its current image" in str(n.message) for n in notices)
   if action in ('reset_then_off', 'consumer_after'):
-    assert loader._objects['Dep343'] == (
-        mapped[0], loader.hashlib.sha256(pathlib.Path(mapped[0]).read_bytes()).hexdigest())
-print('ok:', action, 'revision 2; compiled:', action != 'unbuilt', '; no warning')
+    assert tuple(rt.object_mappings('Dep343')[0][key] for key in ('requested_path', 'sha256')) == (
+        mapped[0], mapped[1])
+print('ok:', action, 'revision 2 from current image')
 '''
 
 REVISIONS = r'''
@@ -138,18 +155,23 @@ interp = curry._interpreter_
 dep = curry.import_(source)
 check_current(interp, dep, 1)
 assert getHandle(dep).sofilename is not None
-with warnings.catch_warnings(record=True) as notices:
-  warnings.simplefilter('always', curry.CurryWarning)
-  for revision in (2, 3):
-    text = (NEW if revision == 2 else OLD.replace('revision = 1', 'revision = 3'))
-    source.write_text(text, encoding='ascii')
-    build()
-    curry.reset(interpret='new', jit='off')
+for revision in (2, 3):
+  text = (NEW if revision == 2 else OLD.replace('revision = 1', 'revision = 3'))
+  source.write_text(text, encoding='ascii')
+  build()
+  curry.reset(interpret='new', jit='off')
+  with warnings.catch_warnings(record=True) as notices:
+    warnings.simplefilter('always', curry.CurryWarning)
     dep = curry.import_(source)
     check_current(interp, dep, revision)
-    assert getHandle(dep).sofilename is not None
-    print('revision:', revision, 'compiled; no warning')
-  assert not notices, [str(notice.message) for notice in notices]
+    assert getHandle(dep).sofilename is None
+    assert len(notices) == 1, notices
+    assert "Module 'Dep343' is using its current image" in str(notices[0].message)
+    notices.clear()
+    assert curry.import_(source) is dep
+    check_current(interp, dep, revision)
+    assert not notices, notices
+  assert len(rt.object_mappings('Dep343')) == 1
 print('ok')
 '''
 
@@ -244,6 +266,15 @@ build(saved=True)
 for path, expected in ((a, 1), (payload, 2), (a, 1)):
   curry.reset(interpret='new', jit='off')
   curry.path.insert(0, directory)
+  if expected == 2:
+    try:
+      curry.load(path)
+    except curry.LoadError as error:
+      assert "module 'Dep343'" in str(error) and 'Start a new process' in str(error), error
+    else:
+      raise AssertionError('second object accepted')
+    assert len(rt.object_mappings('Dep343')) == 1
+    continue
   dep = curry.load(path)
   actual = curry.eval(dep.revision).one()
   print(path.name, actual, flush=True)
@@ -265,13 +296,22 @@ for index, (path, expected) in enumerate(((a, 1), (payload, 2), (payload, 2))):
   curry.reset(interpret='new', jit='off')
   curry.path.insert(0, directory)
   with mock.patch.object(rt, 'tiered_adopt', wraps=rt.tiered_adopt) as adopted:
+    if expected == 2:
+      try:
+        curry.load(path)
+      except curry.LoadError as error:
+        assert "module 'Dep343'" in str(error) and 'Start a new process' in str(error), error
+      else:
+        raise AssertionError('second object accepted')
+      adopted.assert_not_called()
+      assert len(rt.object_mappings('Dep343')) == 1
+      continue
     dep = curry.load(path)
   actual = curry.eval(dep.revision).one()
   print(path.name, actual, 'adoptions:', adopted.call_count, flush=True)
   assert actual == expected
   assert getHandle(dep).sofilename is not None
-  if index == 2:
-    assert adopted.call_count == 0, 'unchanged B should take the ordinary open'
+  assert adopted.call_count == 0, 'first A takes the ordinary open'
 '''
 
 RETURN_TO_FIRST = r'''
@@ -287,9 +327,13 @@ first_bytes = sofile.read_bytes()
 source.write_text(NEW)
 build()
 curry.reset(interpret='new', jit='off')
-dep = curry.import_(source)
+with warnings.catch_warnings(record=True) as notices:
+  warnings.simplefilter('always', curry.CurryWarning)
+  dep = curry.import_(source)
+assert len(notices) == 1, notices
+assert "Module 'Dep343' is using its current image" in str(notices[0].message)
 check_current(curry._interpreter_, dep, 2)
-assert getHandle(dep).sofilename is not None
+assert getHandle(dep).sofilename is None
 curry.reset(interpret='new', jit='off')
 source.write_text(OLD)
 build()
@@ -310,9 +354,10 @@ with warnings.catch_warnings(record=True) as notices:
   build()
   dep = curry.import_(source)
   check_current(curry._interpreter_, dep, 2)
-  assert getHandle(dep).sofilename is not None
-  print('second bytes again: compiled revision 2', flush=True)
-  assert not notices, notices
+  assert getHandle(dep).sofilename is None
+  print('second bytes again: image revision 2', flush=True)
+  assert len(notices) == 1, notices
+  assert len(rt.object_mappings('Dep343')) == 1
 '''
 
 

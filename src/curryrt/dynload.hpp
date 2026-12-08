@@ -10,6 +10,7 @@
 
 namespace curryrt
 {
+  struct Module;
   // The bill of materials of a loaded module.  The loader decodes it from
   // the plain-data record of the module (curryrt/bom.hpp, ModuleBOM::decode).
   struct ModuleBOM
@@ -62,11 +63,9 @@ namespace curryrt
 
   struct SharedLib
   {
+    SharedLib() : _handle(nullptr), _recorded(false) {}
     SharedLib(std::string const & sofilename);
-    // Opens the file ``loadpath`` and records ``sofilename`` as the name of
-    // the library.  Tiered execution loads a file written over the path of
-    // an object this process maps through a link of its own (see
-    // curryrt/tiered.hpp), and the library keeps the name the toolchain knows.
+    // The logical filename may differ from the path of a private job object.
     SharedLib(std::string const & sofilename, std::string const & loadpath);
     SharedLib(SharedLib const &)             = delete;
     SharedLib(SharedLib &&)                  = delete;
@@ -80,17 +79,12 @@ namespace curryrt
   public:
     void * _handle;
     std::string _sofilename;
+    bool _recorded = false;
   };
 
-  // A loaded module.  The constructor opens the library, finds its record
-  // _bom_ (curryrt/bom.hpp), refuses a record of another layout version,
-  // binds the slots of the module, runs its initializer, and decodes the
-  // record, unless a library of the same module name is loaded already:
-  // then the module joins the registry entry of that library, whose slots
-  // were bound at its load.  The constructor with a load path (see
-  // SharedLib) never joins: its library gets an entry of its own, which
-  // takes the place of the entry of the name, so that the registry names
-  // the newest library of a module.
+  // A module borrows its process-lifetime mapping. Equal bytes reuse the
+  // first binding; different bytes are refused before opening. Private job
+  // paths still carry their logical filename for provenance and publication.
   //
   // The binding.  The code of a generated module reads every info table and
   // data type it names through a slot of the module (the slots in
@@ -120,15 +114,21 @@ namespace curryrt
     SharedCurryModule(
         std::string const & sofilename, std::string const & loadpath
       );
-    SharedCurryModule(std::string const & sofilename, ModuleRegistry const &);
+    SharedCurryModule(std::string const & sofilename, ModuleRegistry const &,
+                      std::string const & name = "");
     SharedCurryModule(std::string const & sofilename, std::string const & loadpath,
-                      ModuleRegistry const &);
+                      ModuleRegistry const &, std::string const & name = "");
+    SharedCurryModule(std::string const &, void * mapped_handle,
+                      ModuleRegistry const &, bool fresh);
     SharedCurryModuleInfo const * info() const;
     ModuleBOM const * bom() const;
+    void check_owner(Module const *) const;
 
     static SharedCurryModuleInfo const * find(char const * module_fullname);
     static InfoTable const * symbol(char const * module_fullname, char const * symbolname);
   private:
+    void open(std::string const &, std::string const &, bool,
+              ModuleRegistry const &, std::string const &);
     void init(bool fresh, ModuleRegistry const &);
     std::shared_ptr<SharedCurryModuleInfo const> _info;
   };
