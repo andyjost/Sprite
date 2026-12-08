@@ -455,8 +455,10 @@ def capture_generation(module, interp):
     candidate = os.path.splitext(objectfile)[0] + '.img' if objectfile else image.filename(sourcefile)
     provenance = candidate if os.path.isfile(candidate) else None
   products = [str(stem) + '.img', provenance]
-  diskobject = objectfile or str(stem) + config.module_object_suffix()
-  products.extend((diskobject, os.path.splitext(diskobject)[0] + '.cpp', diskobject + '.abi', diskobject + '.imports'))
+  # Only a disk build defers native receipts until it admits a current input.
+  if objectfile is not None or not getattr(interp, '_disk_build', False):
+    diskobject = objectfile or str(stem) + config.module_object_suffix()
+    products.extend((diskobject, os.path.splitext(diskobject)[0] + '.cpp', diskobject + '.abi', diskobject + '.imports'))
   digests = {os.path.realpath(path): image.digest(path) for path in products if path}
   import hashlib
   from . import _interfaces
