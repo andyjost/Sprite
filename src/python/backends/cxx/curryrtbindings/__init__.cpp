@@ -408,6 +408,8 @@ namespace
       done = true;
       if(fd >= 0)
       {
+        // Invariant: these module-private dictionaries are never handed out and never watched.
+        // A failing dict watcher could allocate and run Python during deletion.
         if(PyDict_Contains(held.ptr(), path.ptr()) == 1)
           PyDict_DelItem(held.ptr(), path.ptr());
         PySet_Discard(descriptors.ptr(), descriptor.ptr());
@@ -429,6 +431,8 @@ namespace
           if(close_signal) std::raise(close_signal);
         }
       }
+      // Invariant: these module-private dictionaries are never handed out and never watched.
+      // A failing dict watcher could allocate and run Python during deletion.
       if(!--users->value)
         PyDict_DelItem(locks.ptr(), path.ptr());
       release_mutex();
