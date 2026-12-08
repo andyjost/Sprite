@@ -2,6 +2,8 @@
 import cytest # from ./lib; must be first
 from curry import config
 from curry.utility.binding import binding
+import ast
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -140,6 +142,69 @@ if os.environ.get('OBJMAKE_CXX_PRODUCTS'):
     def report_products():
         Path(os.environ['OBJMAKE_CXX_PRODUCTS'], str(os.getpid()) + '.json').write_text(json.dumps(generated))
 """
+
+
+# These launch APIs bypass the probe's Popen/native handoffs. Reject their
+# use in executable project Python, regardless of the command: a caller can
+# assemble the build command indirectly. A new use needs probe coverage first.
+UNOBSERVED_LAUNCH = {
+    'execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe',
+    'spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp',
+    'spawnvpe', 'posix_spawn', 'posix_spawnp', 'system',
+}
+
+
+def unobserved_launches(source):
+  tree = ast.parse(source)
+  aliases = {'os'} | {alias.asname or alias.name for node in ast.walk(tree)
+      if isinstance(node, ast.Import) for alias in node.names if alias.name == 'os'}
+  return [node.lineno for node in ast.walk(tree)
+      if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+          and node.value.id in aliases and node.attr in UNOBSERVED_LAUNCH)
+      or (isinstance(node, ast.ImportFrom) and node.module == 'os' and
+          any(alias.name in UNOBSERVED_LAUNCH or alias.name == '*'
+              for alias in node.names))
+      or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+          and node.func.id == 'getattr' and len(node.args) > 1
+          and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases
+          and isinstance(node.args[1], ast.Constant)
+          and node.args[1].value in UNOBSERVED_LAUNCH)]
+
+
+class TestCompilerLaunchCoverage(cytest.TestCase):
+  def test_tree_has_no_unobserved_launch_api(self):
+    root = Path(__file__).resolve().parents[1]
+    excluded = {'extern', 'install', 'object-root', '__pycache__'}
+    for directory, subdirs, files in os.walk(root, followlinks=False):
+      subdirs[:] = sorted(name for name in subdirs if name not in excluded
+          and (not name.startswith('.') or name == '.github'))
+      for name in sorted(files):
+        if not name.endswith('.py'):
+          continue
+        path = Path(directory, name)
+        with self.subTest(path=str(path.relative_to(root))):
+          if path.relative_to(root).as_posix() == 'frontend/curry_frontend/__init__.py':
+            # The separate front-end package execs its own native binary.
+            # Pin the entire existing launcher so changing its target or
+            # adding another launch requires reviewing probe coverage too.
+            self.assertEqual(hashlib.sha256(path.read_text(encoding='utf-8').encode('utf-8')).hexdigest(),
+                '27d6a2b25e688d26c3b5a9741c517959c456aec39da84c02be6ba6e0854d126e',
+                'front-end launcher changed; review compiler probe coverage')
+            continue
+          self.assertEqual(unobserved_launches(path.read_text(encoding='utf-8')), [],
+              'launch bypasses compiler probe: ' + str(path.relative_to(root)))
+
+  def test_guard_rejects_spawn_and_exec_callers(self):
+    for name in sorted(UNOBSERVED_LAUNCH):
+      for source in (
+          'import os; os.%s("sprite-make", ["sprite-make"])' % name,
+          'import os as process; process.%s(command)' % name,
+          'from os import %s as launch; launch(command)' % name,
+          'import os; getattr(os, %r)(command)' % name):
+        with self.subTest(source=source):
+          self.assertTrue(unobserved_launches(source))
+    self.assertTrue(unobserved_launches('from os import *'))
+    self.assertFalse(unobserved_launches('import os; os.path.exists("sprite-make")'))
 
 
 class TestBuildImages(cytest.TestCase):
