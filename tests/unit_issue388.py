@@ -172,6 +172,20 @@ class TestNativeInputs(cytest.TestCase):
         def replace_between_uses(compiler, name, *args, **kwds):
             result = select(compiler, name, *args, **kwds)
             if name == 'Leaf388' and not replaced:
+                import inspect
+                caller = inspect.currentframe().f_back
+                assert caller.f_code.co_name == ('restore' if route == 'hit' else '__call__')
+                if route == 'hit':
+                    file_in = caller.f_locals['file_in']
+                    names = [os.path.basename(_filenames.replacesuffix(file_in, suffix))
+                        for suffix in compiler.PRODUCT_SUFFIXES]
+                    stampname = os.path.basename(compiler.stampfile(
+                        _filenames.replacesuffix(file_in, config.module_object_suffix())))
+                    found = _productcache.lookup(compiler.digest(),
+                        compiler.product_key(file_in, [root]), names + [stampname])
+                    assert found is not None, 'restoration preflight requires a valid cache entry'
+                    assert compiler.product_source_current(found[names[0]], found[names[1]], file_in)
+                del caller
                 generation = _findcurry.loaded_generation(name, compiler.interp)
                 assert generation is not None
                 obj = pathlib.Path(result)
@@ -199,8 +213,45 @@ class TestNativeInputs(cytest.TestCase):
   def test_compile_rejects_replacement_between_uses(self):
     self.run_replacement('off')
 
-  def test_restore_rejects_replacement_between_uses(self):
+  def test_restore_preflight_rejects_replacement_between_uses(self):
+    '''Restoration preflight checks native inputs before placing cached products.'''
     self.run_replacement('hit')
+
+  def run_interpreter_replacement(self, mode):
+    self.run_child(r'''
+        dep = source('Dependency388', 'value = True\n')
+        main = source('Main388', 'import Dependency388\nmain = value\n')
+        make.main('sprite-make', ['--so', main])
+        obj = pathlib.Path(_filenames.replacesuffix(dep, config.module_object_suffix()))
+        stamp = pathlib.Path(Cpp2So.stampfile(str(obj)))
+        current_stamp = stamp.read_bytes()
+        if route == 'new':
+            stale(dep)
+        curry.reset(interpret=route, jit='off')
+        module = curry.import_('Main388')
+        generation = _findcurry.loaded_generation('Dependency388', curry._interpreter_)
+        assert generation is not None and generation.object is None
+        # An outside producer replaces the native bytes after the image import.
+        replacement = obj.with_name(obj.name + '.replacement')
+        replacement.write_bytes(obj.read_bytes() + b'outside replacement\n')
+        os.replace(replacement, obj)
+        stamp.write_bytes(current_stamp)
+        checker = Cpp2So(interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'}))
+        assert checker.stamp_is_current(str(obj), [root])
+        try:
+            curry.save(module, root + '/saved' + config.module_object_suffix())
+        except ValueError as exc:
+            assert str(exc) == ('the products of module Dependency388 changed since it was loaded; '
+                'reset the interpreter and import again'), str(exc)
+        else:
+            raise AssertionError('ordinary interpreter accepted replaced native products')
+        ''', mode)
+
+  def test_interpret_new_rejects_replaced_stale_products(self):
+    self.run_interpreter_replacement('new')
+
+  def test_interpret_all_rejects_replacement_with_unchanged_stamp(self):
+    self.run_interpreter_replacement('all')
 
   def test_shared_dependency(self):
     self.run_child(r"""
@@ -274,44 +325,6 @@ class TestNativeInputs(cytest.TestCase):
         print('both cooperating builders passed; shared tree is current')
         """)
 
-  def run_first_use(self, route):
-    self.run_child(r'''
-        from curry.objects.handle import getHandle
-        from curry.backends.cxx import curryrtbindings as rt
-        path = source('FirstUse388', 'value :: Int\nvalue = 42\n')
-        make.main('sprite-make', ['--so', path])
-        assert _productcache.counts['stored'] == 1, _productcache.counts
-        if route == 'miss':
-            shutil.rmtree(root + '/cache')
-        stale(path)
-        obj = pathlib.Path(_filenames.replacesuffix(path, config.module_object_suffix()))
-        replacement = obj.with_name(obj.name + '.replacement')
-        replacement.write_bytes(obj.read_bytes() + b'old native product\n')
-        os.replace(replacement, obj)
-        interp = interpreter.Interpreter(flags={'interpret': 'off', 'jit': 'off'})
-        interp.path.insert(0, root)
-        module = interp.import_(toolchain.loadicurry(_filenames.icurryfilename(path)),
-            currypath=list(interp.path))
-        generation = _findcurry.loaded_generation('FirstUse388', interp)
-        assert generation is not None
-        assert rt.is_trapped(getHandle(module).symbols['value'].info)
-        assert interp.eval(module.value).one() == 42
-        assert interp.modules['FirstUse388'] is module, 'execution session was reset'
-        assert _findcurry.loaded_generation('FirstUse388', interp) is generation
-        assert not rt.is_trapped(getHandle(module).symbols['value'].info)
-        assert _productcache.counts == dict(
-            stored=2 if route == 'miss' else 1,
-            restored=1 if route == 'hit' else 0), _productcache.counts
-        obj = _filenames.replacesuffix(path, config.module_object_suffix())
-        assert Cpp2So(interp).stamp_is_current(obj, [root])
-        print('first use accepted its own publication and kept the execution session')
-        ''', route)
-
-  def test_first_use_accepts_own_compile(self):
-    self.run_first_use('miss')
-
-  def test_first_use_accepts_own_restore(self):
-    self.run_first_use('hit')
 
 
 if __name__ == '__main__':

@@ -520,6 +520,8 @@ class DiskBuild:
   """Receipts of this build, independent of the compiler's image session."""
   def __init__(self, interp):
     self.interp = interp
+    # This compiler session treats unmapped native products as build outputs.
+    self.interp._disk_build = True
     self.objects = {}
 
   def _source(self, name, currypath):
