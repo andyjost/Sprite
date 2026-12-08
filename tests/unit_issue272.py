@@ -200,6 +200,115 @@ print(json.dumps(dict(rejected=True, parent_collected=finalized)))
     self.assertEqual(result, dict(rejected=True, parent_collected=[True]))
     print('poisoned fork:', result)
 
+  @cytest.posix_only('requires fork and POSIX child status')
+  def test_poisoned_fork_stops_generator_releases(self):
+    code = r'''
+import cytest, curry, json, os, signal, threading, time
+from curry.backends.cxx import curryrtbindings as native
+curry.reset(backend='cxx', jit='off', rotation='steps:1')
+p = curry.import_('Prelude')
+parent = os.getpid()
+children, finalized, collections = [], [], []
+locked, release = threading.Event(), threading.Event()
+lock = threading.Lock()
+read_fd, write_fd = os.pipe()
+
+def hold_lock():
+  with lock:
+    locked.set()
+    assert release.wait(30), 'lock holder was not released'
+
+def orphan():
+  try:
+    yield 7
+  finally:
+    # Either collector may choose the order: the first finalizer forks,
+    # and the next one takes the lock inherited from the vanished thread.
+    first = not finalized
+    finalized.append(True)
+    if first:
+      assert locked.is_set(), 'finalized before the lock was held'
+      pid = os.fork()
+      if pid:
+        children.append(pid)
+        release.set()
+      else:
+        os.write(write_fd, b'forked; ')
+    else:
+      if os.getpid() != parent:
+        os.write(write_fd, b'second finalizer entered; ')
+      with lock:
+        pass
+    if os.getpid() == parent:
+      collections.append(native.gc_collections())
+
+thread = threading.Thread(target=hold_lock)
+def values():
+  # Keep both roots until both iterators are registered, then drop them
+  # in one callback so the same collection releases both iterators.
+  iterators = [orphan(), orphan()]
+  assert [next(iterator) for iterator in iterators] == [7, 7]
+  roots = [cytest.raw.expr(iterator) for iterator in iterators]
+  thread.start()
+  assert locked.wait(10), 'lock holder did not start'
+  del roots, iterators
+  assert not finalized, 'orphans finalized before the collection'
+  yield 42
+
+try:
+  try:
+    result = list(cytest.raw.values(cytest.raw.expr(p.head, values())))
+  except curry.ForkError:
+    if os.getpid() == parent:
+      raise
+    os.write(write_fd, b'ForkError')
+    os._exit(0)
+  except BaseException:
+    if os.getpid() != parent:
+      os._exit(2)
+    raise
+  if os.getpid() != parent:
+    os._exit(3)
+  assert [int(str(value)) for value in result] == [42]
+  assert len(children) == 1
+  pid = children[0]
+  deadline = time.monotonic() + 5
+  while True:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+      children.remove(pid)
+      break
+    if time.monotonic() >= deadline:
+      os.kill(pid, signal.SIGKILL)
+      os.waitpid(pid, 0)
+      children.remove(pid)
+      os.set_blocking(read_fd, False)
+      detail = os.read(read_fd, 4096).decode()
+      raise AssertionError('poisoned child hung (killed and reaped): ' + detail)
+    time.sleep(.005)
+  os.close(write_fd)
+  write_fd = None
+  assert os.waitstatus_to_exitcode(status) == 0, status
+  assert os.read(read_fd, 4096) == b'forked; ForkError'
+  assert finalized == [True, True], 'parent did not collect both orphans'
+  assert len(collections) == 2 and collections[0] == collections[1], collections
+finally:
+  release.set()
+  if thread.ident is not None:
+    thread.join(10)
+    assert not thread.is_alive(), 'lock holder did not finish'
+  for pid in children:
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+  if write_fd is not None:
+    os.close(write_fd)
+  os.close(read_fd)
+print(json.dumps(dict(rejected=True, parent_collected=finalized)))
+'''
+    result = self.run_child(code, 1)
+    self.assertEqual(result, dict(rejected=True, parent_collected=[True, True]))
+    print('fork during generator release:', result)
+
   def test_limit_during_restart_and_resume(self):
     # Every limit includes the enclosing frames of each restart, and the
     # same state resumes after the exception. Also check nested E_GC debt.
