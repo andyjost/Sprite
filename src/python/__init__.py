@@ -238,6 +238,8 @@ def type(name):
 @_entry
 @_fork_work
 def typeof(value, *, defaulted=False):
+  from .objects.terms import check_live
+  check_live(value)
   if isinstance(value, str):
     value = term(value)
   return _interpreter_.typeof(value, defaulted=defaulted)

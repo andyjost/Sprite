@@ -904,19 +904,20 @@ covering only the translation's dependencies: the closure of its imports,
 following the loaded descriptors. It certifies their symbols before the hold,
 so a concurrent reset can finish during that preparation. Under the gate it
 captures and validates its private view, then checks the receipt. One hold
-covers raw materialization, image writing, rendering and target source
-publication. A reset before this hold raises
+covers raw materialization, image encoding and target source rendering.
+A reset before this hold raises
 ``StaleError``; a retained private view must agree with the current session
 and native owners. A reset or competing native import arriving during
 rendering waits until the temporary owner has been retired and its parent
 bindings restored. An already published module is rendered without retiring
-its owner. Rendering and its file writes now extend the heap hold; C++
-compilation after emission remains outside this added hold. In five local
-measurements on a synthetic module with Prelude's function count, the hold
-lasted 1.488 to 2.443 seconds. This is a measurement, not a bound: the emitter
-can wait there for a product lock held by another process, with no timeout.
-Evaluations, imports and resets wait behind the process-wide gate,
-including those of another interpreter in the process. There is no
+its owner. After restoring the parent bindings and retiring the temporary
+owner, the emitter releases the gate and publishes the captured image bytes
+and target source text. These publications, including waits for their product
+locks, use only paths, bytes and text outside the gate (#341). Rendering
+still extends the heap hold; evaluations, imports and resets wait behind
+the process-wide gate during that hold, including those of another
+interpreter in the process. C++ compilation after emission remains outside
+the hold. There is no
 temporary native owner left for a later image import to reuse (#331). If the
 remaining build plan fails after a reset, ``loadcurry`` reports ``StaleError``
 and keeps the original exception as its context. This includes missing-key or
@@ -948,6 +949,14 @@ cached type reads check the modules a term retains, including those from
 another interpreter. Every consuming read of stale ``Results`` raises
 ``StaleError`` with the first error's wording. Bindings and constructor
 classes keep a diagnostic ``repr`` after reset.
+
+JIT backend discovery
+=====================
+
+After failed llvmlite discovery, Sprite remembers the miss for the process.
+A package that becomes importable later is discovered after the program
+successfully imports ``llvmlite`` and resets the interpreter. Installing the
+package or changing ``sys.path`` alone does not retry discovery.
 
 Persistent LLVM objects
 =======================

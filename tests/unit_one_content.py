@@ -550,9 +550,10 @@ class TestOneContent(cytest.TestCase):
     self.assertEqual(len(outcomes), 1)
     self.assertIsInstance(outcomes[0], curry.StaleError)
     if collect:
+      # Both publications failed. The final dictionary_symbol check rejects
+      # the retained first owner before record_symbol sees the collected retry.
       self.assertEqual(str(outcomes[0]),
-          'the dictionary selection of module RetryOwner changed; '
-          'call curry.reset() and build it again')
+          'module RetryOwner was rolled back; import it again')
     self.assert_live(held)
 
   def test_symbol_map_key_retains_module_token(self):

@@ -965,6 +965,8 @@ def check_module(module, seen=None):
   name = module.__name__
   if getattr(module, '.session') is not interp._session:
     raise StaleError('module %s was held before curry.reset(); build it again from %s' % (name, name))
+  if getattr(module, '.retired', False):
+    raise StaleError('module %s was rolled back; import it again' % name)
 
 
 def check_term(value, modules=None):
