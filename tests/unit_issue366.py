@@ -4,6 +4,79 @@ import curry
 
 
 class TestStaleTermReads(cytest.TestCase):
+  def test_foreign_held_variable(self):
+    curry.reset(interpret='all', jit='off')
+    other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    module = other.compile('f :: Int -> Int\nf x = x\n', modulename='ForeignVar')
+    value = module.f(curry.free('x'))
+    curry.reset()
+    for read in (curry.eval, curry.show, curry.typeof):
+      with self.subTest(read=read.__name__):
+        with self.assertRaises(curry.StaleError):
+          read(value)
+
+  def test_read_liveness_table(self):
+    from curry.objects.terms import Var, term
+    from curry.exceptions import CurryTypeError
+
+    def stale_message(read, value):
+      try:
+        result = read(value)
+      except curry.StaleError as error:
+        return str(error)
+      except CurryTypeError:
+        # Some containers of functions are not Curry data. Their type
+        # error is independent of the ownership check, which runs first.
+        return None
+      else:
+        if isinstance(result, curry.Results):
+          result.close()
+        return None
+
+    for owner in ('main', 'second'):
+      for reset in ('none', 'main', 'second', 'both'):
+        curry.reset(interpret='all', jit='off')
+        main = curry._interpreter_
+        other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+        interp = main if owner == 'main' else other
+        peer = other if owner == 'main' else main
+        source = ('data Color = Red | Blue\n'
+                  'f :: Int -> Int\nf x = x\ng :: Int -> Int -> Int\ng x y = x\n')
+        module = interp.compile(source, modulename='Table366')
+        peer_module = peer.compile(source, modulename='Peer366')
+        shown = interp.eval(module.Red).one()
+        unshown = interp.eval(module.Blue).one()
+        curry.show(shown)
+        parts = [('symbol', module.f), ('call', module.f(1)),
+                 ('partial', module.g(1)), ('variable', Var(interp, 'x')),
+                 ('literal', term(interp, 1)), ('shown', shown), ('unshown', unshown)]
+        cases = []
+        for kind, part in parts:
+          for container, build in (
+              ('root', lambda p: p), ('list', lambda p: [p]),
+              ('tuple', lambda p: (p, 0)),
+              ('bindings', lambda p: curry.Answer(0, curry.Bindings([('x', p)]))),
+              ('term-list', lambda p: term(peer, [p])),
+              ('term-tuple', lambda p: term(peer, (p, 0))),
+              ('foreign-call', lambda p: peer_module.f(p))):
+            with self.subTest(owner=owner, reset=reset, kind=kind, container=container):
+              try:
+                value = build(part)
+              except CurryTypeError as error:
+                self.skipTest('construction refused: %s' % error)
+              cases.append((kind, container, value))
+        if reset in ('main', 'both'):
+          main.reset()
+        if reset in ('second', 'both'):
+          other.reset()
+        for kind, container, value in cases:
+          expected = stale_message(curry.eval, value)
+          for name, read in (('show', curry.show), ('typeof', curry.typeof),
+                             ('defaulted', lambda v: curry.typeof(v, defaulted=True))):
+            with self.subTest(owner=owner, reset=reset, kind=kind,
+                              container=container, read=name):
+              self.assertEqual(stale_message(read, value), expected)
+
   def test_stale_answer_bindings(self):
     curry.reset(interpret='all', jit='off')
     variable = curry.free('x')

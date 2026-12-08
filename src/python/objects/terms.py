@@ -951,7 +951,11 @@ def named_vars(root):
   return out
 
 
-def check_module(module):
+def check_module(module, seen=None):
+  if seen is not None:
+    if id(module) in seen:
+      return
+    seen.add(id(module))
   from ..utility.procfork import check
   check()
   interp = getattr(module, '.interp')
@@ -960,16 +964,16 @@ def check_module(module):
     raise StaleError('module %s was held before curry.reset(); build it again from %s' % (name, name))
 
 
-def check_term(value):
+def check_term(value, modules=None):
   if value._session is not value._interp._session:
     name = value.symbol._module.__name__ if value.symbol is not None else None
     rebuild = 'build it again' if name is None else 'build it again from %s' % name
     raise StaleError('the term%s was built before curry.reset(); %s'
         % ('' if name is None else ' of module %s' % name, rebuild))
   if value.symbol is not None:
-    check_module(value.symbol._module)
+    check_module(value.symbol._module, modules)
   for module in getattr(value, '_operator_modules', ()):
-    check_module(module)
+    check_module(module, modules)
 
   for record in getattr(value, '_iterator_sessions', ()):
     record.check()
@@ -1011,14 +1015,18 @@ def check_live(root):
   check()
   from . import CurryModule
   from .classes import constructor_term
+  seen, modules = set(), set()
   for value in walk_forms(root):
+    if id(value) in seen:
+      continue
+    seen.add(id(value))
     value = constructor_term(value)
     if isinstance(value, Term):
-      check_term(value)
+      check_term(value, modules)
     elif isinstance(value, CurryModule):
-      check_module(value)
+      check_module(value, modules)
     elif isinstance(value, CurryNodeInfo) and value.module is not None:
-      check_module(value.module)
+      check_module(value.module, modules)
 
 
 def has_refs(root):

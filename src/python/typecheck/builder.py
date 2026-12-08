@@ -1622,8 +1622,9 @@ def typeof(interp, e, defaulted=False):
   content), a symbol, a :class:`Description`, or any argument of
   ``expressions.expr``.
   '''
-  from ..objects.terms import Term, Var as TermVar, signature, term
+  from ..objects.terms import Term, Var as TermVar, check_live, signature, term
   from ..objects.results import Answer
+  check_live(e)
   if isinstance(e, Answer):
     return typeof(interp, term(interp, e.value), True)
   if isinstance(e, TermVar) and not defaulted:
@@ -1631,8 +1632,6 @@ def typeof(interp, e, defaulted=False):
     problem = TypedProblem(b, b.specs((e,)))
     return signature(problem)
   if isinstance(e, Term):
-    from ..objects.terms import check_term
-    check_term(e)
     if getattr(e, '_ambiguous', None) is not None:
       message = 'Ambiguous type variable in type %s' % e._signature
       if hasattr(e, '_text'):
