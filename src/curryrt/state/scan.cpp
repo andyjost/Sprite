@@ -52,7 +52,8 @@ namespace curryrt
     {
       Level & level = this->search[i];
       if(cid != NOXID && level.cur.kind == 'p' && level.cur->info->tag == T_SETGRD)
-        NodeU{level.cur}.setgrd->set->escape_set.insert(cid);
+        if(Set * set = NodeU{level.cur}.setgrd->set)
+          set->escape_set.insert(cid);
       Node * tmp = copy_node(*level.cur);
       *tmp->successor(level.index) = end;
       if(target)
