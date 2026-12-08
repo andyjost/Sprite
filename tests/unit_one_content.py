@@ -36,9 +36,11 @@ class TestOneContent(cytest.TestCase):
                  lambda: datatype.name, lambda: info.name):
       with self.assertRaisesRegex(curry.StaleError, r'curry.reset\(\)'):
         read()
-    # Symbol metadata has always remained readable after a reset (#366).
-    self.assertEqual(symbol.name, 'f')
-    self.assertEqual(symbol.fullname, 'HeldContent.f')
+    # A kept symbol record refuses its reads like the records beside it (#354).
+    for read in (lambda: symbol.name, lambda: symbol.fullname,
+                 lambda: symbol.signature):
+      with self.assertRaisesRegex(curry.StaleError, r'curry.reset\(\)'):
+        read()
 
   def test_reset(self):
     held = self.fixture()
