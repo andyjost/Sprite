@@ -5,6 +5,44 @@ from unittest.mock import patch
 
 
 class TestKeptConstructorClass(cytest.TestCase):
+  def test_class_creation_allocates_no_nodes(self):
+    from curry.backends.cxx import curryrtbindings as curryrt
+    from curry.objects import classes
+    build = classes.build_classes
+    counts = []
+
+    def counted(interp, module):
+      before = curryrt.gc_node_count()
+      build(interp, module)
+      counts.append((module.__name__, before, curryrt.gc_node_count()))
+
+    with patch.object(classes, 'build_classes', counted):
+      module = curry.compile('data Shapes = Z | C Int | D Int Int\n',
+                             name='AllocationGap')
+    self.assertTrue(counts)
+    for name, before, after in counts:
+      self.assertEqual(before, after, name)
+    # Zero, one and two arguments use the same key as their raw terms.
+    constructors = list(getattr(module, '.info')._classes.values())
+    terms = [curry.term(cls) for cls in constructors]
+    hashes = [hash(cls) for cls in constructors]
+    for cls, term in zip(constructors, terms):
+      self.assertEqual(cls, term)
+      self.assertEqual(term, cls)
+      self.assertEqual(hash(cls), hash(term))
+    curry.reset()
+    for cls, term, old_hash in zip(constructors, terms, hashes):
+      self.assertEqual(cls, term)
+      self.assertEqual(term, cls)
+      self.assertEqual(hash(cls), old_hash)
+      self.assertEqual(hash(cls), hash(term))
+
+  def test_class_attribute_reads_use_type(self):
+    constructor = curry.compile('data Box = Box Int\n', name='LookupGap').Box
+    # Ordinary attribute reads must stay on Python's native type lookup;
+    # an interception of every read measurably slows Python construction.
+    self.assertIs(type(constructor).__getattribute__, type.__getattribute__)
+
   def test_hash_and_containers(self):
     constructor = curry.compile('data Box = Box Int\n', name='HashGap').Box
     old_hash = hash(constructor)

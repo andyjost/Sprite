@@ -6,7 +6,7 @@ from ..utility import locking
 
 from .terms import (
     ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module, _graph_key, variable_nodes
+  , check_module, _graph_key, _unapplied_key, variable_nodes
   )
 
 
@@ -19,13 +19,6 @@ def constructor_term(value):
 
 
 class _ConstructorMeta(type):
-  def __getattribute__(cls, name):
-    # Class metadata and value fields share public names. Class reads use
-    # private slots, including Python's module and pattern-match metadata.
-    if name in ('symbol', 'datatype', '__module__', '__match_args__'):
-      name = '.' + name.strip('_')
-    return type.__getattribute__(cls, name)
-
   def __getattr__(cls, name):
     # Node builders still read the symbol metadata through a held term.
     return getattr(cls.symbol._info, name)
@@ -146,6 +139,14 @@ def _record_fields(module):
   return result
 
 
+class _MetadataField(property):
+  '''A record field that also keeps metadata for reads through its class.'''
+  def __get__(self, instance, owner=None):
+    if instance is None:
+      return self.class_value
+    return super().__get__(instance, owner)
+
+
 def build_classes(interp, module):
   '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
@@ -165,20 +166,21 @@ def build_classes(interp, module):
       names = symbol.fields or tuple('_%d' % i for i in range(symbol._info.info.arity))
       attrs = {
           '__module__': module.__name__, '__match_args__': names
-        , '.symbol': symbol, '.datatype': datatype
         , 'symbol': symbol, 'datatype': datatype
-        , '.module': module.__name__, '.match_args': names
         }
-      # Keep the unapplied graph's key without typing or reading the symbol
-      # again. Hashing and equality remain valid after the module is stale.
-      partial = interp.backend.fundamental_symbols.PartApplic if symbol._info.info.arity else None
-      attrs['.comparison_key'] = _graph_key(
-          interp.backend.make_node(symbol._info, partial_info=partial))
+      # Share the term graph's key calculation, without allocating a node.
+      # Keep it now so hashing never reads a stale symbol after reset.
+      attrs['.comparison_key'] = _unapplied_key(symbol._info.info)
       for index, name in enumerate(names):
         field = property(lambda self, index=index: self.args[index])
         if name == 'symbol':
           # Value conversion writes the term metadata before its fields.
           field = field.setter(lambda self, value: self.__dict__.__setitem__('symbol', value))
+        if name in attrs:
+          # Only a colliding field needs a descriptor for class reads.
+          # Ordinary class metadata keeps Python's direct attribute lookup.
+          field = _MetadataField(field.fget, field.fset)
+          field.class_value = attrs[name]
         attrs[name] = field
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
       metadata._classes[symbol.name] = cls

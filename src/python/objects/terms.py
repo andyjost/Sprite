@@ -704,6 +704,16 @@ def variable_nodes(term):
   return out
 
 
+def _unapplied_key(info):
+  '''The graph key of a symbol with no supplied arguments, without a node.'''
+  if info.arity:
+    # An empty partial application has two unboxed slots: the missing
+    # argument count and the address of its head's info table.
+    return (('node', ('partial', 2), 2),
+            ('literal', int, info.arity), ('literal', int, info.address))
+  return (('node', id(info), 0),)
+
+
 def _graph_key(root, variables=None):
   from .. import backends, inspect
   from ..backends.cxx import curryrtbindings as curryrt
@@ -731,8 +741,15 @@ def _graph_key(root, variables=None):
       seen[node.id()] = len(seen)
       children = tuple(node.successors)
       info = node.info
-      identity = ('partial', info.arity) if info.is_partial else id(info)
-      key.append(('node', identity, len(children)))
+      if not children and not info.arity:
+        key.extend(_unapplied_key(info))
+      elif info.is_partial and len(children) == 2 \
+          and children[0] == node.partial_head.arity:
+        key.extend(_unapplied_key(node.partial_head))
+        children = ()
+      else:
+        identity = ('partial', info.arity) if info.is_partial else id(info)
+        key.append(('node', identity, len(children)))
       # Constructor sharing does not distinguish equal data values. Keep
       # ancestors until their children finish, so cycles still terminate.
       if inspect.isa_ctor(node):
