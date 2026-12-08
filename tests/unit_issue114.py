@@ -10,15 +10,23 @@ class TestIssue114(cytest.TestCase):
     old = first.f
     self.assertEqual(curry.eval(old).one(), 1)
     curry.reset()
-    second = curry.compile('f :: Int\nf = 2', name='SameB')
-    self.assertEqual(curry.eval(second.f).one(), 2)
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module 'SameB'.*Start a new process"):
+        second = curry.compile('f :: Int\nf = 2', name='SameB')
+    else:
+      second = curry.compile('f :: Int\nf = 2', name='SameB')
+      self.assertEqual(curry.eval(second.f).one(), 2)
     with self.assertRaises(curry.StaleError):
       curry.eval(old).one()
     with self.assertRaises(curry.StaleError):
       first.f
     curry.reset()
-    third = curry.compile('f :: Int\nf = 3', name='SameB')
-    self.assertEqual(curry.eval(third.f).one(), 3)
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module 'SameB'.*Start a new process"):
+        curry.compile('f :: Int\nf = 3', name='SameB')
+    else:
+      third = curry.compile('f :: Int\nf = 3', name='SameB')
+      self.assertEqual(curry.eval(third.f).one(), 3)
 
 
 

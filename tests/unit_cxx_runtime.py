@@ -37,7 +37,7 @@ class TestCxxRuntime(cytest.TestCase):
     with self.assertRaisesRegex(
         curry.LoadError, r'missing\.(so|dll)|The specified module could not be found'
       ) as cm:
-      curryrt.SharedCurryModule('missing' + config.module_object_suffix())
+      curryrt.SharedCurryModule('missing' + config.module_object_suffix(), 'MissingNative')
     self.assertIs(type(cm.exception), curry.LoadError)
 
   def testModuleCreation(self):

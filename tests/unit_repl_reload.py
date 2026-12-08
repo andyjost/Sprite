@@ -741,6 +741,8 @@ getattr(case, method)()
 
   def check_recovery_selection_interrupt_flag_retry_populates(self):
     self.off_recovery_without_session()
+    populated = self.repl.session_populated
+    before = self.remembered_record()
     original = commands._program_selection
     def selecting(arg):
       if arg != 'Prelude':
@@ -749,7 +751,8 @@ getattr(case, method)()
     with mock.patch.object(commands, '_program_selection', side_effect=selecting):
       with self.assertRaises(KeyboardInterrupt):
         self.command(':load', str(self.root / 'Other.curry'))
-    self.assertFalse(self.repl.session_populated)
+    self.assertEqual(self.repl.session_populated, populated)
+    self.assertEqual(self.remembered_record(), before)
     self.command(':set', 'interpret', 'new')
     self.assertEqual(self.ask('answer'), ['42'])
     self.assertTrue(self.repl.session_populated)
@@ -766,18 +769,19 @@ getattr(case, method)()
 
   def check_off_recovery_missing_preserves_record_and_retry(self):
     self.off_recovery_without_session()
-    before = self.remembered_record()
+    missing = self.root / 'Missing.curry'
     with self.assertRaises(curry.ModuleLookupError):
-      self.command(':load', str(self.root / 'Missing.curry'))
-    self.assertEqual(self.remembered_record(), before)
-    self.write('Other', 'module Other where\nanswer = (\n')
+      self.command(':load', str(missing))
+    self.assert_load_pending(missing)
+    pending = self.remembered_record()
+    self.write('Missing', 'module Missing where\nanswer = (\n')
     with self.assertRaises(curry.CompileError):
       self.command(':set', 'interpret', 'new')
-    self.assertEqual(self.remembered_record(), before)
-    self.write('Other', 'module Other where\nanswer :: Int\nanswer = 43\n')
+    self.assertEqual(self.remembered_record(), pending)
+    self.write('Missing', 'module Missing where\nanswer :: Int\nanswer = 43\n')
     self.command(':reload')
     self.assertEqual(self.ask('answer'), ['43'])
-    self.assert_program_record('Other')
+    self.assert_program_record('Missing')
 
   @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
   def test_off_ordinary_missing_preserves_record(self):
@@ -786,13 +790,21 @@ getattr(case, method)()
   def check_off_ordinary_missing_preserves_record(self):
     self.command(':load', str(self.root / 'Other.curry'))
     self.command(':set', 'interpret', 'off')
-    before = self.remembered_record()
+    missing = self.root / 'Missing.curry'
+    settings = dict(curry.flags), list(curry.path)
     module = self.repl.module
     with self.assertRaises(curry.ModuleLookupError):
-      self.command(':load', str(self.root / 'Missing.curry'))
-    self.assertEqual(self.remembered_record(), before)
-    self.assertIs(self.repl.module, module)
-    self.assertEqual(self.ask('answer'), ['42'])
+      self.command(':load', str(missing))
+    self.assert_load_pending(missing)
+    self.assertEqual((dict(curry.flags), curry.path), settings)
+    self.assertIsNone(self.repl.loaded_name)
+    self.assertIsNone(self.repl.loaded_source)
+    with self.assertRaises(curry.StaleError):
+      curry.info(module)
+    self.write('Missing', 'module Missing where\nanswer :: Int\nanswer = 43\n')
+    self.command(':reload')
+    self.assertEqual(self.ask('answer'), ['43'])
+    self.assert_program_record('Missing')
 
   def test_recovery_reset_fails_after_prelude(self):
     original = curry.reset
@@ -956,81 +968,106 @@ getattr(case, method)()
 
   @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
   def test_off_refuses_without_change(self):
-    # A child owns the mapped objects; the parent removes files after exit.
-    code = r'''
-import curry, os, pathlib
-from curry.tools.repl.repl import REPL
-from curry.tools.repl import commands
-curry.reset(interpret='off', jit='off')
-repl = REPL([':load', str(root / 'Rules.curry')])
-for name in ('Other', 'Extra'):
-  repl.args = [name]
-  commands.cmdAdd(repl)
-before = repl.module, list(repl.added), dict(curry.modules)
-source = root / 'Facts.curry'
-stat = source.stat()
-source.write_text(changed)
-os.utime(source, ns=(stat.st_atime_ns, max(source.stat().st_mtime_ns, stat.st_mtime_ns + 1)))
-repl.args = []
-try:
-  commands.cmdReload(repl)
-except curry.LoadError as error:
-  assert ':set interpret new' in str(error), error
-else:
-  raise AssertionError('reload was not refused')
-assert repl.module is before[0]
-assert repl.added == before[1]
-assert dict(curry.modules) == before[2]
-query = curry.parse('grandchild "p1"', imports=commands.imports(repl))
-assert len(list(curry.eval(query))) == 9
-print('off refusal leaves the same modules and nine old answers')
-'''
-    proc = subprocess.run([sys.executable, '-c',
-        'import pathlib\nroot = pathlib.Path(%r)\nchanged = %r\n' %
-            (str(self.root), facts(True)) + code],
-        text=True, capture_output=True, timeout=240)
-    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    self.off_restart('reload', changed=False)
 
   @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
   def test_off_load_continues_without_notice(self):
-    code = r'''
-import curry, warnings
-from curry.tools.repl.repl import REPL
+    self.off_restart('load', changed=False)
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  @cytest.posix_only('rebuilds a compiled object while the process maps its path')
+  def test_off_reload_changed_object_recovers(self):
+    self.off_restart('reload', changed=True)
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  @cytest.posix_only('rebuilds a compiled object while the process maps its path')
+  def test_off_load_changed_object_recovers(self):
+    self.off_restart('load', changed=True)
+
+  def off_restart(self, route, changed):
+    # The child owns the mapped objects; cleanup runs after it exits.
+    code = r"""
+import contextlib, io, os, warnings
+import curry
+from curry.backends.cxx import curryrtbindings as rt
+from curry.tools.repl.repl import REPL, trap
 from curry.tools.repl import commands
-curry.reset(interpret='off', jit='off')
-repl = REPL([':load', str(root / 'Other.curry')])
-before = repl.module
+curry.reset(interpret='off', jit='off', checker=True)
 path = root / 'Other.curry'
-stamp = path.stat().st_mtime_ns
-import time
-text = 'module Other where\nanswer :: Int\nanswer = 43\n'
-path.write_text(text, encoding='ascii')
-deadline = time.monotonic() + 30
-while path.stat().st_mtime_ns <= stamp:
-  if time.monotonic() >= deadline:  # timing-ok: timestamp wait guard
-    raise AssertionError('source modification time did not advance')
-  time.sleep(0.01)
-  path.write_text(text, encoding='ascii')
-with warnings.catch_warnings(record=True) as caught:
+repl = REPL([':load', str(path)])
+repl.command, repl.args = ':add', ['Extra']
+repl.eval()
+curry.program_arguments = ['kept', 'arguments']
+repl.pakcs_options['time'] = True
+repl.verbosity = 2
+before = repl.module
+old = before.answer
+session = curry._interpreter_._session
+record = rt.object_mappings('Other')
+selection = repl.loaded, repl.loaded_target, repl.loaded_name, repl.loaded_source
+settings = dict(curry.flags), list(curry.path), dict(repl.pakcs_options)
+if changed:
+  stamp = path.stat().st_mtime_ns
+  path.write_text('module Other where\nanswer :: Int\nanswer = 43\n', encoding='ascii')
+  os.utime(path, ns=(stamp + 1, stamp + 1))
+repl.command = ':' + route
+repl.args = [str(path)] if route == 'load' else []
+out, err = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), warnings.catch_warnings(record=True) as notices:
   warnings.simplefilter('always', curry.CurryWarning)
-  commands.load(repl, str(path))
-assert not [w for w in caught if issubclass(w.category, curry.CurryWarning)], caught
-assert repl.module is before
-assert curry.eval(before.answer).one() == 42
+  trap()(REPL.eval)(repl)
+assert curry._interpreter_._session is not session
+assert not notices, notices
+assert dict(curry.flags) == settings[0]
+assert curry.path == settings[1]
+assert repl.pakcs_options == settings[2]
+assert repl.verbosity == 2
+assert curry.program_arguments == ['kept', 'arguments']
+assert curry.program_name == 'Other'
+assert rt.object_mappings('Other') == record
 try:
-  commands.load(repl, str(root / 'Missing.curry'))
-except curry.ModuleLookupError:
+  curry.eval(old).one()
+except curry.StaleError:
   pass
 else:
-  raise AssertionError('missing file loaded')
-assert repl.module is before
-assert curry.eval(before.answer).one() == 42
-print('off load keeps the module and old answer without a notice')
-'''
-    proc = subprocess.run([sys.executable, '-c',
-        'import pathlib\nroot = pathlib.Path(%r)\n' % str(self.root) + code],
-        text=True, capture_output=True, timeout=240)
-    print(proc.stdout.strip())
+  raise AssertionError('old session remained usable')
+if changed:
+  expected = ("ERROR: Cannot load compiled object for module 'Other': "
+      "this process already mapped a different object for that name. "
+      "Start a new process; curry.reset() does not unload compiled objects.\n")
+  assert err.getvalue() == expected, (out.getvalue(), err.getvalue())
+  assert out.getvalue() == ''
+  assert repl.status == 1
+  assert repl.module.__name__ == 'Prelude'
+  assert repl.added == []
+  assert repl.reload_pending
+  assert (repl.loaded, repl.loaded_target) == selection[:2]
+  if route == 'reload':
+    assert (repl.loaded_name, repl.loaded_source) == selection[2:]
+    assert repl.added_names == ['Extra']
+  else:
+    assert repl.loaded_name is None and repl.loaded_source is None
+    assert repl.added_names == []
+  assert curry.eval(curry.parse('True', imports=commands.imports(repl))).one() is True
+  # A setting change retries the remembered selection from its current image.
+  repl.set_flags(interpret='new', jit='off')
+  assert curry.eval(repl.module.answer).one() == 43
+  assert not repl.reload_pending
+  assert [m.__name__ for m in repl.added] == (['Extra'] if route == 'reload' else [])
+  print(expected, end='')
+else:
+  assert out.getvalue() == err.getvalue() == ''
+  assert repl.module is not before
+  assert repl.status == 0 and not repl.reload_pending
+  assert (repl.loaded, repl.loaded_target, repl.loaded_name, repl.loaded_source) == selection
+  assert [m.__name__ for m in repl.added] == (['Extra'] if route == 'reload' else [])
+  assert curry.eval(repl.module.answer).one() == 42
+  print('unchanged object: new session, answer 42, no output')
+"""
+    prefix = 'import pathlib\nroot = pathlib.Path(%r)\nroute, changed = %r\n' % (
+        str(self.root), (route, changed))
+    proc = cytest.run_in_subprocess(prefix + code, timeout=240)
+    print(proc.stdout, end='')
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
   def test_process_stdin(self):

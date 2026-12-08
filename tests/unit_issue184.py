@@ -17,6 +17,7 @@ class TestIssue184(cytest.TestCase):
     for flags in ({}, {'interpret': 'all', 'jit': 'off'}):
       with self.subTest(flags=flags):
         output = self.run_child(r'''
+import curry
 from curry.interpreter import Interpreter
 from pathlib import Path
 import sys, tempfile
@@ -30,6 +31,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     source.write_text('module Separate where\nvalue :: Int\nvalue = 2\n')
     second = Interpreter(flags=%r)
     second.path.insert(0, work)
+    if second.flags['interpret'] == 'off':
+        try:
+            second.import_('Separate')
+        except curry.LoadError as error:
+            assert "module 'Separate'" in str(error) and 'Start a new process' in str(error), error
+        else:
+            raise AssertionError('changed object accepted')
+        second.reset(dict(second.flags, interpret='all', jit='off'))
     b = second.import_('Separate')
     values = list(second.eval(b.value))
     print('second', values)
@@ -574,6 +583,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     self.run_child(r'''
 import os
 os.environ['SPRITE_INTERPRETER_FLAGS'] = 'inline_budget:0'
+import curry
 from curry.interpreter import Interpreter
 from pathlib import Path
 import sys, tempfile
@@ -586,6 +596,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         (root / 'SlotDep.curry').write_text('module SlotDep where\n'
             'f :: Int -> Int\nf n = if n == 0 then %d else f (n - 1)\n' % value)
         interp.path.insert(0, str(root))
+        if interp is second:
+            try:
+                interp.import_('SlotDep')
+            except curry.LoadError as error:
+                assert "module 'SlotDep'" in str(error) and 'Start a new process' in str(error), error
+            else:
+                raise AssertionError('changed dependency accepted')
+            interp.reset(dict(interp.flags, interpret='new', jit='off'))
         dep = interp.import_('SlotDep')
         assert interp.eval(dep.f(1)).one() == value
     from curry.backends.cxx import curryrtbindings as rt
@@ -600,7 +618,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         values = list(interp.eval(module.value))
         assert values == [expected], (values, expected)
     original = getHandle(first.modules['SlotCaller']).backend_handle.shlib
-    reopened = rt.SharedCurryModule(original.sofilename(), second._its)
+    # Reopening the first object cannot bind it to the second owner's tables.
+    try:
+        rt.SharedCurryModule(original.sofilename(), second._its)
+    except curry.LoadError as error:
+        assert 'SlotCaller' in str(error), error
+    assert getHandle(second.modules['SlotCaller']).sofilename is None
     assert list(first.eval(first.modules['SlotCaller'].value)) == [11]
 ''')
 
@@ -664,11 +687,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         selected = [(second, modules[1], 22)]
     else:
         selected = [(first, modules[0], 11), (second, modules[1], 22)]
-    for interp, module, expected in selected:
+    for index, (interp, module, expected) in enumerate(selected):
         for _ in range(6):
             assert interp.eval(module.f(1)).one() == expected
         assert tiered.wait(timeout=90, interp=interp)
-        assert getHandle(module).backend_handle.shlib is not None, tiered.status()
+        assert (getHandle(module).backend_handle.shlib is not None) == (index == 0), tiered.status()
+        assert len(rt.object_mappings('PrivateHot')) == 1
         assert interp.eval(module.f(1)).one() == expected
     for interp, module, expected in selected:
         assert interp.eval(module.f(1)).one() == expected
@@ -678,6 +702,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
   @cytest.posix_only('multiple compiled generations of one name')
   def test_first_use_in_two_interpreters(self):
     self.run_child(r'''
+import curry
 from curry.interpreter import Interpreter
 from curry.backends.cxx import curryrtbindings as rt
 from curry.objects.handle import getHandle
@@ -701,8 +726,17 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         assert rt.is_trapped(getHandle(module).symbols['f'].info)
         loaded.append((interp, module, value))
     for interp, module, value in loaded:
-        assert interp.eval(module.f).one() == value
-        assert not rt.is_trapped(getHandle(module).symbols['f'].info)
+        if interp is second:
+            for _ in range(2):
+                try:
+                    interp.eval(module.f).one()
+                except curry.LoadError as error:
+                    assert "module 'PrivateTrap'" in str(error) and 'Start a new process' in str(error), error
+                else:
+                    raise AssertionError('first-use conflict accepted')
+        else:
+            assert interp.eval(module.f).one() == value
+            assert not rt.is_trapped(getHandle(module).symbols['f'].info)
     assert first.eval(loaded[0][1].f).one() == 11
 ''')
 

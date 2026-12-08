@@ -80,8 +80,12 @@ class TestResults(cytest.TestCase):
     module = curry.compile('f :: Int\nf = 1', name='ResultsVersion')
     old = module.f
     curry.reset()
-    fresh = curry.compile('f :: Int\nf = 2', name='ResultsVersion')
-    self.assertEqual(curry.eval(fresh.f).one(), 2)
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module 'ResultsVersion'.*Start a new process"):
+        fresh = curry.compile('f :: Int\nf = 2', name='ResultsVersion')
+    else:
+      fresh = curry.compile('f :: Int\nf = 2', name='ResultsVersion')
+      self.assertEqual(curry.eval(fresh.f).one(), 2)
     with self.assertRaisesRegex(curry.StaleError, 'reset.*build it again from ResultsVersion'):
       curry.eval(old)
 
