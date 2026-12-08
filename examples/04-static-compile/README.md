@@ -25,6 +25,11 @@ reset and run the import lines again to read its source.  Held modules,
 terms and values belong to the previous session and become stale.  This
 lesson compiles the text again under the same name in the new session.
 
+A process keeps one compiled object for each module name until it ends.
+Under interpret:off, compiling different text under that name after reset
+raises LoadError. Start a new process to use the changed compiled object.
+With the default interpret:new, the new text starts interpreted.
+
 Run "make stage" at the repository root, then "./run" here.  expected.out
 records the output, including the stale-term message and the saved
 program's 42.  The matching detour has been removed; see

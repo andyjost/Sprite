@@ -113,8 +113,8 @@ strings.
     starts a new session, as ``:reload`` does, and reads every source again,
     an edited one included. It drops the ``:add`` scope. When the load fails,
     the prompt returns to the Prelude and ``:reload`` tries the program again.
-    Under ``interpret:off`` the session continues and a module that it has
-    loaded is used as loaded; use ``:set interpret new``.
+    Under ``interpret:off`` a changed compiled object raises ``LoadError``;
+    start a new process to load it.
 
 ``:reload``
     Starts a new session and loads the program and ordered ``:add`` scope
@@ -123,8 +123,9 @@ strings.
     name are those of the program it loads.
     After a load error, the prompt is at Prelude with empty scope; the old
     program does not answer. The program and ``:add`` names stay remembered
-    for the next ``:reload``. Under ``interpret:off`` it is refused; use
-    ``:set interpret new``. See :doc:`AfterAnEdit` for an edit and reload
+    for the next ``:reload``. Under ``interpret:off`` a changed compiled
+    object raises ``LoadError``; start a new process to load it.
+    See :doc:`AfterAnEdit` for an edit and reload
     at the prompt.
 
 ``:eval EXPR``

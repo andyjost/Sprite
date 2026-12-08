@@ -14,6 +14,18 @@ the loaded module. To read its edited source, start a new session and
 import it again. Modules, terms, variables, and open evaluations held from
 the session before raise ``StaleError`` when they are used.
 
+A process keeps one compiled object for each module name until it ends.
+``curry.reset()`` does not unload it. Under ``interpret:off`` or with
+``curry.load``, loading a different compiled object under that name raises
+``LoadError``.
+
+.. code-block:: text
+
+   curry.exceptions.LoadError: Cannot load compiled object for module 'Answer': this process already mapped a different object for that name. Start a new process; curry.reset() does not unload compiled objects.
+
+Start a new process to use the changed compiled object. Under the default
+flags, an edited module starts interpreted, and a new session reads it.
+
 Sprite reads code from a file on the search path at import, or from text
 passed to ``curry.compile``. Python supplies values through ``curry.term``
 or as the arguments of a call to a Curry function.
