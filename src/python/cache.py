@@ -31,7 +31,7 @@ from .utility.locking import RLock as _SpriteRLock
 
 from . import config
 from .utility import filesys, strings
-import glob, hashlib, logging, os, re, tempfile, time, uuid
+import glob, hashlib, json, logging, os, re, tempfile, time, uuid
 import threading
 from .utility.locking import synchronized
 
@@ -161,7 +161,8 @@ def _getdb():
 # Format 3 added the texts of the two interface files to the row.
 # Format 4 adds imported interface digests to the key and provenance to rows.
 # Format 5 uses comment-aware imports and rejects changed compile inputs.
-KEY_FORMAT = 5
+# Format 6 records the exact input path with cached diagnostics.
+KEY_FORMAT = 6
 
 class SourceInfo(object):
   '''The digest and the import names of one Curry source file.'''
@@ -480,9 +481,14 @@ def is_program_error(stderr):
      and _MISSING_MODULE.search(stderr) is None
 
 def rename_in_message(text, old, new):
-  '''Renames a module in a message of the front end, word by word.'''
-  pattern = re.compile(r'(?<!\w)%s(?!\w)' % re.escape(old))
-  return pattern.sub(lambda match: new, text)
+  '''Renames module words without changing paths of other source files.'''
+  # The slot has already rebound the exact input path. Protect qualified
+  # paths before substituting module words (including a bare input filename).
+  component = r'''[^\s'"<>:;,()]*'''
+  pattern = re.compile(
+      r'(?P<path>' + component + r'[/\\]' + component + r'\.curry\b)'
+      r'|(?<!\w)%s(?!\w)' % re.escape(old))
+  return pattern.sub(lambda match: match[0] if match['path'] else new, text)
 
 def icurry_modulename(text):
   '''The module name an ICurry text declares, or None.'''
@@ -607,6 +613,18 @@ class Curry2ICurryCache(object):
       name, text, fint, icurry, imports, error = row
       interfaces = dict(zip(INTERFACE_SUFFIXES, (fint, icurry)))
       if error is not None:
+        try:
+          diagnostic = json.loads(error)
+          source, error = diagnostic['source'], diagnostic['stderr']
+        except (ValueError, TypeError, KeyError):
+          # Older errors have no source identity. Recompile rather than
+          # guessing which diagnostic path belongs to the cached input.
+          with _memo_lock:
+            Curry2ICurryCache.stats['miss'] += 1
+          return
+        path = r'[\\/]'.join(re.escape(part) for part in source.replace('\\', '/').split('/'))
+        error = re.sub(r'(?<![\w./\\])' + path + r'(?=:\d+:\d+)',
+            lambda match: filesys.absolute_path(file_in), error)
         if self.anonymous and name != self.modulename:
           error = rename_in_message(error, name, self.modulename)
         self.error = error
@@ -721,7 +739,8 @@ class Curry2ICurryCache(object):
         return
       if not self._refresh_key():
         return
-      self._store(self.modulename, '', stderr)
+      diagnostic = json.dumps({'source': filesys.absolute_path(self.file_in), 'stderr': stderr})
+      self._store(self.modulename, '', diagnostic)
 
     def _store(self, name, text, error, interfaces=None):
       interfaces = interfaces or {}
