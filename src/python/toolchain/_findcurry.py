@@ -26,18 +26,35 @@ class _GenerationIndex:
   """Weak reverse indexes; membership is checked against the caller's view."""
   def __init__(self):
     self.entries = {}
+    self.receipts = {}
+    self.input_order = {}
+    self.serial = 0
     self.pending = []
     self.lock = Lock()
 
   def _purge(self):
     while self.pending:
-      key, name, identity, ref = self.pending.pop()
+      key, name, identity, ref, receipt = self.pending.pop()
       kind, path = key
       paths = self.entries.get(kind, {})
       bucket = paths.get(path)
       generations = None if bucket is None else bucket.get(name)
       if generations is not None and generations.get(identity) is ref:
         del generations[identity]
+        if kind == 'input':
+          records = self.receipts[path]
+          owners = records[receipt]
+          refs = owners[name]
+          if refs.get(identity) is ref:
+            del refs[identity]
+          if not refs:
+            del owners[name]
+          if not owners:
+            del records[receipt]
+          if not records:
+            del self.receipts[path]
+          if not generations:
+            del self.input_order[path, name]
         if not generations:
           del bucket[name]
         if not bucket:
@@ -49,11 +66,21 @@ class _GenerationIndex:
     with self.lock:
       self._purge()
       for key in keys:
-        def forget(ref, key=key):
-          self.pending.append((key, name, identity, ref))
         kind, path = key
+        receipt = tuple(sorted(generation.inputs[path].items())) if kind == 'input' else None
+        def forget(ref, key=key, receipt=receipt):
+          self.pending.append((key, name, identity, ref, receipt))
         bucket = self.entries.setdefault(kind, {}).setdefault(path, {}).setdefault(name, {})
-        bucket[identity] = weakref.ref(generation, forget)
+        ref = bucket[identity] = weakref.ref(generation, forget)
+        if kind == 'input':
+          if (path, name) not in self.input_order:
+            self.input_order[path, name] = self.serial
+            self.serial += 1
+          owners = self.receipts.setdefault(path, {}).setdefault(receipt, {})
+          owners.setdefault(name, {})[identity] = ref
+          if self.input_order[path, name] != self.serial - 1:
+            self.receipts[path][receipt] = dict(sorted(owners.items(),
+                key=lambda item: self.input_order[path, item[0]]))
 
   def find(self, kind, path, modules):
     with self.lock:
@@ -70,6 +97,41 @@ class _GenerationIndex:
             generation.source == path if kind == 'source' else
             path in (generation.inputs if kind == 'input' else generation.digests)):
           yield generation
+
+  def receipt(self, path, modules):
+    """Choose the last visible owner in the original name insertion order.
+
+    Equal receipts share ownership. Usually one candidate proves a record
+    live; only a hidden or retired candidate needs the remaining owners.
+    Inspect modules outside the index lock, as for source/product lookups.
+    """
+    with self.lock:
+      self._purge()
+      records = []
+      for record, owners in self.receipts.get(path, {}).items():
+        name = next(reversed(owners))
+        records.append((record, name, self.input_order[path, name]))
+    from ..objects import CurryModule
+    from ..objects.handle import getHandle
+    def visible(name, record):
+      module = modules.get(name)
+      if isinstance(module, CurryModule):
+        generation = getattr(getHandle(module).icurry, '_loaded_generation', None)
+        return generation is not None and generation.inputs.get(path) == dict(record)
+      return False
+    winner = None
+    for record, name, order in records:
+      if visible(name, record):
+        candidate = (order, record)
+      else:
+        with self.lock:
+          alternatives = tuple((self.input_order[path, n], n)
+              for n in reversed(self.receipts.get(path, {}).get(record, {})))
+        candidate = next(((rank, record) for rank, n in alternatives
+            if n != name and visible(n, record)), None)
+      if candidate is not None and (winner is None or candidate[0] > winner[0]):
+        winner = candidate
+    return None if winner is None else dict(winner[1])
 
 
 class _LoaderInputs(dict):
@@ -92,8 +154,9 @@ class _LoaderInputs(dict):
       # operations, without scanning modules that have no receipts.
       for path in paths:
         if path not in self:
-          for generation in index.find('input', path, modules):
-            self[path] = generation.inputs[path]
+          receipt = index.receipt(path, modules)
+          if receipt is not None:
+            self[path] = receipt
 
 
 @contextmanager

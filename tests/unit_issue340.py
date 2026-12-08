@@ -27,6 +27,51 @@ class TestIssue340(cytest.TestCase):
         module = interp.import_('Receipt340')
       yield interp, str(snapshot), module
 
+  def test_shared_receipt_work_is_independent_of_holders(self):
+    with self.inherited_receipt() as (interp, snapshot, first):
+      root = pathlib.Path(snapshot).parent.parent
+      visits, assignments = [], []
+      class Registry(dict):
+        def get(self, name, default=None):
+          if name.startswith('Receipt340'):
+            visits.append(name)
+          return super().get(name, default)
+
+        def copy(self):
+          return Registry(self)
+
+      class Inputs(_findcurry._LoaderInputs):
+        def __setitem__(self, path, record):
+          if path == snapshot:
+            assignments.append(path)
+          super().__setitem__(path, record)
+
+      interp._modules = Registry(interp._modules)
+      counts = []
+      for target in (4, 40):
+        for number in range(len([n for n in interp.modules
+            if n.startswith('Receipt340')]), target):
+          name = 'Receipt340_%d' % number
+          (root / (name + '.curry')).write_text(
+              'module %s where\nanswer :: Int\nanswer = 1\n' % name,
+              encoding='ascii')
+          holder = interp.import_(name)
+          self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot,
+              getHandle(holder).icurry._loaded_generation.inputs))
+        name = 'Consumer340_%d' % target
+        (root / (name + '.curry')).write_text(
+            'module %s where\nanswer :: Int\nanswer = 2\n' % name,
+            encoding='ascii')
+        visits.clear()
+        assignments.clear()
+        with mock.patch.object(_findcurry, '_LoaderInputs', Inputs):
+          consumer = interp.import_(name)
+        counts.append((len(visits), len(assignments)))
+        native_metadata(getHandle(consumer).unlink)(interp)
+      print('shared receipt holder visits/assignments:', counts)
+      self.assertEqual(counts[0], counts[1], counts)
+      self.assertGreater(counts[0][1], 0)
+
   def test_copied_scope_keeps_inherited_receipt(self):
     with self.inherited_receipt() as (interp, snapshot, module):
       with _findcurry.loader_inputs(interp=interp) as inherited:
