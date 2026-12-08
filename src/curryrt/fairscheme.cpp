@@ -148,7 +148,18 @@ namespace curryrt
         case E_GC      : C->forced_rotate = true;
                          if(this->in_recursive_call())
                            return this->yield_control(E_GC);
-                         run_gc();
+                         {
+                           // A restart reached this safepoint only after
+                           // every enclosing step counted it. Stress mode
+                           // owes a collection for each of those counts;
+                           // a normal collection services them all at once.
+                           size_t const restarts = this->restart_steps;
+                           this->restart_steps = 0;
+                           run_gc();
+                           if(gc_stress())
+                             for(size_t i = 1; i < restarts; ++i)
+                               run_gc();
+                         }
                          continue;
         // E_ROTATE names the queue to rotate (see check_interrupts).  A
         // nested procD rotates its own queue as well, when that queue holds
@@ -203,7 +214,16 @@ namespace curryrt
         case E_ERROR   : C->raise_error();
         case E_RESIDUAL: this->rotate(Q);
                          continue;
-        case E_RESTART : tag = inspect::tag_of(C->root);
+        case E_RESTART : // All steps of this scheduler have now unwound.
+                         // A nested scheduler defers collection to the
+                         // outermost one through the ordinary E_GC path.
+                         if(g_gc_collect)
+                         {
+                           tag = E_GC;
+                           goto redoD;
+                         }
+                         this->restart_steps = 0;
+                         tag = inspect::tag_of(C->root);
                          goto redoD;
         // A set guard at the root: the value of the set function is a
         // sub-term of its guarded argument (set1 id x).  The guard is a node
@@ -350,7 +370,9 @@ namespace curryrt
     // in-place rewrite every step left a forward node, and the check ran
     // when a consumer compressed it.  E_RESTART passes unchanged: it tells
     // every enclosing step that the root was replaced (replace_freevar), and
-    // each of them counts it on the way out; the next step checks.
+    // each of them counts it on the way out. The scheduler services the
+    // deferred collection after they have all unwound, without advancing
+    // the rotation clock that has always excluded these returns.
     if(status >= E_RESTART)
     {
       // The step limit (see step_limit): the evaluation ends after this
@@ -363,7 +385,9 @@ namespace curryrt
       SCHEDULER_COUNT_SHARED(redex, C);
       if(__builtin_expect(last, 0))
         return E_TERMINATE;
-      if(status != E_RESTART)
+      if(status == E_RESTART)
+        ++this->restart_steps;
+      else
         status = this->check_interrupts(status);
     }
     return status;

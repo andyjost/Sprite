@@ -141,6 +141,10 @@ namespace curryrt
     size_t                 stepcount = 0;
     size_t                 steps_total = 0;
     size_t                 forks_total = 0;
+    // Counted E_RESTART returns awaiting the scheduler. They must propagate
+    // unchanged through enclosing steps before a collection can interrupt.
+    // They do not advance stepcount, preserving the rotation cadence.
+    size_t                 restart_steps = 0;
     // The step limit of this evaluation, for the stepper of the test library
     // (Evaluator.set_global_step_limit; the Python side sets it from the
     // count at a reset).  NOLIMIT by default.  procS returns E_TERMINATE
