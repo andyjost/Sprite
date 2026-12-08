@@ -797,6 +797,4 @@ class _ModuleInfo:
 # EvaluationError: ERROR: msg (1). Suspension: *** Evaluation suspended! (1).
 # IO () has no result line. CompileError prints its first error line (1).
 # REPL evaluation errors keep the session. A failed :load, :reload or flag
-# change leaves the prompt at Prelude. With a program loaded, :load and :reload
-# start a new session in every mode. Under interpret:off a changed object raises
-# LoadError; a new process can load it.
+# change leaves the prompt at Prelude; :load under interpret:off keeps the session.
