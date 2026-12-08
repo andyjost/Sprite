@@ -238,6 +238,8 @@ def type(name):
 @_entry
 @_fork_work
 def typeof(value, *, defaulted=False):
+  from .objects.terms import check_live
+  check_live(value)
   if isinstance(value, str):
     value = term(value)
   return _interpreter_.typeof(value, defaulted=defaulted)
@@ -251,6 +253,8 @@ from .show import show as _show_node
 @_entry
 @_fork_work
 def show(value):
+  from .objects.terms import check_live
+  check_live(value)
   if isinstance(value, (Answer, Bindings)):
     return str(value)
   from .objects.termshow import show as show_term

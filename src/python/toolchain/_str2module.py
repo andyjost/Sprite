@@ -50,6 +50,7 @@ def str2module(
   , modulename=config.interactive_modname()
   , keep_temp_files=False
   , postmortem=False
+  , diagnostic_mapper=None
   ):
   '''
   Load a Curry module from a string.
@@ -74,6 +75,8 @@ def str2module(
     postmoretem:
         Whether to copy intermediate files to the current working directory upon
         failure.
+    diagnostic_mapper:
+        Optional report transform, called with the report and exact source path.
 
   Returns:
     A pair of the imported module and ICurry object.
@@ -94,7 +97,9 @@ def str2module(
     os.makedirs(os.path.dirname(curryfile), exist_ok=True)
     with open(curryfile, 'w', encoding='utf-8') as ostream:
       ostream.write(moduletext)
-    moduleobj = interp._import_(modulename, currypath=[moduledir] + currypath)
+    from ._frontend import diagnostic_mapping
+    with diagnostic_mapping(curryfile, diagnostic_mapper):
+      moduleobj = interp._import_(modulename, currypath=[moduledir] + currypath)
     moduleobj.__file__ = curryfile
     h = handle.Handle(moduleobj)
     icur = h.icurry
