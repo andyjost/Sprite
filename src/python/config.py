@@ -409,7 +409,8 @@ def cpm_path(root):
   Packages are visited in directory-name order, after the project itself.
   """
   import json
-  root = os.path.abspath(root)
+  from .utility.filesys import absolute_path
+  root = absolute_path(root)
   packages = os.path.join(root, '.cpm', 'packages')
   if not os.path.isfile(os.path.join(root, 'package.json')):
     return []
@@ -421,7 +422,7 @@ def cpm_path(root):
       dirs = spec.get('sourceDirs', ['src'])
       if not isinstance(dirs, list) or not all(isinstance(d, str) for d in dirs):
         raise ValueError('sourceDirs must be a list of strings')
-      return [os.path.abspath(os.path.join(directory, source)) for source in dirs]
+      return [absolute_path(os.path.join(directory, source)) for source in dirs]
     except (OSError, ValueError, AttributeError) as err:
       _deferred_log(logger, logging.WARNING, 'Cannot read CPM package %s: %s', directory, err)
       return []
