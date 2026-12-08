@@ -13,9 +13,9 @@ import it again. Modules, terms, variables, and open evaluations held from
 the session before raise ``StaleError`` when they are used.
 
 A process keeps one compiled object for each module name until it ends.
-``curry.reset()`` does not unload it. Under ``interpret:off`` or with
-``curry.load``, loading a different compiled object under that name raises
-``LoadError``.
+``curry.reset()`` does not unload it. In a new session, importing a
+replacement compiled object under ``interpret:off``, or loading it with
+``curry.load``, raises ``LoadError``.
 
 .. code-block:: text
 
@@ -239,6 +239,7 @@ from about 38 queries per change at 100 facts, or 33 at 1000 facts. These
 counts are estimates from the medians. Each fresh module stays loaded
 until a reset, even after you drop your Python references to it.
 
-Facts that change with the program's source use the edit loop above. For
-larger programs that pass data as values, see :ref:`the dependency solver
+After changing facts in the program's source, reload the program in a
+new session. For larger programs that pass data as values, see
+:ref:`the dependency solver
 <example-15>` and :ref:`scheduling <example-16>`.

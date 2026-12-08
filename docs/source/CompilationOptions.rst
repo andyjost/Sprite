@@ -5,10 +5,7 @@ Compilation Options
 ===================
 
 Curry code runs the way Python code does: import it and it runs.  Nothing
-on this page needs to be configured for that.  The page is for the reader
-who wants to know what happens behind the import, how to choose between
-the interpreter, the just-in-time compiler and compilation ahead of time,
-what each platform supports and how to watch the choice at work.
+on this page needs to be configured for that.
 
 Three ways to run a function
 ============================

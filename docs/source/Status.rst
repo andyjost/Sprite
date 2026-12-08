@@ -2,7 +2,6 @@
 Status
 ======
 
-This page says what Sprite is today, in one place.
 See :doc:`Compatibility` for what runs unchanged, what produces different
 output, and what Sprite refuses when you port a program from PAKCS or KiCS2.
 
@@ -113,11 +112,10 @@ Known limits
   of a seven-element sort recompute exponentially (#247).
   0.9.0a3 ships with this known defect. The general fix comes after the
   release (decision #269, 2026-11-08).
-* Loading a different compiled object under a name already used in the
-  process needs a new process (:doc:`AfterAnEdit`).
-  Under the C++ backend of the JIT,
-  a program shorter than its compile ends
-  interpreted with no object written (#179).
+* Replacing a compiled object already loaded for a module name needs a
+  new process (:doc:`AfterAnEdit`). Under the C++ backend of the JIT,
+  a program shorter than its compile ends interpreted with no object
+  written (#179).
 
 What is experimental
 ====================

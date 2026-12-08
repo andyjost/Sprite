@@ -110,9 +110,11 @@ strings.
     expressions of ``:eval`` and ``:type`` see the symbols of that module
     and of the Prelude and nothing else: the imports of the module are
     not in scope at the prompt. To use a library at the prompt, define a
-    wrapper or re-export the library from the loaded module. ``:load``
-    starts a new session, as ``:reload`` does, and reads every source again,
-    an edited one included. It drops the ``:add`` scope. When the load fails,
+    wrapper or re-export the library from the loaded module.
+    When replacing a loaded program or ``:add`` scope, ``:load`` starts
+    a new session, as ``:reload`` does, and reads edited sources again.
+    The first ``:load`` in a fresh REPL uses the current session.
+    It drops the ``:add`` scope. When the load fails,
     the prompt returns to the Prelude and ``:reload`` tries the program again.
     Under ``interpret:off`` a changed compiled object raises ``LoadError``;
     start a new process to load it.
