@@ -182,6 +182,27 @@ def source_root(file_in):
   return root
 
 _effective_imports = ContextVar('effective_imports', default=False)
+_diagnostic_mapper = ContextVar('diagnostic_mapper', default=None)
+
+
+@contextmanager
+def diagnostic_mapping(filename, mapper):
+  """Scope a text compiler's diagnostic transform to this compilation."""
+  transform = None if mapper is None else lambda report: mapper(report, filename)
+  token = _diagnostic_mapper.set(transform)
+  try:
+    yield
+  except CompileError as error:
+    report = error.report if transform is None else transform(error.report)
+    if report == error.report:
+      raise
+    result = CompileError(report)
+    # Preserve the raw report and process details; only presentation changes.
+    result.__dict__.update((name, value) for name, value in vars(error).items()
+        if name not in ('line', 'column', '__notes__'))
+    raise result from None
+  finally:
+    _diagnostic_mapper.reset(token)
 
 
 @contextmanager
@@ -497,6 +518,9 @@ def report_warnings(stderr, moduledir):
   (``moduledir``) by its name alone.  Text of another shape makes one
   record of its own.  An empty text reports nothing.
   '''
+  transform = _diagnostic_mapper.get()
+  if transform is not None:
+    stderr = transform(stderr)
   for filename, text in warnings_by_file(stderr):
     warnings.warn(text, CurryWarning, stacklevel=2)
     if filename is None:

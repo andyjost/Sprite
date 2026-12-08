@@ -1,30 +1,34 @@
 '''Diagnostics for modules compiled from text use the caller's positions.'''
 import cytest # from ./lib; must be first
 import curry
+import os
 import re
+import tempfile
 import unittest
 from unittest import mock
+from curry.toolchain import _system
 
 
 class TestIssue352(cytest.TestCase):
   def compile_error(self, text, **kwargs):
     reports = []
-    real_compile = curry.toolchain.str2module
+    real_compile = _system.pexec
     def capture(*args, **kwds):
       try:
         return real_compile(*args, **kwds)
       except curry.CompileError as error:
         reports.append(error)
         raise
-    with mock.patch.object(curry.toolchain, 'str2module', capture):
-      with self.assertRaises(curry.CompileError) as caught:
-        curry.compile(text, **kwargs)
+    with mock.patch.dict(os.environ, {'SPRITE_CACHE_FILE': ''}):
+      with mock.patch.object(_system, 'pexec', capture):
+        with self.assertRaises(curry.CompileError) as caught:
+          curry.compile(text, **kwargs)
     error = caught.exception
     # Only positions change in the summary and notes. Keep the raw report
     # available, as for diagnostics from curry.parse.
     def without_positions(message):
       message = re.sub(r':\d+:\d+(?:-\d+:\d+)?', ':POSITION', message)
-      return re.sub(r'(?m)^(\s*)\d+( \|)', r'\1LINE\2', message)
+      return re.sub(r'(?m)^\s*(?:\d+ )?\|.*', '', message)
     self.assertEqual(without_positions(str(error)), without_positions(str(reports[0])))
     self.assertEqual(without_positions('\n'.join(error.__notes__)),
         without_positions('\n'.join(reports[0].__notes__)))
@@ -81,6 +85,76 @@ class TestIssue352(cytest.TestCase):
     error = self.compile_error('module T (missing) where\nx = True\n', name='LongerName')
     self.assertEqual((error.line, error.column), (1, 11))
 
+  def synthetic_error(self, text, report, **kwargs):
+    def reject(cmd, **kwds):
+      raise curry.CompileError(report(cmd[-1] if cmd[-1].endswith('.curry') else cmd[-1] + '.curry'))
+    with mock.patch.dict(os.environ, {'SPRITE_CACHE_FILE': ''}):
+      with mock.patch.object(_system, 'pexec', side_effect=reject):
+        with self.assertRaises(curry.CompileError) as caught:
+          curry.compile(text, **kwargs)
+    return caught.exception
+
+  def test_import_with_matching_filename(self):
+    with tempfile.TemporaryDirectory() as directory:
+      os.makedirs(os.path.join(directory, 'Other'))
+      with open(os.path.join(directory, 'Other', 'T.curry'), 'w') as stream:
+        stream.write('module Other.T where\n\nx :: Int\nx = True\n')
+      interp = curry._interpreter_
+      previous = list(interp.path)
+      try:
+        interp.path = [directory] + previous
+        with mock.patch.dict(os.environ, {'SPRITE_CACHE_FILE': ''}):
+          with self.assertRaises(curry.CompileError) as caught:
+            curry.compile('module T where\nimport Other.T\nx = True\n')
+      finally:
+        interp.path = previous
+      self.assertEqual((caught.exception.line, caught.exception.column), (4, 1))
+
+  def test_matching_filename_both_separators(self):
+    for separator in ('/', '\\'):
+      with self.subTest(separator=separator):
+        def report(path):
+          foreign = os.path.join(os.path.dirname(path), 'Other', 'T.curry')
+          return (foreign.replace(os.sep, separator) + ':4:1-4:8 Error: dependency\n'
+              ' 4 | x = True\n' + path.replace(os.sep, separator) +
+              ':4:1-4:8 Error: text\n 4 | x = True\n')
+        error = self.synthetic_error('module T where\nx :: Int\nx = True\n', report)
+        self.assertEqual((error.line, error.column), (4, 1))
+        self.assertIn(' 4 | x = True', error.__notes__[0])
+        self.assertIn('T.curry:3:1-3:8 Error: text', error.__notes__[1])
+
+  def test_generated_positions(self):
+    for location in ('1:1', '2:8', '5:1', '3:99'):
+      with self.subTest(location=location):
+        error = self.synthetic_error('x = True\n',
+            lambda path: path + ':' + location + ' Error: bad position\n',
+            name='Issue352.Generated', imports=['Data.List'])
+        self.assertIn(':' + location + ' Error:', str(error))
+        self.assertIn('(in text added by curry.compile)', str(error))
+
+  def test_embedded_position(self):
+    error = self.synthetic_error('module T where\nx = True\nx = False\n',
+        lambda path: path + ':4:1 Error: duplicate\n    previous definition at ' +
+            path + ':3:1\n')
+    self.assertIn('T.curry:2:1', '\n'.join(error.__notes__))
+
+  def test_renamed_header_excerpt(self):
+    with self.assertRaises(curry.CompileError) as caught:
+      curry.compile('module T (missing) where\nx = True\n', name='LongerName')
+    notes = '\n'.join(caught.exception.__notes__)
+    self.assertIn(' 1 | module T (missing) where', notes)
+    self.assertRegex(notes, r'\| {11}\^{7}')
+
+  def test_successful_warning_positions(self):
+    with mock.patch.dict(os.environ, {'SPRITE_FRONTEND_WARNINGS': '1', 'SPRITE_CACHE_FILE': ''}):
+      with self.assertWarns(curry.CurryWarning) as warning:
+        with self.assertLogs('curry.toolchain._frontend', level='WARNING') as log:
+          curry.compile('module Overlap352 where\nf :: Int -> Int\nf 0 = 0\nf x = x\n',
+              imports=['Data.List', 'Data.Maybe'])
+    for message in (str(warning.warning), '\n'.join(log.output)):
+      self.assertIn('Overlap352.curry:3:1-4:7 Warning:', message)
+      self.assertIn(' 3 | f 0 = 0', message)
+
   def test_multiple_diagnostics(self):
     error = self.compile_error(
         'module T where\nx :: Int\nx = True\ny :: Int\ny = False\n',
@@ -98,23 +172,13 @@ class TestIssue352(cytest.TestCase):
     self.assertEqual((error.line, error.column), (2, 1))
 
   def test_other_file_diagnostic_unchanged(self):
-    report = ('Other.curry:6:2-6:8 Error: bad dependency\n 6 | bad\n'
-        'T.curry:4:1-4:8 Error: bad text\n 4 | x = True\n')
-    for separator in ('/', '\\'):
-      with self.subTest(separator=separator):
-        raw = curry.CompileError(report.replace('T.curry', 'parent' + separator + 'T.curry'))
-        raw.command, raw.returncode = ['frontend', 'T'], 1
-        raw.stdout, raw.stderr = '', raw.report
-        with mock.patch.object(curry.toolchain, 'str2module', side_effect=raw):
-          with self.assertRaises(curry.CompileError) as caught:
-            curry.compile('module T where\nx :: Int\nx = True\n')
-        error = caught.exception
-        self.assertEqual(str(error), str(raw))
-        self.assertEqual((error.line, error.column), (6, 2))
-        self.assertEqual(error.__notes__[0], raw.__notes__[0])
-        self.assertIn('T.curry:3:1-3:8 Error: bad text', error.__notes__[1])
-        for name in ('command', 'returncode', 'stdout', 'stderr'):
-          self.assertEqual(getattr(error, name), getattr(raw, name))
+    def report(path):
+      return ('Other.curry:6:2-6:8 Error: bad dependency\n 6 | bad\n'
+          + path + ':4:1-4:8 Error: bad text\n 4 | x = True\n')
+    error = self.synthetic_error('module T where\nx :: Int\nx = True\n', report)
+    self.assertEqual((error.line, error.column), (6, 2))
+    self.assertIn(' 6 | bad', error.__notes__[0])
+    self.assertIn('T.curry:3:1-3:8 Error: bad text', error.__notes__[1])
 
   def test_non_diagnostic_error_unchanged(self):
     raw = curry.CompileError('front end unavailable')

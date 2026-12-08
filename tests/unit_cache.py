@@ -741,6 +741,23 @@ class TestSlot(cytest.TestCase):
     log.checkMessages(self, warning='no module name found')
     self.assertFalse(self.slot('Q'))
 
+  def test_program_error_keeps_source_identity(self):
+    first = self.slot('T', text='f=x\n', subdir='first')
+    foreign = os.path.join(os.path.dirname(first.file_in), 'Other', 'T.curry')
+    report = (first.file_in + ':2:3 Error: undefined\n    previous at ' +
+        first.file_in + ':2:1\n' + foreign + ':4:1 Error: dependency\n')
+    error = curry.CompileError(report)
+    error.stderr = report
+    first.update_error(error)
+    second = self.slot('T', text='f=x\n', subdir='second')
+    self.assertEqual(second.error, report.replace(first.file_in, second.file_in))
+    self.assertIn(foreign + ':4:1', second.error)
+    # A legacy raw error cannot identify the input file unambiguously.
+    first.db.execute('UPDATE [%s] SET error=? WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+        (report, first.key))
+    first.db.commit()
+    self.assertIsNone(self.slot('T', text='f=x\n', subdir='third').error)
+
   def test_program_error(self):
     '''A positioned error of the front end is stored; another failure is not.'''
     def failure(stderr):
