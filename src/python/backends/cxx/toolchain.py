@@ -604,6 +604,16 @@ class DiskBuild:
     with binding(self.interp.flags, 'inline_budget', budget):
       self.interp.reset()
 
+  def retire_target(self, filename):
+    """Verify the image session before replacing a loaded target's products."""
+    generation = _findcurry.generation_for_source(filename, self.interp)
+    if generation is not None:
+      self.verify()
+      # Reset reloads a loaded Prelude. Unlink the target first so even
+      # that module's old native snapshot is retired before publication.
+      getHandle(self.interp.modules[generation.name]).unlink(self.interp)
+      self.reset()
+
   def remember(self, path):
     from . import image
     if path is not None and path.endswith(config.module_object_suffix()):
@@ -1469,6 +1479,8 @@ class Cpp2So(object):
   def __call__(self, file_in, currypath, **ignored):
     from ...toolchain import _destination
     file_in = _destination.canonical(file_in)
+    if self.build is not None:
+      self.build.retire_target(file_in)
     _findcurry.verify_loaded_product(file_in, self.interp)
     names = self._importedModules(file_in)
     if self.build is not None:
@@ -1714,6 +1726,8 @@ class Cpp2So(object):
       return None
     if _productcache.excluded(_filenames.curryfilename(file_in)):
       return None
+    if self.build is not None:
+      self.build.retire_target(file_in)
     from ...toolchain import _destination
     names = _interfaces.imports(_filenames.icurryfilename(file_in))
     if self.build is not None:
