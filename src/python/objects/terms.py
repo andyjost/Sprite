@@ -568,6 +568,7 @@ class Term:
   @entry
   def __str__(self):
     from .termshow import show
+    check_live(self)
     return show(self)
 
   @entry
@@ -887,7 +888,11 @@ class Var(Term):
 
   def __eq__(self, other): return self is other
   def __hash__(self): return id(self)
-  def __repr__(self): return str(self)
+  def __repr__(self):
+    try:
+      return str(self)
+    except StaleError:
+      return '<Var (stale)>'
 
 @dataclass
 class LetForm:
@@ -924,8 +929,6 @@ def walk_forms(root):
       seen.add(id(value))
       if hasattr(value, '_text'):
         stack.extend(reversed(list(value.free_vars.values())))
-      elif hasattr(value, '_held_vars') and not getattr(value, '_has_refs', False):
-        stack.extend(reversed(value._held_vars))
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):

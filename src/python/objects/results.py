@@ -189,6 +189,8 @@ class Bindings(Mapping):
 
   @entry
   def __str__(self):
+    from .terms import check_live
+    check_live(self)
     return self._show(self._context())
 
   def __repr__(self):
@@ -205,6 +207,8 @@ class Answer(NamedTuple):
   @entry
   def __str__(self):
     from .termshow import show
+    from .terms import check_live
+    check_live(self)
     context = self.bindings._context(self.value)
     bindings = self.bindings._show(context)
     value = show(self.value, context=context)
