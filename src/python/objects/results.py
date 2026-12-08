@@ -32,18 +32,31 @@ class Results(Iterator):
     self._values = values
     self._text = text
     self._check = check
+    self._stale_message = None
 
   def __iter__(self):
     return self
 
   @_consuming
   def __next__(self):
+    if self._stale_message is not None:
+      raise StaleError(self._stale_message)
     try:
       if self._check is not None:
         self._check()
       if self._values is None:
         raise StopIteration
       return next(self._values)
+    except StaleError as error:
+      # Preserve the first wording, whether the wrapper or generator raised.
+      # A stale item in a current search is still an ordinary terminal error.
+      if self._check is not None:
+        try:
+          self._check()
+        except StaleError:
+          self._stale_message = str(error)
+      self._close()
+      raise
     except SuspensionError:
       self._close()
       raise SuspensionError('Evaluation suspended: %s' % self._text) from None
@@ -178,7 +191,11 @@ class Bindings(Mapping):
   def __str__(self):
     return self._show(self._context())
 
-  __repr__ = __str__
+  def __repr__(self):
+    try:
+      return str(self)
+    except StaleError:
+      return '<Bindings (stale)>'
 
 class Answer(NamedTuple):
   '''A value and its bindings. Its text is the REPL's answer line.'''

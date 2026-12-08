@@ -18,7 +18,7 @@ from .. import exceptions
 from ..typecheck import builder
 from ..toolchain.flat2icurry import flatcurry as fc
 from . import CurryNodeInfo, _raw_symbol
-from .results import Results
+from .results import Bindings, Results
 
 _QUALIFIER = re.compile(r"(?<![A-Za-z0-9_'.])(?:[A-Z][A-Za-z0-9_']*\.)+(?=[A-Z])")
 
@@ -930,6 +930,8 @@ def walk_forms(root):
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
       stack.extend(reversed(value))
+    elif isinstance(value, Bindings):
+      stack.extend(reversed(list(value.values())))
     elif isinstance(value, LetForm):
       stack.extend(reversed([value.body, *value.bindings.values()]))
     elif isinstance(value, typed):

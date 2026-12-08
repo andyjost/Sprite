@@ -4,6 +4,29 @@ import curry
 
 
 class TestStaleResults(cytest.TestCase):
+  def test_reset_between_wrapper_check_and_generator(self):
+    for evaluate in (curry.eval, curry.solve):
+      for bound in (False, True):
+        with self.subTest(api=evaluate.__name__, bound=bound):
+          curry.reset(interpret='all', jit='off')
+          results = evaluate(curry.parse('x where x free' if bound else '1'))
+          check = results._check
+          def reset_after_check():
+            check()
+            # Force the reset at the boundary without scheduling or sleeps.
+            results._check = check
+            curry.reset(interpret='all', jit='off')
+          results._check = reset_after_check
+          with self.assertRaises(curry.StaleError) as first:
+            next(results)
+          message = str(first.exception)
+          self.assertEqual(message, 'the interpreter was reset before consuming the results')
+          for read in (next, list, lambda values: values.one()):
+            with self.subTest(read=read):
+              with self.assertRaises(curry.StaleError) as repeated:
+                read(results)
+              self.assertEqual(str(repeated.exception), message)
+
   def test_repeated_reads(self):
     for evaluate in (curry.eval, curry.solve):
       for half_read in (False, True):

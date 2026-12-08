@@ -4,6 +4,34 @@ import curry
 
 
 class TestStaleTermReads(cytest.TestCase):
+  def test_stale_answer_bindings(self):
+    curry.reset(interpret='all', jit='off')
+    variable = curry.free('x')
+    answers = [curry.Answer(0, curry.Bindings([('x', value)]))
+        for value in (variable, [0, (variable, 1)])]
+    for answer in answers:
+      self.assertIn('x=', curry.show(answer))
+    curry.reset(interpret='all', jit='off')
+    for answer in answers:
+      with self.subTest(nested=isinstance(answer.bindings['x'], list)):
+        with self.assertRaises(curry.StaleError):
+          curry.show(answer)
+
+  def test_cached_type_with_foreign_module(self):
+    curry.reset(interpret='all', jit='off')
+    other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    module = other.compile('f :: Int\nf = 1\n', modulename='Foreign366')
+    value = curry.term([module.f])
+    for defaulted in (False, True):
+      self.assertEqual(curry.typeof(value, defaulted=defaulted), '[Int]')
+    other.reset()
+    with self.assertRaises(curry.StaleError):
+      curry.eval(value)
+    for defaulted in (False, True):
+      with self.subTest(defaulted=defaulted):
+        with self.assertRaises(curry.StaleError):
+          curry.typeof(value, defaulted=defaulted)
+
   def test_reproducer(self):
     curry.reset(interpret='all', jit='off')
     module = curry.compile('data Color = Red | Blue\n'

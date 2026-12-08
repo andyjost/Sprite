@@ -5,6 +5,25 @@ from unittest import mock
 
 
 class TestStaleSymbolRecords(cytest.TestCase):
+  def test_stale_bindings_repr(self):
+    curry.reset(interpret='all', jit='off')
+    module = curry.compile('f :: Int\nf = 1\n', name='Bindings354')
+    bindings = curry.Bindings([('x', curry.info(module).symbols['f'])])
+    answer = curry.Answer(0, bindings)
+    self.assertEqual(repr(bindings), '{x=f}')
+    curry.reset(interpret='all', jit='off')
+    for value in (bindings, answer):
+      with self.subTest(kind=type(value).__name__):
+        self.assertIn('stale', repr(value))
+
+  def test_stale_constructor_class_repr(self):
+    curry.reset(interpret='all', jit='off')
+    module = curry.compile('data Box = Box Int\n', name='Constructor354')
+    constructor = module.Box
+    self.assertIn('Box', repr(constructor))
+    curry.reset(interpret='all', jit='off')
+    self.assertIn('stale', repr(constructor))
+
   def test_all_reads_after_reset(self):
     curry.reset(interpret='all', jit='off')
     module = curry.compile('f :: Int\nf = 1\n'

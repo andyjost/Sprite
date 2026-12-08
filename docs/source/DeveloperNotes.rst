@@ -940,7 +940,14 @@ selected instances, their resolved dictionary owners and symbol-map cache
 keys: a failed import can publish, roll back and retry within one session.
 Cached symbol terms also check their module's session. Module ownership
 used to find an infix operator remains, as do the session checks on iterator
-conversion and metadata reads.
+conversion and metadata reads. A kept symbol record follows the rule of
+module and data-type records: its metadata and ``curry.show`` raise
+``StaleError`` after reset, while equality, hashing and ``repr`` remain
+usable. Public term rendering checks values inside answer bindings, and
+cached type reads check the modules a term retains, including those from
+another interpreter. Every consuming read of stale ``Results`` raises
+``StaleError`` with the first error's wording. Bindings and constructor
+classes keep a diagnostic ``repr`` after reset.
 
 Persistent LLVM objects
 =======================
