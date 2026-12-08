@@ -1631,6 +1631,9 @@ def typeof(interp, e, defaulted=False):
     problem = TypedProblem(b, b.specs((e,)))
     return signature(problem)
   if isinstance(e, Term):
+    if e._session is not e._interp._session:
+      from ..objects.terms import check_term
+      check_term(e)
     if getattr(e, '_ambiguous', None) is not None:
       message = 'Ambiguous type variable in type %s' % e._signature
       if hasattr(e, '_text'):

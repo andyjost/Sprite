@@ -22,24 +22,27 @@ def _consuming(function):
         self._busy = False
   return call
 
-from ..exceptions import NoValueError, ManyValuesError, SuspensionError
+from ..exceptions import NoValueError, ManyValuesError, StaleError, SuspensionError
 
 class Results(Iterator):
   '''A lazy search. Closing it releases the evaluation.'''
-  def __init__(self, values, text):
+  def __init__(self, values, text, check=None):
     self._lock = _SpriteLock()
     self._busy = False
     self._values = values
     self._text = text
+    self._check = check
 
   def __iter__(self):
     return self
 
   @_consuming
   def __next__(self):
-    if self._values is None:
-      raise StopIteration
     try:
+      if self._check is not None:
+        self._check()
+      if self._values is None:
+        raise StopIteration
       return next(self._values)
     except SuspensionError:
       self._close()
@@ -80,8 +83,11 @@ class Results(Iterator):
     self.close()
 
   def __repr__(self):
-    return '<Results of %s%s>' % (self._text,
-        ', closed' if self._values is None else '')
+    try:
+      return '<Results of %s%s>' % (self._text,
+          ', closed' if self._values is None else '')
+    except StaleError:
+      return '<Results (stale)>'
 
 class Stream(Iterator):
   '''The ordered values yielded by an I/O action; result is set at its end.'''

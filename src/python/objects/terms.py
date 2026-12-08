@@ -29,28 +29,43 @@ class Symbol:
   '''The metadata of a function or constructor, separate from its term.'''
   def __init__(self, info, module):
     self._info = info
-    self.module = module
+    self._module = module
 
-  name = property(lambda self: self._info.name)
-  fullname = property(lambda self: self._info.fullname)
-  kind = property(lambda self: 'constructor' if self._info.info.tag >= T_CTOR else 'function')
-  arity = property(entry(lambda self: self._info.info.arity if self._info._get_scheme() is None
-      else self._info._get_scheme().source_arity))
-  signature = property(entry(lambda self: None if self._info._get_signature() is None
-      else unqualify(self._info._get_signature())))
-  public = property(lambda self: not getattr(self._info.icurry, 'is_private', False))
-  fields = property(lambda self: getattr(self.module, '.info')._fields.get(self.name))
-  info = property(lambda self: self._info.info)
+  def _read(self, read):
+    module = self._module
+    check_module(module)
+    try:
+      return read(self._info)
+    finally:
+      check_module(module)
+
+  name = property(lambda self: self._read(lambda info: info.name))
+  fullname = property(lambda self: self._read(lambda info: info.fullname))
+  module = property(lambda self: self._read(lambda info: self._module),
+      lambda self, value: setattr(self, '_module', value))
+  kind = property(lambda self: self._read(lambda info:
+      'constructor' if info.info.tag >= T_CTOR else 'function'))
+  arity = property(entry(lambda self: self._read(lambda info:
+      info.info.arity if info._get_scheme() is None else info._get_scheme().source_arity)))
+  signature = property(entry(lambda self: self._read(lambda info:
+      None if info._get_signature() is None else unqualify(info._get_signature()))))
+  public = property(lambda self: self._read(lambda info: not getattr(info.icurry, 'is_private', False)))
+  fields = property(lambda self: self._read(lambda info:
+      getattr(self._module, '.info')._fields.get(info.name)))
+  info = property(lambda self: self._read(lambda info: info.info))
 
   @property
   @entry
   def fixity(self):
+    return self._read(self._fixity)
+
+  def _fixity(self, info):
     from ..typecheck import exprtype
-    interp = self._info.interpreter
-    interface = interp.sigtable.interface(self.module.__name__)
+    interp = info.interpreter
+    interface = interp.sigtable.interface(self._module.__name__)
     if interface is None:
       return None
-    generation = getattr(getattr(self.module, '.icurry'), '_loaded_generation', None)
+    generation = getattr(getattr(self._module, '.icurry'), '_loaded_generation', None)
     if generation is not None:
       text = generation.texts.get('.icurry', b'').decode('utf-8')
     else:
@@ -62,7 +77,7 @@ class Symbol:
     for assoc, prec, names in re.findall(
         r'^(infixl|infixr|infix)\s+(\d+)\s+(.+?);\s*$', text, re.M
       ):
-      if self.name in [n.strip().strip('`') for n in names.split(',')]:
+      if info.name in [n.strip().strip('`') for n in names.split(',')]:
         return '%s %s' % (assoc, prec)
     return None
 
@@ -76,7 +91,10 @@ class Symbol:
     return self.name
 
   def __repr__(self):
-    return '<Symbol %s :: %s>' % (self.fullname, self.signature)
+    try:
+      return '<Symbol %s :: %s>' % (self.fullname, self.signature)
+    except StaleError:
+      return '<Symbol %s (stale)>' % self._info.fullname
 
 class DataType:
   '''The metadata of a data type in one session.'''
@@ -554,7 +572,10 @@ class Term:
 
   @entry
   def __repr__(self):
-    return '<Term %s :: %s>' % (self, self._signature)
+    try:
+      return '<Term %s :: %s>' % (self, self._signature)
+    except StaleError:
+      return '<Term (stale)>'
 
   @entry
   def __eq__(self, other):
@@ -586,7 +607,10 @@ class Data(Term):
     return True
 
   def __repr__(self):
-    return str(self)
+    try:
+      return str(self)
+    except StaleError:
+      return '<Data (stale)>'
 
   @entry
   def _compare(self, other, accepted):
@@ -624,7 +648,10 @@ class Function(Term):
     return True
 
   def __repr__(self):
-    return '<Function %s :: %s>' % (self, self._signature)
+    try:
+      return '<Function %s :: %s>' % (self, self._signature)
+    except StaleError:
+      return '<Function (stale)>'
 
 
 class DataClass(Data):
@@ -641,7 +668,11 @@ class Values(Term, Collection):
   def __iter__(self): return iter(self._items)
   def __contains__(self, value): return value in self._items
   def __bool__(self): return bool(self._items)
-  def __repr__(self): return str(self)
+  def __repr__(self):
+    try:
+      return str(self)
+    except StaleError:
+      return '<Values (stale)>'
 
   def __eq__(self, other):
     if not isinstance(other, Values):
@@ -929,12 +960,12 @@ def check_module(module):
 
 def check_term(value):
   if value._session is not value._interp._session:
-    name = value.symbol.module.__name__ if value.symbol is not None else None
+    name = value.symbol._module.__name__ if value.symbol is not None else None
     rebuild = 'build it again' if name is None else 'build it again from %s' % name
     raise StaleError('the term%s was built before curry.reset(); %s'
         % ('' if name is None else ' of module %s' % name, rebuild))
   if value.symbol is not None:
-    check_module(value.symbol.module)
+    check_module(value.symbol._module)
   for module in getattr(value, '_operator_modules', ()):
     check_module(module)
 

@@ -251,6 +251,13 @@ from .show import show as _show_node
 @_entry
 @_fork_work
 def show(value):
+  if isinstance(value, Term):
+    if value._session is not value._interp._session:
+      from .objects.terms import check_term
+      check_term(value)
+  else:
+    from .objects.terms import check_live
+    check_live(value)
   if isinstance(value, (Answer, Bindings)):
     return str(value)
   from .objects.termshow import show as show_term
