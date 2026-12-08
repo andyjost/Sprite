@@ -41,28 +41,89 @@ def compile(interp, string, imports=None, modulename=None):
     raise exceptions.ModuleExistsError(
         "module %r is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module"
         % modulename)
-  string = _module_source(string, modulename, stmts)
-  moduleobj, icur = toolchain.str2module(
-      interp, string, currypath
-    , modulename=modulename
-    , keep_temp_files=interp.flags['keep_temp_files']
-    , postmortem=interp.flags['postmortem']
-    )
+  source, edits = _module_source(string, modulename, stmts)
+  try:
+    moduleobj, icur = toolchain.str2module(
+        interp, source, currypath
+      , modulename=modulename
+      , keep_temp_files=interp.flags['keep_temp_files']
+      , postmortem=interp.flags['postmortem']
+      )
+  except exceptions.CompileError as error:
+    mapped = _module_error(error, string, source, edits, modulename)
+    if mapped is error:
+      raise
+    raise mapped from None
   return moduleobj
 
 def _module_source(string, modulename, stmts):
+  # Record each edit in the coordinates of the source just before that edit.
+  edits = []
   header = re.search(r'^\s*module\s+([\w.]+)\b', string, re.M)
   if header:
+    edits.append((header.start(1), len(header[1]), len(modulename)))
     string = string[:header.start(1)] + modulename + string[header.end(1):]
     start = header.start(1) + len(modulename)
     where = re.search(r'\bwhere\b', string[start:])
     if where is None:
-      return string
+      return string, edits
     end = where.end() + start
-    return string[:end] + '\n' + '\n'.join(stmts) + string[end:]
+    inserted = '\n' + '\n'.join(stmts)
+    edits.append((end, 0, len(inserted)))
+    return string[:end] + inserted + string[end:], edits
   if '.' in modulename:
     stmts = ['module %s where' % modulename] + list(stmts)
-  return '%s\n%s' % ('\n'.join(stmts), string)
+  inserted = '\n'.join(stmts) + '\n'
+  return inserted + string, [(0, 0, len(inserted))]
+
+
+def _module_error(error, original, source, edits, modulename):
+  """Map this module's diagnostic positions, leaving its wording intact."""
+  lines = source.splitlines(keepends=True)
+  def position(line, column):
+    # Front-end columns count tab stops, not characters.
+    line = min(int(line), len(lines) + 1)
+    offset = sum(map(len, lines[:line - 1]))
+    visual = 1
+    for char in lines[line - 1] if line <= len(lines) else '':
+      if visual >= int(column) or char in '\r\n':
+        break
+      offset += 1
+      visual += 8 - (visual - 1) % 8 if char == '\t' else 1
+    for start, removed, inserted in reversed(edits):
+      if offset >= start:
+        offset = (offset - inserted + removed if offset >= start + inserted
+            else start + min(offset - start, removed))
+    prefix = original[:offset]
+    return prefix.count('\n') + 1, len(prefix.rsplit('\n', 1)[-1].expandtabs(8)) + 1
+
+  header = re.compile(r'^([^\r\n]*?\.curry):(\d+):(\d+)(?:-(\d+):(\d+))?(.*\b(?:Error|Warning):.*)$')
+  gutter = re.compile(r'^(\s*)(\d+)( \|.*)$')
+  filename = modulename.replace('.', '/') + '.curry'
+  mapped = []
+  own = False
+  for part in error.report.splitlines(keepends=True):
+    match = header.match(part.rstrip('\r\n'))
+    if match:
+      path = match[1].replace('\\', '/')
+      own = path == filename or path.endswith('/' + filename)
+      if own:
+        location = '%d:%d' % position(match[2], match[3])
+        if match[4]:
+          location += '-%d:%d' % position(match[4], match[5])
+        part = part[:match.start(2)] + location + part[match.end(5) if match[4] else match.end(3):]
+    elif own and (match := gutter.match(part.rstrip('\r\n'))):
+      number, _ = position(match[2], 1)
+      part = part[:match.start(2)] + str(number) + part[match.end(2):]
+    mapped.append(part)
+  report = ''.join(mapped)
+  if report == error.report:
+    return error
+  result = exceptions.CompileError(report)
+  # Retain the raw report and subprocess details for diagnostic tools.
+  result.__dict__.update((name, value) for name, value in vars(error).items()
+      if name not in ('line', 'column', '__notes__'))
+  return result
 
 
 @fork_work

@@ -1210,7 +1210,7 @@ class TestCompile(cytest.TestCase):
         # The command of the route names the module (its file for icurry, its
         # name for the front end), and the error names its position.
         self.assertIn(name, message.splitlines()[0])
-        self.assertIn('%s.curry:2:3 Error:' % name, message)
+        self.assertIn('%s.curry:1:3 Error:' % name, message)
       self.assertNotIn(names[0], messages[1])
       self.assertEqual([row[2] for row in rows(cachefile)], [''])
 
