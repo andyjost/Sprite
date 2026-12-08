@@ -794,6 +794,12 @@ class SignatureTable:
     self._pending_removals = []
     self._lock = _SpriteLock()
     self._generation = 0
+    self._type_resolutions = {}
+
+  def invalidate_types(self):
+    # Replace, do not clear: an in-flight reader may finish populating the
+    # old dictionary, but cannot publish its result into the new view.
+    self._type_resolutions = {}
 
   def _purge(self):
     while self._pending_removals:
@@ -809,6 +815,7 @@ class SignatureTable:
   def clear(self):
     '''Forgets every interface, scheme and instance.'''
     with self._lock:
+      self.invalidate_types()
       self._purge()
       self._modules.clear()
       self._instances.clear()

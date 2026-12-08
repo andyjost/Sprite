@@ -1,11 +1,23 @@
 '''The prompt restarts its session when the program is reloaded.'''
 import cytest # from ./lib; must be first
-import contextlib, io, os, pathlib, subprocess, sys, tempfile, time, unittest
+import contextlib, io, logging, os, pathlib, subprocess, sys, tempfile, time, unittest
 from unittest import mock
 import curry
 from curry import config
 from curry.tools.repl import commands
 from curry.tools.repl.repl import REPL, trap
+
+
+def setUpModule():
+  global _logger_level
+  _logger_level = logging.getLogger('curry').level
+
+
+def tearDownModule():
+  level = logging.getLogger('curry').level
+  if level != _logger_level:
+    raise AssertionError('curry logger level leaked: %r -> %r' % (_logger_level, level))
+
 
 RULES = '''module Rules where
 import Facts
@@ -138,7 +150,20 @@ class TestREPLReload(cytest.TestCase):
     self.assertEqual(self.scope(), ['Other'])
     self.assertEqual(self.ask('answer'), ['43'])
 
+  def test_settings_restore_logger(self):
+    logger = logging.getLogger('curry')
+    self.addCleanup(logger.setLevel, logger.level)
+    for name in ('test_load_settings_survive', 'test_settings_and_options_survive'):
+      with self.subTest(test=name):
+        logger.setLevel(logging.INFO)
+        result = unittest.TestResult()
+        TestREPLReload(name).run(result)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+        self.assertEqual(logger.level, logging.INFO)
+
   def test_load_settings_survive(self):
+    logger = logging.getLogger('curry')
+    self.addCleanup(logger.setLevel, logger.level)
     self.command(':set', 'search', 'dfs')
     self.command(':set', '+time')
     self.command(':set', 'args', 'one "two words"')
@@ -440,6 +465,8 @@ class TestREPLReload(cytest.TestCase):
     self.assertNotIn('NewFacts', curry.modules)
 
   def test_settings_and_options_survive(self):
+    logger = logging.getLogger('curry')
+    self.addCleanup(logger.setLevel, logger.level)
     for name, value in [('inline_budget', '0'), ('rotation', 'steps:200'),
         ('checker', 'True'), ('search', 'dfs'), ('jit', 'off')]:
       self.command(':set', name, value)

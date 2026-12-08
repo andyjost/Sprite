@@ -520,6 +520,8 @@ class DiskBuild:
   """Receipts of this build, independent of the compiler's image session."""
   def __init__(self, interp):
     self.interp = interp
+    # This compiler session treats unmapped native products as build outputs.
+    self.interp._disk_build = True
     self.objects = {}
 
   def _source(self, name, currypath):
@@ -586,6 +588,11 @@ class DiskBuild:
       # The ordinary image importer still validates source, route and imports.
       with binding(self.interp.flags, 'inline_budget', budget):
         self.interp._import_(name, currypath=currypath)
+      # Before image-only builds this import mapped the current object.
+      # Keep its byte receipt, but never capture stale planned outputs.
+      generation = _findcurry.loaded_generation(name, self.interp)
+      if generation is not None:
+        generation.acquire_object(objectfile)
     for name in names:
       visit(name)
 

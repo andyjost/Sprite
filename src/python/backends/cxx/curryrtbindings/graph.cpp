@@ -320,6 +320,10 @@ namespace
 
   void py_generator_release(void * data)
   {
+    // A previous release in the same collection may have forked. Both
+    // collectors and iterator exhaustion share this boundary: an unsafe
+    // child must leak the inherited reference without entering Python.
+    if(fork_poisoned()) return;
     py::gil_scoped_acquire gil;
     Py_DECREF((PyObject *) data);
   }

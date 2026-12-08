@@ -141,6 +141,10 @@ namespace curryrt
     size_t                 stepcount = 0;
     size_t                 steps_total = 0;
     size_t                 forks_total = 0;
+    // Counted steps awaiting collection at an unwound scheduler boundary.
+    // Keep this debt through restarts, rotations, yields and termination;
+    // it does not advance stepcount or affect the rotation cadence.
+    size_t                 gc_steps = 0;
     // The step limit of this evaluation, for the stepper of the test library
     // (Evaluator.set_global_step_limit; the Python side sets it from the
     // count at a reset).  NOLIMIT by default.  procS returns E_TERMINATE
