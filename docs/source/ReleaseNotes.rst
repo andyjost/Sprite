@@ -6,10 +6,12 @@ Unreleased
 ==========
 
 A process keeps one compiled object for each module name for its whole life.
-A loaded module stays as it is; imported again in a new session of the same
-process after its object changes, ``interpret:new`` uses its current image with
-one notice, while ``interpret:off`` and explicit loads raise ``LoadError``.
-A new process uses the new object (#343).
+A loaded module stays as it is. If the process has already mapped its
+compiled object, importing different compiled bytes under that name in
+a new session uses the current image with one notice under
+``interpret:new``. Under ``interpret:off``, or at an explicit object
+load, it raises ``LoadError``. A new process can load the changed
+object (#343).
 With a program loaded, the REPL's ``:load`` and ``:reload`` start a new session
 in every mode, reading edited modules and their imports again. Under
 ``interpret:off``, a changed object raises ``LoadError``. After a compile or
@@ -64,16 +66,17 @@ changed (decided 2026-12-05 and 2026-12-06).
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for
 ``curry.reset()`` and another compile, or omitting ``name=`` and the module
-header for a fresh module. Errors for changed loaded products or sources now
-ask to reset the interpreter and import again (decided 2026-12-05; #330,
-#334, #349, #350, #351, #353, #358, #363).
+header for a fresh module. Errors from checking products or sources against
+the loaded module's records now ask to reset the interpreter and import again
+(decided 2026-12-05; #330, #334, #349, #350, #351, #353, #358, #363).
+Loading a different compiled object under a previously mapped name
+requires a new process.
 
 Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
 bytecode and image literals instead of retaining a new copy of the Prelude
 at every reset. Held objects still raise ``StaleError`` (#364).
 
-A flag change after loading a literate file now keeps the program
-(decided 2026-12-05).
+A flag change after loading a literate file now keeps the program.
 
 A compiled module waiting for the loader gate checks its imports again.
 Changed saved dependencies use the source-import fallback when the target
