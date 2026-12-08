@@ -184,7 +184,7 @@ class TestSelection(cytest.TestCase):
   def test_auto_selection_and_forced_errors(self):
     from curry.backends.cxx import jit
     from curry import config
-    with mock.patch.object(jit.importlib, 'import_module', return_value=mock.Mock(__version__='0.50.0')):
+    with mock.patch.dict(jit.sys.modules, llvmlite=mock.Mock(__version__='0.50.0')):
       curry.reset(jit_backend='auto')
       self.assertEqual(jit.backend(cytest.raw.interp()), 'llvm')
     with self.missing_llvm():
@@ -205,7 +205,7 @@ class TestSelection(cytest.TestCase):
   @cytest.hardreset
   def test_forced_llvm_requires_usable_helpers(self):
     from curry.backends.cxx import jit
-    with mock.patch.object(jit.importlib, 'import_module', return_value=mock.Mock(__version__='0.50.0')):
+    with mock.patch.dict(jit.sys.modules, llvmlite=mock.Mock(__version__='0.50.0')):
       with mock.patch.object(llvmjit, '_get', side_effect=llvmjit.Unavailable('missing helpers')):
         with self.assertRaisesRegex(curry.FlagError, r'jit_backend:llvm.*missing helpers.*"curry\[jit\]"'):
           curry.reset(jit_backend='llvm')

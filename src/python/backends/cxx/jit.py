@@ -6,15 +6,27 @@ import importlib, logging, sys
 logger = logging.getLogger(__name__)
 _warned = False
 _logged = set()
+_missing_llvm = False
 
 def select(interp):
   """Validate forced backends and select auto once for this interpreter."""
-  global _warned
+  global _warned, _missing_llvm
   requested = interp.flags['jit_backend']
-  try:
-    llvm = importlib.import_module('llvmlite')
-  except ImportError:
+  # Python caches successful imports but not misses. Keep a miss for this
+  # process; an explicit successful `import llvmlite` enables discovery on
+  # the next reset. Installing it or changing sys.path alone does not retry.
+  loaded = sys.modules.get('llvmlite')
+  initializing = getattr(getattr(loaded, '__spec__', None), '_initializing', False)
+  if _missing_llvm and (loaded is None or initializing):
     llvm = None
+  else:
+    try:
+      llvm = importlib.import_module('llvmlite')
+    except ImportError:
+      llvm = None
+      _missing_llvm = True
+    else:
+      _missing_llvm = False
   cxx = config.cxx_tool()
   backend = requested
   if requested == 'auto':
