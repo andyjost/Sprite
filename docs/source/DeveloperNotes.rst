@@ -647,9 +647,11 @@ receipts; neither case opens the candidate again.
 A source import under ``interpret=new`` uses its current image after a refusal,
 with one warning for that module per session, while ``interpret=off`` and an
 explicit object load raise ``LoadError``.
-The tier logs refused imports and promotions at INFO, warnings also use
-``CurryWarning`` and can be errors, and ``interpret=all`` opens no ahead-of-time
-object but still permits enabled JIT compilation.
+The tier logs dependency refusals and completed-job refusals at INFO; a module's
+own import or pre-submit refusal also warns with ``CurryWarning``, as does its
+completed-job mapping refusal, and warnings can be errors.
+The mode ``interpret=all`` opens no ahead-of-time object but still permits enabled
+JIT compilation.
 A cached ``curry.load`` can return its live module without opening or checking
 bytes, and another path for a live name can retain the already-loaded error.
 Reset and the last caller's departure release no recorded mapping or owner;

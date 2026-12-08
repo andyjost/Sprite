@@ -95,6 +95,8 @@ with warnings.catch_warnings(record=True) as notices:
   if action == 'reset_then_off':
     curry.reset(interpret='new', jit='off')
     adopted = curry.import_(source)
+    assert len(notices) == 1, notices
+    assert "Module 'Dep343' is using its current image" in str(notices[0].message)
     check_current(interp, adopted)
     assert getHandle(adopted).sofilename is None
   if action == 'second':
@@ -153,18 +155,22 @@ interp = curry._interpreter_
 dep = curry.import_(source)
 check_current(interp, dep, 1)
 assert getHandle(dep).sofilename is not None
-with warnings.catch_warnings(record=True) as notices:
-  warnings.simplefilter('always', curry.CurryWarning)
-  for revision in (2, 3):
-    text = (NEW if revision == 2 else OLD.replace('revision = 1', 'revision = 3'))
-    source.write_text(text, encoding='ascii')
-    build()
-    curry.reset(interpret='new', jit='off')
+for revision in (2, 3):
+  text = (NEW if revision == 2 else OLD.replace('revision = 1', 'revision = 3'))
+  source.write_text(text, encoding='ascii')
+  build()
+  curry.reset(interpret='new', jit='off')
+  with warnings.catch_warnings(record=True) as notices:
+    warnings.simplefilter('always', curry.CurryWarning)
     dep = curry.import_(source)
     check_current(interp, dep, revision)
     assert getHandle(dep).sofilename is None
-    print('revision:', revision, 'current image')
-  assert len(notices) == 2, notices
+    assert len(notices) == 1, notices
+    assert "Module 'Dep343' is using its current image" in str(notices[0].message)
+    notices.clear()
+    assert curry.import_(source) is dep
+    check_current(interp, dep, revision)
+    assert not notices, notices
   assert len(rt.object_mappings('Dep343')) == 1
 print('ok')
 '''
@@ -321,7 +327,11 @@ first_bytes = sofile.read_bytes()
 source.write_text(NEW)
 build()
 curry.reset(interpret='new', jit='off')
-dep = curry.import_(source)
+with warnings.catch_warnings(record=True) as notices:
+  warnings.simplefilter('always', curry.CurryWarning)
+  dep = curry.import_(source)
+assert len(notices) == 1, notices
+assert "Module 'Dep343' is using its current image" in str(notices[0].message)
 check_current(curry._interpreter_, dep, 2)
 assert getHandle(dep).sofilename is None
 curry.reset(interpret='new', jit='off')

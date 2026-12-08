@@ -152,6 +152,7 @@ class REPL(object):
       # Complete another reset if reset or an import was interrupted.
       needs_reset = not reset_done or isinstance(failure, KeyboardInterrupt)
       interrupted = None
+      reported = False
       while True:
         try:
           self.module, self.added = None, []
@@ -164,6 +165,10 @@ class REPL(object):
         except KeyboardInterrupt as error:
           # Finish recovery even if the interrupt arrived while handling
           # a load error. Report the interrupt once the prompt is usable.
+          if not reported:
+            self.status = report_error(failure)
+            reported = True
+          error.add_note('KeyboardInterrupt during recovery')
           interrupted = error
           needs_reset = True
         except Exception as recovery:
@@ -175,8 +180,11 @@ class REPL(object):
               curry.info(self.module)
             except Exception:
               self.module = None
-          recovery.add_note('while recovering from %s: %s' %
-              (type(failure).__name__, failure))
+          if not reported:
+            self.status = report_error(failure)
+          if interrupted is not None:
+            for note in interrupted.__notes__:
+              print(note, file=sys.stderr)
           raise
       if interrupted is not None:
         raise interrupted

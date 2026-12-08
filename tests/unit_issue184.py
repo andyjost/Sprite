@@ -586,7 +586,8 @@ os.environ['SPRITE_INTERPRETER_FLAGS'] = 'inline_budget:0'
 import curry
 from curry.interpreter import Interpreter
 from pathlib import Path
-import sys, tempfile
+import sys, tempfile, warnings
+from unittest import TestCase
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as work:
     roots = [Path(work) / name for name in ('a', 'b')]
     flags = {'interpret': 'off', 'jit': 'off', 'inline_budget': 0}
@@ -604,7 +605,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
             else:
                 raise AssertionError('changed dependency accepted')
             interp.reset(dict(interp.flags, interpret='new', jit='off'))
-        dep = interp.import_('SlotDep')
+        with warnings.catch_warnings(record=True) as notices:
+            warnings.simplefilter('always', curry.CurryWarning)
+            dep = interp.import_('SlotDep')
+        if interp is second:
+            assert len(notices) == 1, notices
+            assert "Module 'SlotDep' is using its current image" in str(notices[0].message)
         assert interp.eval(dep.f(1)).one() == value
     from curry.backends.cxx import curryrtbindings as rt
     from curry.objects.handle import getHandle
@@ -614,17 +620,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
         assert rt.Module.find_or_create(interp._its, 'SlotDep') is getHandle(interp.modules['SlotDep']).backend_handle
         (root / 'SlotCaller.curry').write_text('module SlotCaller where\n'
             'import SlotDep\nvalue :: Int\nvalue = f 1\n')
-        module = interp.import_('SlotCaller')
+        if interp is second:
+            # This route has no dependency INFO notice: it imports an image
+            # after the dependency was already selected in this interpreter.
+            with TestCase().assertNoLogs('curry.backends.cxx.tiered', level='INFO'), warnings.catch_warnings(record=True) as notices:
+                warnings.simplefilter('always', curry.CurryWarning)
+                module = interp.import_('SlotCaller')
+            assert not notices, notices
+        else:
+            module = interp.import_('SlotCaller')
         values = list(interp.eval(module.value))
         assert values == [expected], (values, expected)
     original = getHandle(first.modules['SlotCaller']).backend_handle.shlib
-    # Reopening the first object cannot bind it to the second owner's tables.
-    try:
-        rt.SharedCurryModule(original.sofilename(), second._its)
-    except curry.LoadError as error:
-        assert 'SlotCaller' in str(error), error
+    # Ordinary reopening retains the original binding.
+    reopened = rt.SharedCurryModule(original.sofilename(), second._its)
+    assert reopened.sofilename() == original.sofilename()
     assert getHandle(second.modules['SlotCaller']).sofilename is None
     assert list(first.eval(first.modules['SlotCaller'].value)) == [11]
+    assert list(second.eval(second.modules['SlotCaller'].value)) == [22]
 ''')
 
   @cytest.posix_only('multiple compiled generations of one name')
@@ -641,7 +654,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
 
   def _cxx_private_jobs(self, reset, running=False):
     self.run_child(r'''
-import os, sys, time, tempfile
+import os, sys, time, tempfile, warnings
+import curry
 from pathlib import Path
 os.environ['SPRITE_JIT_THRESHOLD'] = '5'
 from curry.interpreter import Interpreter
@@ -688,9 +702,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     else:
         selected = [(first, modules[0], 11), (second, modules[1], 22)]
     for index, (interp, module, expected) in enumerate(selected):
-        for _ in range(6):
-            assert interp.eval(module.f(1)).one() == expected
-        assert tiered.wait(timeout=90, interp=interp)
+        with warnings.catch_warnings(record=True) as notices:
+            warnings.simplefilter('always', curry.CurryWarning)
+            for _ in range(6):
+                assert interp.eval(module.f(1)).one() == expected
+            assert tiered.wait(timeout=90, interp=interp)
+        if index == 1:
+            assert len(notices) == 1, notices
+            assert "Module 'PrivateHot' is using its current image" in str(notices[0].message)
         assert (getHandle(module).backend_handle.shlib is not None) == (index == 0), tiered.status()
         assert len(rt.object_mappings('PrivateHot')) == 1
         assert interp.eval(module.f(1)).one() == expected

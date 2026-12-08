@@ -984,10 +984,31 @@ getattr(case, method)()
   def test_off_load_changed_object_recovers(self):
     self.off_restart('load', changed=True)
 
-  def off_restart(self, route, changed):
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  @cytest.posix_only('rebuilds a compiled object while the process maps its path')
+  def test_off_recovery_error_reports_refusal(self):
+    self.off_restart('reload', changed=True, recovery='error')
+
+  @unittest.skipUnless(config.cxx_tool(), 'a C++ compiler is required')
+  @cytest.posix_only('rebuilds a compiled object while the process maps its path')
+  def test_off_recovery_interrupt_reports_refusal(self):
+    self.off_restart('reload', changed=True, recovery='interrupt')
+
+  def test_compile_recovery_error_output(self):
+    failure = curry.CompileError('original compile failure')
+    failure.add_note('compiler detail')
+    with mock.patch.object(commands, 'load_program', side_effect=failure), \
+         mock.patch.object(curry, 'import_', side_effect=RuntimeError('recovery failed')), \
+         contextlib.redirect_stderr(io.StringIO()) as err:
+      trap()(REPL.set_flags)(self.repl)
+    self.assertEqual(err.getvalue(),
+        'ERROR: original compile failure\ncompiler detail\nERROR: recovery failed\n')
+
+  def off_restart(self, route, changed, recovery=None):
     # The child owns the mapped objects; cleanup runs after it exits.
     code = r"""
 import contextlib, io, os, warnings
+from unittest import mock
 import curry
 from curry.backends.cxx import curryrtbindings as rt
 from curry.tools.repl.repl import REPL, trap
@@ -1013,7 +1034,16 @@ if changed:
 repl.command = ':' + route
 repl.args = [str(path)] if route == 'load' else []
 out, err = io.StringIO(), io.StringIO()
-with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), warnings.catch_warnings(record=True) as notices:
+original_import = curry.import_
+recovery_calls = []
+def importing(name, *args, **kwargs):
+  if name == 'Prelude' and recovery and not recovery_calls:
+    recovery_calls.append(name)
+    if recovery == 'interrupt':
+      raise KeyboardInterrupt()
+    raise RuntimeError('recovery failed')
+  return original_import(name, *args, **kwargs)
+with mock.patch.object(curry, 'import_', side_effect=importing), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), warnings.catch_warnings(record=True) as notices:
   warnings.simplefilter('always', curry.CurryWarning)
   trap()(REPL.eval)(repl)
 assert curry._interpreter_._session is not session
@@ -1035,6 +1065,9 @@ if changed:
   expected = ("ERROR: Cannot load compiled object for module 'Other': "
       "this process already mapped a different object for that name. "
       "Start a new process; curry.reset() does not unload compiled objects.\n")
+  if recovery:
+    expected += ('KeyboardInterrupt during recovery\n' if recovery == 'interrupt'
+                 else 'ERROR: recovery failed\n')
   assert err.getvalue() == expected, (out.getvalue(), err.getvalue())
   assert out.getvalue() == ''
   assert repl.status == 1
@@ -1064,8 +1097,8 @@ else:
   assert curry.eval(repl.module.answer).one() == 42
   print('unchanged object: new session, answer 42, no output')
 """
-    prefix = 'import pathlib\nroot = pathlib.Path(%r)\nroute, changed = %r\n' % (
-        str(self.root), (route, changed))
+    prefix = 'import pathlib\nroot = pathlib.Path(%r)\nroute, changed, recovery = %r\n' % (
+        str(self.root), (route, changed, recovery))
     proc = cytest.run_in_subprocess(prefix + code, timeout=240)
     print(proc.stdout, end='')
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

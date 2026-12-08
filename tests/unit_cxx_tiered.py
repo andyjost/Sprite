@@ -244,7 +244,7 @@ tiered.finish()
           stream.write('module AliasImporter where\nimport FreshAlias\n'
                        'main :: Int\nmain = f 41\n')
         code = r"""
-import curry, os, subprocess
+import curry, os, subprocess, warnings
 from curry.backends.cxx import tiered, curryrtbindings as curryrt, image
 from curry.objects.handle import getHandle
 from curry.toolchain import _findcurry, _filenames
@@ -266,12 +266,16 @@ assert tiered.wait(120, interp=interp)
 assert not curryrt.icurry_is_interpreted(leaf.f.info)
 # A second interpreter owns a separate record for the same real source.
 other = Interpreter(flags=flags)
-second = other.import_(real, is_sourcefile=True)
-second_generation = _findcurry.loaded_generation('FreshAlias', other)
-assert second_generation is not generation
-assert second_generation.source == generation.source
-assert other.eval(second.f(41)).one() == 42
-assert tiered.wait(120, interp=other)
+with warnings.catch_warnings(record=True) as notices:
+  warnings.simplefilter('always', curry.CurryWarning)
+  second = other.import_(real, is_sourcefile=True)
+  second_generation = _findcurry.loaded_generation('FreshAlias', other)
+  assert second_generation is not generation
+  assert second_generation.source == generation.source
+  assert other.eval(second.f(41)).one() == 42
+  assert tiered.wait(120, interp=other)
+# Equal-recipe adoption into another owner stays interpreted silently.
+assert not notices, notices
 assert not curryrt.icurry_is_interpreted(leaf.f.info)
 assert curryrt.icurry_is_interpreted(second.f.info)
 assert generation.source_spelling == alias
@@ -706,7 +710,13 @@ class TestSwap(TieredTestCase):
     M = None
     self.edit_module(name, text % 2)
     self.switch('cxx')
-    M = self.import_module(name)
+    with capture_log('curry.backends.cxx.tiered') as notices:
+      M = self.import_module(name)
+      self.assertEqual(self.py(M.bump, 1), 3)
+      self.wait()
+    self.assertEqual(len(notices.data[logging.WARNING]), 1)
+    self.assertIn("Module '%s' is using its current image" % name,
+                  notices.data[logging.WARNING][0])
     new_address = M.bump.info.address
     self.assertNotEqual(new_address, address)
     self.assertTrue(curryrt.icurry_is_interpreted(M.bump.info))
@@ -740,8 +750,16 @@ class TestSwap(TieredTestCase):
     D = B = None
     self.edit_module(base, base_text % 2)
     self.switch('cxx')
-    D = self.import_module(dep)
-    B = curry.import_(base)
+    with capture_log('curry.backends.cxx.tiered') as notices:
+      D = self.import_module(dep)
+      B = curry.import_(base)
+      self.assertEqual(self.py(D.h, 1), 3)
+      self.wait()
+    # Both names already have mappings: each pre-submit refusal is its own.
+    self.assertEqual(len(notices.data[logging.WARNING]), 2)
+    for name in (base, dep):
+      self.assertEqual(sum("Module '%s' is using its current image" % name in message
+                          for message in notices.data[logging.WARNING]), 1)
     self.assertTrue(curryrt.icurry_is_interpreted(B.g.info))
     self.assertTrue(curryrt.icurry_is_interpreted(D.h.info))
     self.assertIsNone(getHandle(D).icurry.metadata.get('cxx.shlib'))
@@ -1332,17 +1350,22 @@ class TestLoadDuringCompile(TieredTestCase):
     self.edit_module(name, text % 2)
     self.compile_by_hand(name)
     with mock.patch.object(curryrt, 'tiered_adopt', wraps=curryrt.tiered_adopt) as adopt, \
-         mock.patch.object(image, 'current', return_value=None), \
-         capture_log('curry.backends.cxx.tiered') as log:
+         mock.patch.object(image, 'current', return_value=None):
       for _ in range(2):
         self.switch('new')
-        second = self.import_module(name)
-        self.assertTrue(curryrt.icurry_is_interpreted(second.answer.info))
-        self.assertEqual(self.py(second.answer), 2)
+        with capture_log('curry.backends.cxx.tiered') as log:
+          second = self.import_module(name)
+          self.assertTrue(curryrt.icurry_is_interpreted(second.answer.info))
+          self.assertEqual(self.py(second.answer), 2)
+          self.assertEqual(len(log.data[logging.WARNING]), 1)
+          self.assertIn("Module '%s' is using its current image" % name,
+                        log.data[logging.WARNING][0])
+          log.data[logging.WARNING].clear()
+          self.assertIs(self.import_module(name), second)
+          self.assertEqual(self.py(second.answer), 2)
+          self.wait()
+          self.assertEqual(log.data[logging.WARNING], [])
       adopt.assert_not_called()
-      self.assertEqual(len(log.data[logging.WARNING]), 2)
-      for message in log.data[logging.WARNING]:
-        self.assertIn("Module '%s' is using its current image" % name, message)
       self.switch('off')
       with self.assertRaisesRegex(curry.LoadError, "module '%s'.*Start a new process" % name):
         self.import_module(name)

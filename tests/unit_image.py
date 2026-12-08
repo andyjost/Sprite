@@ -679,7 +679,8 @@ assert curry.eval(module.answer).one() == 42
         curry.import_(source)
       self.assertEqual(rt.object_mappings('ImageRecompiled'), before)
       curry.reset(interpret='new', jit='off')
-      current = curry.import_(source)
+      with self.assertWarnsRegex(curry.CurryWarning, "Module 'ImageRecompiled' is using its current image"):
+        current = curry.import_(source)
       self.assertIsNone(getHandle(current).sofilename)
       self.assertEqual(curry.eval(current.answer).one(), 2)
 

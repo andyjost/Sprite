@@ -6,13 +6,13 @@ Unreleased
 ==========
 
 A process keeps one compiled object for each module name for its whole life.
-After the object of a loaded module changes, ``interpret:new`` runs the module
-from its current image and says so once per session; ``interpret:off`` and an
-explicit load raise ``LoadError`` when they request the changed object.
+A loaded module stays as it is; imported again in a new session of the same
+process after its object changes, ``interpret:new`` uses its current image with
+one notice, while ``interpret:off`` and explicit loads raise ``LoadError``.
 A new process uses the new object.
-The REPL's ``:reload`` and ``:load`` start a new session under ``interpret:off``
-as under the other modes, reusing an unchanged object or reporting the load
-error for a changed one (decided 2026-12-06).
+With a program loaded, the REPL's ``:load`` and ``:reload`` start a new session
+in every mode and report a changed-object load error only under
+``interpret:off`` (decided 2026-12-06).
 
 An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
 the modules it imports from their images and does not load their compiled objects. A batch on Windows completes in one run (#333).

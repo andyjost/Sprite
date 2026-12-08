@@ -9,8 +9,8 @@ python -m curry or sprite-exec without a program starts this REPL too.
 Evaluate Curry expressions and print curry.show(answer) per answer.
 Commands: :load FILE, :add MODULE, :reload, :eval EXPR, :type EXPR,
           :set FLAG VALUE, :set [+|-]FLAG, :save [EXPR], :quit.
-:load starts a new session and reads every source again.
-:reload starts a new session and loads the program and :add scope again.
+:load reads every source again; :reload also restores the :add scope.
+With a program loaded, either command starts a new session in every mode.
 :set accepts the session flags of curry.reset; :set alone lists them.
 PAKCS options: --nocypm, --noreadline, -q; :set v0 through v4,
 :set +/-time, :set parser -Wnone, :set rts -T, :set path PATH, :set args ARGS.
