@@ -9,7 +9,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace curryrt { namespace platform {
 
@@ -51,8 +53,25 @@ namespace curryrt { namespace platform {
   // handle; false and ``error`` on failure.
   void * load(std::string const & path, std::string * error);
   bool loaded(std::string const & path);
+  // Query only, taking one owned loader reference if already mapped.
+  void * retain_loaded(std::string const & path);
+  std::string loaded_path(void * handle);
   void * symbol(void * handle, char const * name);
   bool unload(void * handle, std::string * error);
+
+  // Both participants in digest hand-over use this representation and call.
+  // descriptor is a POSIX fd, or an OS HANDLE on Windows (not a CRT fd).
+  struct FileIdentity
+  {
+    uint64_t device=0, inode=0, high=0, size=0, mtime=0;
+    bool valid=false, extended=false;
+    bool operator==(FileIdentity const & other) const
+    {
+      return valid && other.valid && extended==other.extended && device==other.device &&
+          inode==other.inode && high==other.high && size==other.size && mtime==other.mtime;
+    }
+  };
+  FileIdentity file_identity(intptr_t descriptor);
 
   // Writers hold the product lock. Windows retires the canonical name
   // before replacement; readers always map the canonical file directly.

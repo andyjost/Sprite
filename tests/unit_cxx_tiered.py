@@ -244,7 +244,7 @@ tiered.finish()
           stream.write('module AliasImporter where\nimport FreshAlias\n'
                        'main :: Int\nmain = f 41\n')
         code = r"""
-import curry, os, subprocess
+import curry, os, subprocess, warnings
 from curry.backends.cxx import tiered, curryrtbindings as curryrt, image
 from curry.objects.handle import getHandle
 from curry.toolchain import _findcurry, _filenames
@@ -266,14 +266,18 @@ assert tiered.wait(120, interp=interp)
 assert not curryrt.icurry_is_interpreted(leaf.f.info)
 # A second interpreter owns a separate record for the same real source.
 other = Interpreter(flags=flags)
-second = other.import_(real, is_sourcefile=True)
-second_generation = _findcurry.loaded_generation('FreshAlias', other)
-assert second_generation is not generation
-assert second_generation.source == generation.source
-assert other.eval(second.f(41)).one() == 42
-assert tiered.wait(120, interp=other)
+with warnings.catch_warnings(record=True) as notices:
+  warnings.simplefilter('always', curry.CurryWarning)
+  second = other.import_(real, is_sourcefile=True)
+  second_generation = _findcurry.loaded_generation('FreshAlias', other)
+  assert second_generation is not generation
+  assert second_generation.source == generation.source
+  assert other.eval(second.f(41)).one() == 42
+  assert tiered.wait(120, interp=other)
+# Equal-recipe adoption into another owner stays interpreted silently.
+assert not notices, notices
 assert not curryrt.icurry_is_interpreted(leaf.f.info)
-assert not curryrt.icurry_is_interpreted(second.f.info)
+assert curryrt.icurry_is_interpreted(second.f.info)
 assert generation.source_spelling == alias
 assert second_generation.source_spelling == real
 assert generation.product_digest('.icy') == image.digest(_filenames.icurryfilename(alias))
@@ -672,9 +676,9 @@ class TestSwap(TieredTestCase):
     M = None
     self.switch('cxx')
     # The object exists now, so a plain import loads it compiled.  Remove
-    # it: the module is interpreted again, from the image beside the
-    # generated file, and the compile starts from that file. The process
-    # keeps the first incarnation's tables; no warning is logged.
+    # it: the module uses the image beside the generated file. The process
+    # keeps the first incarnation's tables and refuses another compile;
+    # the new image warns once.
     os.unlink(self.sofile(name))
     os.unlink(self.stamp(name))
     with capture_log('curry.backends.cxx.tiered') as log:
@@ -684,16 +688,17 @@ class TestSwap(TieredTestCase):
       self.assertTrue(curryrt.icurry_is_interpreted(M.area.info))
       self.assertEqual(self.py(M.area, self.value(M.mk, 3)), 12)
       self.wait()
-    self.assertEqual(log.data[logging.WARNING], [])
+    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    self.assertIn("Module '%s' is using its current image" % name,
+                  log.data[logging.WARNING][0])
     self.assertEqual(tiered.status()['bindings'], bindings)
-    self.assertFalse(curryrt.icurry_is_interpreted(M.area.info))
+    self.assertTrue(curryrt.icurry_is_interpreted(M.area.info))
     self.assertEqual(self.py(M.area, self.value(M.mk, 3)), 12)
 
   @cytest.hardreset
   def test_edited_module_swaps_to_its_new_code(self):
-    # After an edit that keeps the shape of the module, a reload imports
-    # the new source. A loaded canonical object keeps its file; the new
-    # compile is adopted from its private generation.
+    # A changed source gets fresh tables and current image code. The first
+    # compiled object remains mapped, so there is no second promotion.
     text = 'module %%(name)s where\nbump :: Int -> Int\nbump x = x + %d\n'
     name = self.write_module(text % 1)
     M = self.import_module(name)
@@ -705,7 +710,13 @@ class TestSwap(TieredTestCase):
     M = None
     self.edit_module(name, text % 2)
     self.switch('cxx')
-    M = self.import_module(name)
+    with capture_log('curry.backends.cxx.tiered') as notices:
+      M = self.import_module(name)
+      self.assertEqual(self.py(M.bump, 1), 3)
+      self.wait()
+    self.assertEqual(len(notices.data[logging.WARNING]), 1)
+    self.assertIn("Module '%s' is using its current image" % name,
+                  notices.data[logging.WARNING][0])
     new_address = M.bump.info.address
     self.assertNotEqual(new_address, address)
     self.assertTrue(curryrt.icurry_is_interpreted(M.bump.info))
@@ -714,18 +725,15 @@ class TestSwap(TieredTestCase):
     with capture_log('curry.backends.cxx.tiered') as log:
       self.wait()
     after = tiered.status()
-    self.assertEqual(after['swapped_modules'], before['swapped_modules'] + 1)
-    self.assertFalse(curryrt.icurry_is_interpreted(M.bump.info))
+    self.assertEqual(after['swapped_modules'], before['swapped_modules'])
+    self.assertTrue(curryrt.icurry_is_interpreted(M.bump.info))
     self.assertEqual(self.py(M.bump, 1), 3)
     self.assertEqual(M.bump.info.address, new_address)
 
   @cytest.hardreset
   def test_edited_import_keeps_a_dependent_interpreted(self):
-    # A dependent with a current object is not loaded from it while an
-    # import runs without an object: its object names the object of the
-    # import as a needed library, and the dynamic linker would map the
-    # stale file.  The dependent is interpreted, its compile waits behind
-    # the compile of the import, and both swap to the new code.
+    # A dependent must use its current image when its edited import cannot
+    # replace the process mapping. Both retain the edited answers after wait.
     base_text = 'module %%(name)s where\ng :: Int -> Int\ng x = x + %d\n'
     base = self.write_module(base_text % 1)
     dep = self.write_module(
@@ -742,16 +750,24 @@ class TestSwap(TieredTestCase):
     D = B = None
     self.edit_module(base, base_text % 2)
     self.switch('cxx')
-    D = self.import_module(dep)
-    B = curry.import_(base)
+    with capture_log('curry.backends.cxx.tiered') as notices:
+      D = self.import_module(dep)
+      B = curry.import_(base)
+      self.assertEqual(self.py(D.h, 1), 3)
+      self.wait()
+    # Both names already have mappings: each pre-submit refusal is its own.
+    self.assertEqual(len(notices.data[logging.WARNING]), 2)
+    for name in (base, dep):
+      self.assertEqual(sum("Module '%s' is using its current image" % name in message
+                          for message in notices.data[logging.WARNING]), 1)
     self.assertTrue(curryrt.icurry_is_interpreted(B.g.info))
     self.assertTrue(curryrt.icurry_is_interpreted(D.h.info))
     self.assertIsNone(getHandle(D).icurry.metadata.get('cxx.shlib'))
     self.assertEqual(self.py(B.g, 1), 3)
     self.assertEqual(self.py(D.h, 1), 3)
     self.wait()
-    self.assertFalse(curryrt.icurry_is_interpreted(B.g.info))
-    self.assertFalse(curryrt.icurry_is_interpreted(D.h.info))
+    self.assertTrue(curryrt.icurry_is_interpreted(B.g.info))
+    self.assertTrue(curryrt.icurry_is_interpreted(D.h.info))
     self.assertEqual(self.py(B.g, 1), 3)
     self.assertEqual(self.py(D.h, 1), 3)
 
@@ -798,12 +814,8 @@ class TestSwap(TieredTestCase):
 
   @cytest.hardreset
   def test_edited_module_made_again_while_the_first_is_alive(self):
-    # The import route of issue #114: the source edited between two imports
-    # with a reset between them, the first module object alive.  The first
-    # incarnation is swapped to compiled code before the edit; the second
-    # gets private tables, runs the new code interpreted, and is swapped
-    # to the new object in turn. The old compiled generation keeps its
-    # tables, including the data type; no warning is logged.
+    # The first compiled generation keeps its tables. After reset the edit
+    # gets fresh tables and an image warning; the old facade is stale.
     name = self.write_module(self.EDITED % 1)
     first = self.import_module(name)
     self.assertEqual(self.py(first.main), 1)
@@ -815,7 +827,9 @@ class TestSwap(TieredTestCase):
     curry.path.insert(0, self.tmpdir)
     with capture_log('curry.backends.cxx.tiered') as log:
       second = self.import_module(name)
-    self.assertEqual(log.data[logging.WARNING], [])
+    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    self.assertIn("Module '%s' is using its current image" % name,
+                  log.data[logging.WARNING][0])
     with self.assertRaises(curry.StaleError):
       first.f
     self.assertNotEqual(second.f.info.address, addresses[0])
@@ -823,7 +837,7 @@ class TestSwap(TieredTestCase):
     self.assertTrue(curryrt.icurry_is_interpreted(second.f.info))
     self.assertEqual(self.py(second.main), 2)
     self.wait()
-    self.assertFalse(curryrt.icurry_is_interpreted(second.f.info))
+    self.assertTrue(curryrt.icurry_is_interpreted(second.f.info))
     self.assertEqual(self.py(second.main), 2)
     del first
 
@@ -848,12 +862,8 @@ class TestSwap(TieredTestCase):
       'Windows refuses a second adoption of an edited object in one process '
       '(decided 2026-11-01): under interpret:off the import raises LoadError')
   def test_edited_module_made_again_under_interpret_off(self):
-    # The import route of issue #114 under interpret:off, the owner's
-    # decision: the second incarnation runs the first code.  Its object
-    # lands at the path of the object the process maps, and the loader
-    # joins the registry entry of the loaded library without a refusal or
-    # a warning (see the TODO entry of 2026-10-10).  The compile of the
-    # first incarnation runs in the foreground here.
+    # The first compiled object takes the name for the process lifetime.
+    # After reset, interpret:off refuses the edited object with LoadError.
     name = self.write_module(self.EDITED % 1)
     self.switch('off')
     first = self.import_module(name)
@@ -861,8 +871,10 @@ class TestSwap(TieredTestCase):
     self.edit_module(name, self.EDITED % 2)
     curry.reset()
     curry.path.insert(0, self.tmpdir)
-    second = self.import_module(name)
-    self.assertEqual(self.py(second.main), 2)
+    with self.assertRaisesRegex(curry.LoadError, "module '%s'.*Start a new process" % name):
+      self.import_module(name)
+    with self.assertRaises(curry.StaleError):
+      first.f
     del first
 
 
@@ -1111,6 +1123,12 @@ assert Cpp2So(curry._interpreter_).format_version(%r) is not None
     del M
     self.switch('cxx')
     self.assertFalse(tiered._foreign_flags(cytest.raw.interp()))
+    with capture_log('curry.backends.cxx.tiered') as log:
+      refused = self.import_module(name)
+      self.wait()
+    self.assertTrue(curryrt.icurry_is_interpreted(refused.viaCall.info))
+    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    name = self.write_module(BUDGET_MODULE)
     N = self.import_module(name)
     self.assertTrue(curryrt.icurry_is_interpreted(N.viaCall.info))
     n0 = steps()
@@ -1331,27 +1349,38 @@ class TestLoadDuringCompile(TieredTestCase):
     self.assertEqual(self.py(first.answer), 1)
     self.edit_module(name, text % 2)
     self.compile_by_hand(name)
-    error = 'the object is mapped under this name in this process; use a new process'
-    with mock.patch.object(curryrt, 'tiered_adopt',
-                           return_value={'ok': False, 'error': error}) as adopt, \
-         mock.patch.object(image, 'current', return_value=None), \
-         capture_log('curry.backends.cxx.tiered') as log:
+    with mock.patch.object(curryrt, 'tiered_adopt', wraps=curryrt.tiered_adopt) as adopt, \
+         mock.patch.object(image, 'current', return_value=None):
       for _ in range(2):
         self.switch('new')
-        second = self.import_module(name)
-        self.assertTrue(curryrt.icurry_is_interpreted(second.answer.info))
-        self.assertEqual(self.py(second.answer), 2)
-      self.assertEqual(adopt.call_count, 2)
-      self.assertEqual(len(log.data[logging.WARNING]), 1)
-      self.assertIn('was not adopted', log.data[logging.WARNING][0])
-      self.assertIn(error, log.data[logging.WARNING][0])
+        with capture_log('curry.backends.cxx.tiered') as log:
+          second = self.import_module(name)
+          self.assertTrue(curryrt.icurry_is_interpreted(second.answer.info))
+          self.assertEqual(self.py(second.answer), 2)
+          self.assertEqual(len(log.data[logging.WARNING]), 1)
+          self.assertIn("Module '%s' is using its current image" % name,
+                        log.data[logging.WARNING][0])
+          log.data[logging.WARNING].clear()
+          self.assertIs(self.import_module(name), second)
+          self.assertEqual(self.py(second.answer), 2)
+          self.wait()
+          self.assertEqual(log.data[logging.WARNING], [])
+      adopt.assert_not_called()
       self.switch('off')
-      with self.assertRaisesRegex(curry.LoadError, 'the object is mapped'):
+      with self.assertRaisesRegex(curry.LoadError, "module '%s'.*Start a new process" % name):
         self.import_module(name)
 
   def test_mapped_name_poll_reports_adoption_decline_once(self):
     name = self.write_module()
-    error = 'the object is mapped under this name in this process'
+    first = self.import_module(name)
+    self.wait()
+    self.assertFalse(curryrt.icurry_is_interpreted(first.area.info))
+    candidate = os.path.join(self.tmpdir, 'different.object')
+    with open(candidate, 'wb') as stream:
+      stream.write(b'different object bytes')
+    with self.assertRaises(curry.LoadError) as caught:
+      curryrt._curryrtbindings._mapping_require(name, candidate)
+    error = str(caught.exception)
     result = dict(registry_id=cytest.raw.interp()._its.registry_id,
                   module=name, ok=False, error=error, output='', mapped=[])
     with mock.patch.object(curryrt, 'tiered_poll'), \
@@ -1360,7 +1389,7 @@ class TestLoadDuringCompile(TieredTestCase):
       tiered.poll()
       tiered.poll()
     self.assertEqual(len(log.data[logging.WARNING]), 1)
-    self.assertIn('was not adopted', log.data[logging.WARNING][0])
+    self.assertIn("Module '%s' is using its current image" % name, log.data[logging.WARNING][0])
     self.assertIn('not applied', str(log.data[logging.INFO]))
     self.assertNotIn('compile failed', str(log.data))
 
@@ -1411,10 +1440,8 @@ class TestLoadDuringCompile(TieredTestCase):
 
   @cytest.hardreset
   def test_load_waits_after_a_reset(self):
-    # The registry names the kept library of the first incarnation after a
-    # reset, and the second incarnation runs interpreted with a compile
-    # pending: the load waits for that compile all the same, and returns a
-    # module loaded from its object.
+    # A mapped name cannot submit a replacement job after reset. A separate
+    # unmapped name still waits for its pending compile at explicit load.
     name = self.write_module()
     M = self.import_module(name)
     self.wait()
@@ -1422,6 +1449,14 @@ class TestLoadDuringCompile(TieredTestCase):
     self.assertIsNotNone(curryrt.SharedCurryModule.find_sofilename(name))
     M = None
     self.switch('cxx')
+    self.make_stale(name)
+    with capture_log('curry.backends.cxx.tiered') as refused:
+      current = self.import_module(name)
+    self.assertFalse(tiered.pending(name))
+    self.assertTrue(curryrt.icurry_is_interpreted(current.area.info))
+    self.assertEqual(len(refused.data[logging.WARNING]), 1)
+    name = self.write_module()
+    self.compile_by_hand(name)
     self.make_stale(name)
     M = self.import_module(name)
     self.assertTrue(tiered.pending(name))
@@ -1507,13 +1542,8 @@ class TestLoadDuringCompile(TieredTestCase):
 
   @cytest.hardreset
   def test_changed_shape_swaps_after_a_reset(self):
-    # The first incarnation is swapped to compiled code; the source then
-    # changes the arity of a function, so the second incarnation, after a
-    # reset, gets private tables for every symbol. The
-    # object of the second compile binds to the tables of the second
-    # incarnation, whatever their addresses, so the module swaps with no
-    # warning.  (The shim of the tiered mode of before named the old
-    # addresses, and the module stayed interpreted with a warning.)
+    # An arity change gets private current-image tables after reset. The
+    # first compiled object and its original table addresses remain retained.
     text = (
         'module %%(name)s where\n\nf :: %s\nf %s = %s\n\n'
         'g :: Int\ng = 7\n\nmain :: Int\nmain = %s\n'
@@ -1535,9 +1565,11 @@ class TestLoadDuringCompile(TieredTestCase):
       self.assertNotEqual(second.g.info.address, g_address)
       self.assertEqual(self.py(second.main), 8)
       self.wait()
-    self.assertEqual(log.data[logging.WARNING], [])
-    self.assertFalse(curryrt.icurry_is_interpreted(second.f.info))
-    self.assertFalse(curryrt.icurry_is_interpreted(second.g.info))
+    self.assertEqual(len(log.data[logging.WARNING]), 1)
+    self.assertIn("Module '%s' is using its current image" % name,
+                  log.data[logging.WARNING][0])
+    self.assertTrue(curryrt.icurry_is_interpreted(second.f.info))
+    self.assertTrue(curryrt.icurry_is_interpreted(second.g.info))
     self.assertEqual(self.py(second.main), 8)
 
   def test_import_after_reset_takes_the_object(self):

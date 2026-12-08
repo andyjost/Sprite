@@ -71,7 +71,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
      contextlib.ExitStack() as patches, contextlib.ExitStack() as hot_tier:
   if tier == 'hot':
     # Finish publication before restoring patches or removing the products.
-    hot_tier.callback(curry.wait)
+    def finish_hot():
+      curry.wait()
+      llvmjit._stop_hot_tier()
+      stats = llvmjit.statistics()
+      assert stats['errors'] == 0, stats['last_error']
+    hot_tier.callback(finish_hot)
   root = Path(directory)
   os.environ['SPRITE_JIT_CACHE'] = str(root / 'private')
   deptext, body = source(0)
@@ -146,6 +151,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     assert llvmjit.statistics()['functions'] == before, 'cache hit compiled'
   if peer:
     check(other, other_dep, other_module, 0)
+  if inject_late_error:
+    import threading
+    attempted = threading.Event()
+    def broken(batch, name, *args, **kwds):
+      if name == 'Late374.late':
+        attempted.set()
+        raise RuntimeError('late batch sentinel #374')
+      return emit(batch, name, *args, **kwds)
+    patches.enter_context(mock.patch.object(llvmjit._Batch, 'emit', broken))
+    write(root / 'Late374.curry',
+        'module Late374 where\nlate :: Bool -> Bool\nlate x = x\n')
+    late = curry.import_('Late374')
+    for i in range(4):
+      assert curry.eval(late.late(True)).one() is True
+    assert attempted.wait(60), 'late batch did not attempt emission'
 print('ok')
 '''
 
@@ -157,15 +177,19 @@ class TestIssue368(cytest.TestCase):
     if not llvmjit.available():
       raise unittest.SkipTest('the JIT is unavailable in this installation')
 
-  def scenario(self, case, mode='new', tier='eager', wait_each=True, peer=False):
+  def scenario(self, case, mode='new', tier='eager', wait_each=True, peer=False, inject_late_error=False):
     env = dict(os.environ)
     env.pop('SPRITE_INTERPRETER_FLAGS', None)
-    code = ('import sys\ncase, mode, tier, wait_each, peer = %r\n' %
-            ((case, mode, tier, wait_each, peer),)) + SCENARIO
+    code = ('import sys\ncase, mode, tier, wait_each, peer, inject_late_error = %r\n' %
+            ((case, mode, tier, wait_each, peer, inject_late_error),)) + SCENARIO
     result = subprocess.run([sys.executable, '-c', code], env=env,
         capture_output=True, text=True, timeout=300)
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     self.assertEqual(result.stdout.splitlines()[-1:], ['ok'])
+
+  def test_late_hot_batch_error_is_reported(self):
+    with self.assertRaisesRegex(AssertionError, 'late batch sentinel #374'):
+      self.scenario('unchanged', tier='hot', inject_late_error=True)
 
   def test_constructor_order(self):
     for mode in ('new', 'all'):

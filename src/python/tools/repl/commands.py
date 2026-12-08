@@ -24,25 +24,16 @@ def load(repl, arg):
   Loads the module that the file name or module name ``arg`` names, as
   :load does.  Sets ``repl.module`` and ``repl.loaded``.
   '''
-  if (curry.flags['interpret'] == 'off' and repl.module is None
-      and repl.reload_pending):
-    # Keep the existing recovery for a reset that left no usable session.
-    selection, _ = _program_selection('Prelude')
-    repl.set_flags(_loading=selection)
-    repl.reload_pending = repl.loaded is not None
   selection, target = _program_selection(arg)
   restart = repl.session_populated
   repl.session_populated = True
-  if curry.flags['interpret'] == 'off':
-    module = curry.import_(selection)
-  else:
-    repl.loaded = arg
-    repl.loaded_target = target
-    repl.loaded_name = None
-    repl.loaded_source = None
-    repl.added_names = []
-    repl.set_flags(_loading=selection, _restart=restart)
-    module = repl.module
+  repl.loaded = arg
+  repl.loaded_target = target
+  repl.loaded_name = None
+  repl.loaded_source = None
+  repl.added_names = []
+  repl.set_flags(_loading=selection, _restart=restart)
+  module = repl.module
   repl.module = module
   repl.loaded_target = target
   repl.added = []
@@ -83,9 +74,6 @@ def cmdReload(repl):
     raise ValueError("':reload' takes no arguments")
   if repl.loaded is None or (repl.loaded_name == 'Prelude' and not repl.added_names):
     raise curry.exceptions.LoadError('No program loaded')
-  if curry.flags['interpret'] == 'off':
-    raise curry.exceptions.LoadError(
-        "cannot reload under interpret:off; use :set interpret new")
   repl.set_flags()
 
 

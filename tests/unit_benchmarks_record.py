@@ -649,15 +649,21 @@ class TestPerformanceRecord(unittest.TestCase):
 
   def test_runtime_registry_includes_tiered_object(self):
     from benchmarks import aot
-    import json, sys
+    import hashlib, json, sys
     runtime = types.SimpleNamespace(Module=types.SimpleNamespace(
         getall=lambda: {'Adopted': object()}),
         SharedCurryModule=types.SimpleNamespace(find_sofilename=lambda name: 'object.so'))
     with tempfile.TemporaryDirectory() as directory:
       report = os.path.join(directory, 'probe.json')
+      product = os.path.join(directory, 'object.so')
+      with open(product, 'wb') as stream:
+        stream.write(b'current')
+      runtime.SharedCurryModule.find_sofilename = lambda name: product
+      runtime.object_mappings = lambda: [dict(state='bound', handle=1,
+          load_path=product, sha256=hashlib.sha256(b'current').hexdigest())]
       with mock.patch.dict(sys.modules, {'curry.backends.cxx.curryrtbindings': runtime}), \
            mock.patch.object(aot, 'identity', return_value=[1, 2, 3, 4]), \
-           mock.patch.object(aot, 'mapped_identity', return_value=True), \
+           mock.patch.object(aot.sys, 'platform', 'darwin'), \
            mock.patch.object(aot, 'object_budget', return_value=0):
         aot.write_report(report)
       with open(report) as stream:
@@ -687,15 +693,21 @@ class TestPerformanceRecord(unittest.TestCase):
 
   def test_probe_refuses_replaced_mapped_generation(self):
     from benchmarks import aot
-    import json, sys
+    import hashlib, json, sys
     runtime = types.SimpleNamespace(Module=types.SimpleNamespace(
         getall=lambda: {'Example': object()}),
         SharedCurryModule=types.SimpleNamespace(find_sofilename=lambda name: 'object.so'))
     with tempfile.TemporaryDirectory() as directory:
       report = os.path.join(directory, 'probe.json')
+      product = os.path.join(directory, 'object.so')
+      with open(product, 'wb') as stream:
+        stream.write(b'replaced')
+      runtime.SharedCurryModule.find_sofilename = lambda name: product
+      runtime.object_mappings = lambda: [dict(state='bound', handle=1,
+          load_path=product, sha256=hashlib.sha256(b'current').hexdigest())]
       with mock.patch.dict(sys.modules, {'curry.backends.cxx.curryrtbindings': runtime}), \
            mock.patch.object(aot, 'identity', return_value=[1, 2, 3, 4]), \
-           mock.patch.object(aot, 'mapped_identity', return_value=False), \
+           mock.patch.object(aot.sys, 'platform', 'darwin'), \
            mock.patch.object(aot, 'object_budget', return_value=4):
         aot.write_report(report)
       with open(report) as stream:

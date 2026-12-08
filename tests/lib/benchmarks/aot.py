@@ -150,22 +150,26 @@ def binding_changes(before):
 def mapped_identity(path, generation):
   # Linux exposes the identity of the mapped file even after replacement.
   if sys.platform.startswith('linux') and generation is not None:
-    with open('/proc/self/maps') as stream:
-      for line in stream:
-        fields = line.split()
-        major, minor = (int(x, 16) for x in fields[3].split(':'))
-        if (os.makedev(major, minor), int(fields[4])) == tuple(generation[:2]):
-          return True
-    return False
-  # Without mapped-file identities, certify ordinary loader objects only
-  # when their saved load-time digest still matches the current file.
+    try:
+      with open('/proc/self/maps') as stream:
+        for line in stream:
+          fields = line.split()
+          major, minor = (int(x, 16) for x in fields[3].split(':'))
+          if (os.makedev(major, minor), int(fields[4])) == tuple(generation[:2]):
+            return True
+      return False
+    except OSError:
+      pass
+  # The native record covers ordinary and tier loads. Its first digest
+  # describes the mapped generation, even when the path has been replaced.
   import hashlib
-  loader = sys.modules.get('curry.backends.cxx.loader')
-  for loaded, digest in (loader._objects.values() if loader else []):
-    if loaded == path:
+  runtime = sys.modules.get('curry.backends.cxx.curryrtbindings')
+  for entry in runtime.object_mappings() if runtime is not None else ():
+    if (entry['state'] == 'bound' and entry['handle'] and entry['sha256']
+        and canonical_path(entry['load_path']) == canonical_path(path)):
       try:
         with open(path, 'rb') as stream:
-          return hashlib.sha256(stream.read()).hexdigest() == digest
+          return hashlib.sha256(stream.read()).hexdigest() == entry['sha256']
       except OSError:
         return False
   return False

@@ -162,6 +162,14 @@ with tempfile.TemporaryDirectory() as directory:
       native_metadata(observe)()
     curry.reset(interpret='off', jit='off')
     dep_source.write_text('module Dep323 where\ndata Color = Blue | Red\n', encoding='ascii')
+    try:
+      curry.import_(dep_source)
+    except curry.LoadError as error:
+      assert "module 'Dep323'" in str(error) and 'Start a new process' in str(error)
+      measured['strict_refusal'] = True
+    else:
+      raise AssertionError('changed compiled dependency was accepted')
+    curry.reset(interpret='all', jit='off')
     curry.import_(dep_source)
     assert interp._session is not old_session
     changed.set()
@@ -188,6 +196,7 @@ class TestPrivateBootstrap(cytest.TestCase):
   def setUp(self):
     phase = 'before_raw' if self._testMethodName.endswith('before_raw_bootstrap') else 'after_raw'
     self.state = self.check_bootstrap(phase)
+    self.assertTrue(self.state.get('strict_refusal'), self.state)
     self.assertTrue(self.state.get('raw_materialized') or
         self.state.get('error', '').startswith('StaleError:'), self.state)
 
