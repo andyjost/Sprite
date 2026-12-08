@@ -7,21 +7,16 @@
 #include <limits>
 #include <memory>
 #include <ctime>
-#include <mutex>
-#include <unordered_map>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <process.h>
-#include <psapi.h>
 #include <malloc.h>
 #include <cstring>
 #else
-#if defined(__APPLE__)
-#include <mach-o/dyld.h>
-#else
+#if !defined(__APPLE__)
 #include <link.h>
 #endif
 #include <pthread.h>
@@ -29,6 +24,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <cstdint>
 #include <cstdlib>
 #endif
@@ -379,108 +375,6 @@ namespace curryrt { namespace platform {
 
 #endif
 
-#if defined(__APPLE__)
-  namespace
-  {
-    struct DyldImages
-    {
-      std::mutex mutex;
-      std::unordered_map<mach_header const *, MappedImage> paths;
-      uint64_t next_generation=0;
-    };
-    DyldImages & dyld_images() { static auto * images=new DyldImages; return *images; }
-    void dyld_added(mach_header const * header, intptr_t)
-    {
-      auto path=path_of_object_holding(header);
-      auto & images=dyld_images();
-      std::lock_guard<std::mutex> lock(images.mutex);
-      images.paths[header]={std::move(path), reinterpret_cast<uintptr_t>(header), ++images.next_generation};
-    }
-    void dyld_removed(mach_header const * header, intptr_t)
-    {
-      auto & images=dyld_images();
-      std::lock_guard<std::mutex> lock(images.mutex);
-      images.paths.erase(header);
-    }
-  }
-#endif
-
-#if defined(_WIN32)
-  namespace
-  {
-    std::atomic<uint64_t> image_unloads{0};
-    void CALLBACK image_notification(ULONG reason, void const *, void *)
-    {
-      if(reason==2) ++image_unloads;
-    }
-  }
-#endif
-
-  std::vector<MappedImage> image_inventory(std::string * error)
-  {
-    if(error) error->clear();
-    std::vector<MappedImage> paths;
-#if defined(_WIN32)
-    // The notification does no loader work and takes no runtime lock.
-    static bool notifications=[] {
-      using Register = LONG (WINAPI *)(ULONG, decltype(&image_notification), void *, void **);
-      auto reg=reinterpret_cast<Register>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "LdrRegisterDllNotification"));
-      static void * cookie=nullptr;
-      return reg && reg(0,&image_notification,nullptr,&cookie)>=0;
-    }();
-    // Without notifications, invalidate the cache each time conservatively.
-    static uint64_t fallback_generation=0;
-    auto generation=notifications ? image_unloads.load() : ++fallback_generation;
-    std::vector<HMODULE> modules(128);
-    DWORD needed = 0;
-    for(;;)
-    {
-      if(!K32EnumProcessModules(GetCurrentProcess(), modules.data(),
-          static_cast<DWORD>(modules.size()*sizeof(HMODULE)), &needed))
-      {
-        if(error) *error="K32EnumProcessModules: " + last_error_text();
-        return {}; // Report unavailable inventory, never invent a load refusal.
-      }
-      if(needed <= modules.size()*sizeof(HMODULE)) break;
-      modules.resize(needed/sizeof(HMODULE));
-    }
-    for(size_t i=0; i<needed/sizeof(HMODULE); ++i)
-      paths.push_back({path_of_object_holding(modules[i]), reinterpret_cast<uintptr_t>(modules[i]), generation});
-#elif defined(__APPLE__)
-    // Iterating _dyld_image_count is not thread safe. Registration visits
-    // existing images and callbacks maintain that same list under dyld.
-    static bool registered=[] {
-      // A foreign load callback can own this mutex without the runtime heap.
-      // Fork takes it on the surviving thread and releases it in both images.
-      at_fork([] { dyld_images().mutex.lock(); },
-              [] { dyld_images().mutex.unlock(); },
-              [] { dyld_images().mutex.unlock(); });
-      _dyld_register_func_for_remove_image(dyld_removed);
-      _dyld_register_func_for_add_image(dyld_added);
-      return true;
-    }();
-    (void) registered;
-    auto & images=dyld_images();
-    std::lock_guard<std::mutex> lock(images.mutex);
-    for(auto const & image: images.paths) paths.push_back(image.second);
-#else
-    dl_iterate_phdr([](dl_phdr_info * info, size_t, void * data) {
-      if(info->dlpi_name && *info->dlpi_name)
-        static_cast<std::vector<MappedImage> *>(data)->push_back(
-            {info->dlpi_name, static_cast<uintptr_t>(info->dlpi_addr), info->dlpi_subs});
-      return 0;
-    }, &paths);
-#endif
-    return paths;
-  }
-
-  std::vector<std::string> mapped_images(std::string * error)
-  {
-    std::vector<std::string> paths;
-    for(auto const & image: image_inventory(error)) paths.push_back(image.path);
-    return paths;
-  }
-
   std::string loaded_path(void * handle)
   {
 #if defined(_WIN32)
@@ -491,15 +385,49 @@ namespace curryrt { namespace platform {
       return image->l_name;
     return {};
 #else
-    for(auto const & path: mapped_images())
-      if(auto retained=retain_loaded(path))
-      {
-        bool same=retained==handle;
-        unload(retained,nullptr);
-        if(same) return path;
-      }
-    return {};
+    // This is a query for a requested Curry object, not an image inventory.
+    auto record=symbol(handle,"_bom_");
+    return record ? path_of_object_holding(record) : std::string();
 #endif
+  }
+
+  FileIdentity file_identity(intptr_t descriptor)
+  {
+    FileIdentity id;
+#if defined(_WIN32)
+    auto handle=reinterpret_cast<HANDLE>(descriptor);
+    FILE_ID_INFO fileid;
+    BY_HANDLE_FILE_INFORMATION info;
+    if(GetFileInformationByHandle(handle,&info))
+    {
+      id.device=info.dwVolumeSerialNumber;
+      id.inode=(uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+      if(GetFileInformationByHandleEx(handle,FileIdInfo,&fileid,sizeof(fileid)))
+      {
+        id.extended=true;
+        id.device=fileid.VolumeSerialNumber;
+        std::memcpy(&id.inode,fileid.FileId.Identifier,8);
+        std::memcpy(&id.high,fileid.FileId.Identifier+8,8);
+      }
+      id.size=(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
+      id.mtime=(((uint64_t(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime)
+                -116444736000000000ULL)*100;
+      id.valid=true;
+    }
+#else
+    struct stat info;
+    if(fstat(static_cast<int>(descriptor),&info)==0)
+    {
+      id.device=info.st_dev; id.inode=info.st_ino; id.size=info.st_size;
+#if defined(__APPLE__)
+      id.mtime=uint64_t(info.st_mtimespec.tv_sec)*1000000000+info.st_mtimespec.tv_nsec;
+#else
+      id.mtime=uint64_t(info.st_mtim.tv_sec)*1000000000+info.st_mtim.tv_nsec;
+#endif
+      id.valid=true;
+    }
+#endif
+    return id;
   }
 
   bool windows_publication()

@@ -179,6 +179,7 @@ class _State(object):
     self.pending = {}    # (registry identity, module name) -> the object of a compile not applied
     self.modules = {}    # (registry identity, module name) -> a weak reference to its module object
     self.records = {}    # (registry identity, module name) -> _Record
+    self.refusals = {}
     self.warned = set()  # the keys of the messages logged once
     self.counter = itertools.count()
 
@@ -226,6 +227,7 @@ def warn_mapped_name(name, error, interp=None):
   if interp is None:
     from ... import _interpreter_
     interp = _interpreter_
+  _state.refusals[(interp._session, name)] = error
   reason = ('the first load of its compiled object in this process failed. '
             'Start a new process to use the compiled object.'
             if 'first load of its compiled object failed' in error else
@@ -233,6 +235,20 @@ def warn_mapped_name(name, error, interp=None):
             'Start a new process to use the current compiled object.')
   _warn_once(('mapped', interp._session, name),
       "Module '%s' is using its current image because %s", name, reason)
+
+def refused_module(error):
+  prefix = "Cannot load compiled object for module '"
+  return error[len(prefix):].split("':", 1)[0] if error.startswith(prefix) else None
+
+
+def import_refusal(interp, name):
+  return _state.refusals.get((interp._session, name), '')
+
+
+def notice_import(name, dependency, error):
+  logger.info('module %s: its import %s runs without a compiled object%s',
+      name, dependency, ' (' + error + ')' if error else '')
+
 
 def _environment(interp, currypath=None):
   '''
@@ -607,17 +623,6 @@ def submit(interp, moduleobj, currypath, hot=False):
         'in the background, its object comes with the installation', name
       )
     return False
-  native = curryrt._curryrtbindings
-  if native._mapping_taken(name):
-    try:
-      native._mapping_require(name, '')
-    except Exception as error:
-      if not native._is_mapping_refusal(error):
-        raise
-      if interp.flags['interpret'] == 'off':
-        raise
-      warn_mapped_name(name, str(error), interp)
-      return False
   M = h.backend_handle
   steps = []
   for ifun in imodule.functions.values():
@@ -703,6 +708,41 @@ def submit(interp, moduleobj, currypath, hot=False):
       objectfile = _filenames.replacesuffix(
           _filenames.icurryfilename(dep_source), config.module_object_suffix())
     imports.append((depname, objectfile, icyfile, digest, publish))
+  from .toolchain import Cpp2So
+  import hashlib
+  compiler_step = Cpp2So(interp)
+  abi = compiler_step.digest()
+  settings = sorted(value for value in envp if not value.startswith((
+      'CURRYPATH=', '_SPRITE_LOADER_INPUTS=', '_SPRITE_BACKGROUND_MODULE=')))
+  # The job's snapshot supplies the source, ICurry, image, transitive source
+  # closure, code-generator facts and interface fingerprints of each object.
+  with _findcurry.resolving(interp):
+    for module_name, objectfile in [(name, sofile)] + [(i[0], i[1]) for i in imports]:
+      snapshot = _filenames.curryfilename(objectfile)
+      icy = _filenames.icurryfilename(snapshot)
+      try:
+        key = compiler_step.product_key(snapshot, currypath)
+        with open(icy, 'rb') as stream:
+          icy_digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+      except (OSError, ValueError):
+        continue
+      if key is not None and abi is not None:
+        recipe = hashlib.sha256(json.dumps([key, icy_digest, abi, settings],
+            sort_keys=True).encode('utf-8')).hexdigest()
+        envp.append('_SPRITE_RECIPE_' + module_name + '=' +
+                    recipe + ':' + icy_digest + ':' + abi)
+  native = curryrt._curryrtbindings
+  if native._mapping_taken(name):
+    prefix = '_SPRITE_RECIPE_' + name + '='
+    recipe = next((value[len(prefix):].split(':')[0] for value in envp
+                   if value.startswith(prefix)), '')
+    try:
+      native._mapping_require_recipe(name, '', recipe)
+    except Exception as error:
+      if not native._is_mapping_refusal(error) or interp.flags['interpret'] == 'off':
+        raise
+      warn_mapped_name(name, str(error), interp)
+      return False
   dispatch(
       interp._its, name, argv, envp, logfile, sofile, record.publish or '', steps
     , record.icyfile, record.digest, imports, expected
@@ -802,7 +842,12 @@ def poll(interp=None):
       logger.info('module %s: background compile not applied (%s)', name, result['error'])
       owner = record.module() if record is not None else None
       target = getattr(owner, '.interp', interp)
-      if target is not None:
+      dependency = refused_module(result['error'])
+      if dependency != name:
+        if record is not None:
+          record.dependency_mismatch = True
+        notice_import(name, dependency, result['error'])
+      elif target is not None:
         warn_mapped_name(name, result['error'], target)
     elif result['error'] == curryrt.TIERED_EDITED:
       logger.info('module %s: background compile not applied (%s)', name, result['error'])

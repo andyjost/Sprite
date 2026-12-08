@@ -1101,7 +1101,7 @@ class Cpp2So(object):
         if tiered.mapping_declined(self.interp, modulename):
           name, _ = loader._dynamic_names(sofile)
           if name is not None:
-            tiered.warn_mapped_name(name, '', self.interp)
+            tiered.notice_import(name, modulename, tiered.import_refusal(self.interp, modulename))
         _productlock.log(logger, logging.DEBUG,
             'The object %r is not loaded: its import %s has no object'
           , sofile, modulename

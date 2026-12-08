@@ -43,6 +43,7 @@ def copy_product(path, obj, destination):
 
 logs = Notices()
 logging.getLogger('curry').addHandler(logs)
+logging.getLogger('curry').setLevel(logging.INFO)
 warnings.simplefilter('ignore', curry.CurryWarning)
 
 def revisions(name):
@@ -71,6 +72,218 @@ class TestOneObject(cytest.TestCase):
           240, address_space=2_000_000_000)
       print(result.stdout, end='')
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+  def test_stated_name_is_checked_before_open(self):
+    self.scenario(r'''
+name = 'OwnName'
+obj = build(source(name))
+curry.reset(interpret='new', jit='off')
+curry.import_('Prelude')
+first = rt.SharedCurryModule(obj, name=name)
+before = rt.object_mappings()
+other = copy_product(root / (name + '.curry'), obj, root / 'copy')
+try:
+    rt.SharedCurryModule(str(other), name='IncorrectName')
+    assert False
+except curry.LoadError as error:
+    assert name in str(error) and 'IncorrectName' in str(error), error
+assert not mapped(str(other))
+assert rt.object_mappings() == before
+assert rt.SharedCurryModule(obj, name=name).bom.fullname == name
+''')
+
+  def test_native_first_tables_refuse_adoption(self):
+    self.scenario(r'''
+name = 'NativeFirstTables'
+obj = build(source(name))
+curry.reset(interpret='new', jit='off')
+curry.import_('Prelude')
+# Reach the raw import path with no runtime owner for the dependency.
+state = curry._interpreter_._its
+consumer = 'NativeFirstConsumer'
+keep = rt.Module.find_or_create(state, consumer)
+target = handmade(consumer, RECORD % ('bom::VERSION', '"' + consumer + '"', ''))
+rt.tiered_submit(state, consumer, [sys.executable, '-c', 'pass'],
+    [key + '=' + value for key, value in os.environ.items()], str(root / 'native-first.log'),
+    target, steps=[], imports=[(name, obj, '', '', '')])
+assert rt.tiered_wait(120)
+rt.tiered_poll()
+result = rt.tiered_results()[-1]
+assert result['ok'] and name in result['mapped'], result
+# Native-first binding still has no module owner; its own tables are static.
+lib = rt.SharedCurryModule(obj, name=name)
+curry.reset(interpret='all', jit='off', inline_budget=0)
+module = curry.import_(root / (name + '.curry'))
+owner = getHandle(module).backend_handle
+before = owner.get_infotable('answer').step
+result = rt.tiered_adopt(curry._interpreter_._its, name, obj,
+                        tiered.prepare_adoption(curry._interpreter_, name))
+assert not result['ok'], result
+assert 'Start a new process' in result['error'], result
+assert owner.get_infotable('answer').step == before
+assert owner.shlib is None
+assert curry.eval(module.answer).one() == 7
+''')
+
+  def test_fault_context_rejects_reentry_and_foreign_exit(self):
+    self.scenario(r'''
+value = native._MappingFault('unused')
+value.__enter__()
+try:
+    value.__enter__()
+    assert False, 'active reentry accepted'
+except RuntimeError:
+    pass
+errors = []
+def leave():
+    try:
+        value.__exit__(None, None, None)
+    except RuntimeError as error:
+        errors.append(str(error))
+thread = threading.Thread(target=leave)
+thread.start(); thread.join(30)
+assert not thread.is_alive() and errors, errors
+value.__exit__(None, None, None)
+''')
+
+  def test_fault_context_rejects_foreign_exit(self):
+    self.scenario(r'''
+value = native._MappingFault('unused')
+value.__enter__()
+errors = []
+def leave():
+    try:
+        value.__exit__(None, None, None)
+    except RuntimeError as error:
+        errors.append(str(error))
+thread = threading.Thread(target=leave)
+thread.start(); thread.join(30)
+assert not thread.is_alive() and errors, errors
+value.__exit__(None, None, None)
+''')
+
+  def test_unattached_reservation_unwinds(self):
+    self.scenario(r'''
+name = 'ReservationUnwind'
+obj = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
+with native._MappingFault('loader error'):
+    try:
+        rt.SharedCurryModule(obj, name=name)
+        assert False, 'fault did not fire'
+    except curry.LoadError as error:
+        assert 'loader error' in str(error), error
+assert not rt.object_mappings(name)
+assert not mapped(obj)
+assert rt.SharedCurryModule(obj, name=name).bom.fullname == name
+''')
+
+  def test_later_adoption_failure_keeps_bound_entry(self):
+    self.scenario(r'''
+name = 'BoundAdoptionAgain'
+owner = rt.Module.find_or_create(curry._interpreter_._its, name)
+obj = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
+def adopt():
+    return rt.tiered_adopt(curry._interpreter_._its, name, obj, [])
+assert adopt()['ok']
+before = rt.object_mappings(name)
+with native._MappingFault('adoption steps'):
+    result = adopt()
+assert not result['ok'] and 'adoption steps' in result['error'], result
+assert rt.object_mappings(name) == before
+assert adopt()['ok']
+''')
+
+  def test_partial_import_success_survives_refusal(self):
+    self.scenario(r'''
+state = curry._interpreter_._its
+name = 'PartialConsumer'
+owner = rt.Module.find_or_create(state, name)
+target = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
+a = handmade('PartialA', RECORD % ('bom::VERSION', '"PartialA"', ''))
+b = handmade('PartialB', RECORD % ('bom::VERSION', '"PartialB"', ''))
+rt.SharedCurryModule(b, name='PartialB')
+changed = handmade('PartialChanged', RECORD % ('bom::VERSION', '"PartialB"', '') + '\nint other = 1;')
+rt.tiered_submit(state, name, [sys.executable, '-c', 'pass'],
+    [key + '=' + value for key, value in os.environ.items()], str(root / 'partial.log'),
+    target, steps=[], imports=[('PartialA', a, '', '', ''), ('PartialB', changed, '', '', '')])
+assert rt.tiered_wait(120)
+rt.tiered_poll()
+result = rt.tiered_results()[-1]
+assert not result['ok'] and 'PartialB' in result['error'], result
+assert result['mapped'] == ['PartialA'], result
+assert not mapped(target)
+''')
+
+  def test_tier_same_recipe_dependency_first(self):
+    self.recipe_scenario(False)
+
+  def test_tier_same_recipe_consumer_first(self):
+    self.recipe_scenario(True)
+
+  def test_tier_different_budget_is_not_same(self):
+    self.recipe_scenario(False, different_budget=True)
+
+  def test_tier_edited_dependency_has_only_import_notice(self):
+    self.recipe_scenario(False, edited=True)
+
+  def recipe_scenario(self, consumer_first, different_budget=False, edited=False):
+    self.scenario('consumer_first, different_budget, edited = %r\n' % ((consumer_first, different_budget, edited),) + r'''
+(root/'RecipeDep.curry').write_text('module RecipeDep where\nf :: Int -> Int\nf x = x + 1\n')
+(root/'RecipeUser.curry').write_text('module RecipeUser where\nimport RecipeDep\ng :: Int -> Int\ng x = f x + 10\n')
+curry.reset(interpret='new', jit='hot', jit_backend='cxx', inline_budget=0)
+curry.path.insert(0, directory)
+jobs = {}
+original = rt.cxx_arm
+def capture(state, name, *args):
+    if name in ('RecipeDep', 'RecipeUser'):
+        jobs[name] = (state, name, *args)
+    else:
+        original(state, name, *args)
+rt.cxx_arm = capture
+module = curry.import_('RecipeUser')
+assert set(jobs) == {'RecipeDep', 'RecipeUser'}, jobs
+order = ['RecipeUser', 'RecipeDep'] if consumer_first else ['RecipeDep', 'RecipeUser']
+if different_budget or edited:
+    rt.tiered_submit(*jobs['RecipeDep'])
+    assert tiered.wait(120, interp=curry._interpreter_)
+    # A new interpreter captures a different recipe for its import.
+    if edited:
+        (root/'RecipeDep.curry').write_text('module RecipeDep where\nf :: Int -> Int\nf x = x + 2\n')
+        build(root/'RecipeDep.curry')
+    # Keep the unchanged Prelude on its original compiled owner; the
+    # changed recipe under test belongs to RecipeDep, not to Prelude.
+    curry.reset(interpret='new', jit='hot', jit_backend='cxx',
+                inline_budget=1 if different_budget else 0)
+    curry.path.insert(0, directory)
+    module = curry.import_('RecipeUser')
+    assert 'RecipeUser' in jobs
+    prefix = '_SPRITE_RECIPE_RecipeDep='
+    request_recipe = next(value[len(prefix):].split(':', 1)[0]
+                          for value in jobs['RecipeUser'][3] if value.startswith(prefix))
+    first_recipe = rt.object_mappings('RecipeDep')[0]['recipe']
+    assert first_recipe and request_recipe and first_recipe != request_recipe
+    refused('RecipeDep', lambda: native._mapping_require_recipe(
+        'RecipeDep', '', request_recipe))
+    rt.tiered_submit(*jobs['RecipeUser'])
+    assert tiered.wait(120, interp=curry._interpreter_)
+    assert getHandle(module).sofilename is None
+    assert curry.eval(module.g(1)).one() == (13 if edited else 12)
+    assert not any(notice('RecipeUser') == m for m in logs.messages), logs.messages
+    assert any('its import RecipeDep runs without a compiled object' in m and
+               'Start a new process' in m for m in logs.messages), logs.messages
+    assert len(rt.object_mappings('RecipeDep')) == 1
+    assert not rt.object_mappings('RecipeUser')
+    sys.exit(0)
+for name in order:
+    rt.tiered_submit(*jobs[name])
+    assert tiered.wait(120, interp=curry._interpreter_)
+assert getHandle(module).sofilename is not None
+assert getHandle(curry.import_('RecipeDep')).sofilename is not None
+assert tiered.status()['failed_modules'] == 0, tiered.status()
+assert curry.eval(module.g(1)).one() == 12
+assert all(len(rt.object_mappings(name)) == 1 for name in order)
+assert not any('current image because' in message for message in logs.messages), logs.messages
+''')
 
   def test_same_bytes_at_another_path_and_interpreter(self):
     self.scenario(r'''
@@ -127,9 +340,11 @@ assert not mapped(consumer_object)
 assert rt.object_mappings(dep) == [row]
 assert not rt.object_mappings('OneConsumer')
 assert logs.messages.count(notice(dep)) == 1, logs.messages
-assert logs.messages.count(notice('OneConsumer')) == 1, logs.messages
+assert logs.messages.count(notice('OneConsumer')) == 0, logs.messages
+assert any('its import OneConsumerDep runs without a compiled object' in m and refusal(dep) in m for m in logs.messages), logs.messages
 assert curry.import_(consumer) is module
-assert logs.messages.count(notice('OneConsumer')) == 1, logs.messages
+assert logs.messages.count(notice('OneConsumer')) == 0, logs.messages
+assert any('its import OneConsumerDep runs without a compiled object' in m and refusal(dep) in m for m in logs.messages), logs.messages
 ''')
 
   def test_strict_and_explicit_conflicts_preserve_first_reader(self):
@@ -166,6 +381,36 @@ assert curry.eval(module.answer).one() == 7
 assert rt.object_mappings(name) == [row]
 ''')
 
+  def test_digest_descriptor_stays_open_through_native_call(self):
+    self.scenario(r'''
+from curry.backends.cxx import loader
+name = 'PinnedDescriptor'
+obj = build(source(name))
+curry.reset(interpret='new', jit='off')
+real_digest = hashlib.file_digest
+seen = []
+def remember(stream, algorithm):
+    seen.append(stream)
+    return real_digest(stream, algorithm)
+# The old evidence context was entered after the stream was closed.
+if hasattr(native, '_load_object'):
+    original = native._load_object
+    def check(*args):
+        assert seen and not seen[-1].closed, 'digest descriptor closed before native open'
+        return original(*args)
+    patch = mock.patch.object(native, '_load_object', side_effect=check)
+else:
+    original = native._ObjectEvidence
+    def check(*args):
+        assert seen and not seen[-1].closed, 'digest descriptor closed before native open'
+        return original(*args)
+    patch = mock.patch.object(native, '_ObjectEvidence', side_effect=check)
+with mock.patch.object(hashlib, 'file_digest', side_effect=remember), patch:
+    module = curry.import_(root / (name + '.curry'))
+assert seen and all(stream.closed for stream in seen)
+assert curry.eval(module.answer).one() == 7
+''')
+
   def test_digest_handover_checks_file_identity(self):
     self.scenario(r'''
 for accepted in (True, False):
@@ -174,11 +419,14 @@ for accepted in (True, False):
     data = pathlib.Path(path).read_bytes()
     other = root / 'other-evidence'
     other.write_bytes(b'another file')
-    identity = os.stat(path if accepted else other)
     digest = hashlib.sha256(data if accepted else other.read_bytes()).hexdigest()
-    with native._ObjectEvidence(digest, identity.st_dev, identity.st_ino,
-                                 identity.st_size, identity.st_mtime_ns):
-        owner = rt.SharedCurryModule(path, name=name)
+    with open(path if accepted else other, 'rb') as stream:
+        descriptor = stream.fileno()
+        if os.name == 'nt':
+            import msvcrt
+            descriptor = msvcrt.get_osfhandle(descriptor)
+        owner = native._load_object(path, curry._interpreter_._its, name,
+                                    digest, descriptor, False, [])
     row = entry(name, path)
     assert row['digest_supplied'] is accepted, row
     if accepted:
@@ -326,6 +574,11 @@ script = ('import curry; curry.reset(interpret="off", jit="off"); '
           'module=curry.import_(%r); curry.save(module, %r, main=module.answer)' %
           (str(path), str(program)))
 subprocess.run([sys.executable, '-c', script], check=True, timeout=120)
-refused(name, lambda: runpy.run_path(str(program), run_name='__main__'))
+# A saved program resets from the environment. This fixture exercises its
+# compiled entry; interpret:all's earlier AOT refusal has separate coverage.
+flags = os.environ.get('SPRITE_INTERPRETER_FLAGS', '')
+with mock.patch.dict(os.environ, SPRITE_INTERPRETER_FLAGS=flags.replace(
+        'interpret:all', 'interpret:new')):
+    refused(name, lambda: runpy.run_path(str(program), run_name='__main__'))
 assert rt.object_mappings(name) == [row]
 ''')

@@ -291,18 +291,40 @@ namespace curryrt
       std::string const & loadpath, bool fresh, ModuleRegistry const & references,
       std::string const & name)
   {
-    HeapScope heap;
+    ForkWork work;
     _sofilename = sofilename;
     _recorded = true;
     _handle = mapping_open(sofilename, loadpath, name);
+    HeapScope heap;
+    auto prior=bound_objects.find(_handle);
+    bool preserve=prior!=bound_objects.end() && prior->second.info;
     try
     {
       init(fresh, references);
       mapping_bound(_handle);
     }
     catch(MappingRefusal const &) { throw; }
-    catch(std::exception const & e) { mapping_failed(_handle, e.what()); throw; }
-    catch(...) { mapping_failed(_handle, "unknown failure during binding or initialization"); throw; }
+    catch(std::exception const & e) { if(!preserve) mapping_failed(_handle, e.what()); throw; }
+    catch(...) { if(!preserve) mapping_failed(_handle, "unknown failure during binding or initialization"); throw; }
+  }
+
+  SharedCurryModule::SharedCurryModule(std::string const & filename, void * handle,
+      ModuleRegistry const & references, bool fresh) : SharedLib(), _info()
+  {
+    HeapScope heap;
+    _sofilename=filename; _handle=handle; _recorded=true;
+    mapping_check(handle);
+    auto prior=bound_objects.find(handle);
+    bool preserve=prior!=bound_objects.end() && prior->second.info;
+    try
+    {
+      init(fresh,references);
+      // A first tier adoption completes only after Module::adopt succeeds.
+      if(!fresh) mapping_bound(handle);
+    }
+    catch(MappingRefusal const &) { throw; }
+    catch(std::exception const & e) { if(!preserve) mapping_failed(handle,e.what()); throw; }
+    catch(...) { if(!preserve) mapping_failed(handle,"unknown failure during binding or initialization"); throw; }
   }
 
   // A mapped generation retains the slots chosen at its first load.
@@ -311,10 +333,10 @@ namespace curryrt
     auto & bound = bound_objects[this->handle()];
     if(auto existing = bound.info)
     {
+      this->_info = existing;
       if(fresh)
         if(auto requested=Module::find(references,existing->fullname))
-          if(bound.owner && bound.owner!=requested) mapping_conflict(existing->fullname);
-      this->_info = existing;
+          check_owner(requested.get());
       registry[existing->fullname] = existing;
       if(!fresh)
         if(auto owner = bound.owner)
@@ -372,8 +394,32 @@ namespace curryrt
   {
     mapping_check(handle());
     auto found=bound_objects.find(handle());
-    if(found!=bound_objects.end() && found->second.owner && found->second.owner.get()!=requested)
-      mapping_conflict(info()->fullname);
+    if(found==bound_objects.end()) return;
+    auto const & bound=found->second;
+    if(bound.owner)
+    {
+      if(bound.owner.get()!=requested) mapping_conflict(info()->fullname);
+      return;
+    }
+    // The decoded BOM retains the first table identities even when a
+    // native caller bound the static tables before any runtime owner.
+    for(auto const & def: bound.info->bom->types)
+    {
+      auto table=std::get<2>(def);
+      auto other=requested->get_type(table->name);
+      if(other && other!=table) mapping_conflict(info()->fullname);
+      for(size_t i=0;i<table->size;++i)
+      {
+        auto other=requested->get_infotable(table->ctors[i]->name);
+        if(other && other!=table->ctors[i]) mapping_conflict(info()->fullname);
+      }
+    }
+    for(auto const & def: bound.info->bom->functions)
+    {
+      auto table=std::get<2>(def);
+      auto other=requested->get_infotable(table->name);
+      if(other && other!=table) mapping_conflict(info()->fullname);
+    }
   }
 
   SharedCurryModuleInfo const * SharedCurryModule::info() const

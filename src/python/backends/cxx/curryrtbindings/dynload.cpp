@@ -5,9 +5,11 @@
 #include "curryrt/module.hpp"
 #include "curryrt/object_mapping.hpp"
 #include "curryrt/image.hpp"
+#include "curryrt/tiered.hpp"
 #include "curryrt/state/rts.hpp"
 #include "curryrt/platform.hpp"
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace py = pybind11;
@@ -59,47 +61,46 @@ namespace curryrt { namespace python
       out["failure"] = entry.failure;
       out["first"] = entry.first;
       out["handle"] = reinterpret_cast<uintptr_t>(entry.handle);
-      out["found_mapped"] = entry.found_mapped;
-      out["evidence_after_mapping"] = entry.evidence_after_mapping;
+      out["recipe"] = entry.recipe;
+      out["bytes_read"] = entry.bytes_read;
+      out["bytes_hashed"] = entry.bytes_hashed;
+      out["file_opens"] = entry.file_opens;
+      out["file_stats"] = entry.file_stats;
       out["read_seconds"] = entry.read_seconds;
       out["inspect_seconds"] = entry.inspect_seconds;
       out["loader_seconds"] = entry.loader_seconds;
       out["wait_seconds"] = entry.wait_seconds;
+      out["lock_seconds"] = entry.lock_seconds;
       out["digest_seconds"] = entry.digest_seconds;
-      out["inventory_seconds"] = entry.inventory_seconds;
       out["open_seconds"] = entry.open_seconds;
       return out;
     };
-    mod.def("_mapping_require", &mapping_require, curryrt::python::heap_access{});
+    mod.def("_mapping_counters", [mapping_dict]() { return mapping_dict(mapping_counters()); });
+    mod.def("_mapping_require", [](std::string const & name, std::string const & path) { mapping_require(name,path); }, curryrt::python::heap_access{});
+    mod.def("_mapping_require_recipe", &mapping_require, curryrt::python::heap_access{});
     mod.def("_mapping_taken", &mapping_taken, curryrt::python::heap_access{});
     mod.def("_mapping_conflict", &mapping_conflict, curryrt::python::heap_access{});
     mod.def("_mapping_is_refusal", &mapping_is_refusal, curryrt::python::heap_access{});
-    struct Evidence
-    {
-      ObjectMapping facts;
-      std::unique_ptr<MappingEvidence> scope;
-    };
-    py::class_<Evidence>(mod,"_ObjectEvidence")
-      .def(py::init([](std::string digest, uint64_t device, uint64_t inode,
-                       uint64_t size, uint64_t mtime) {
-        auto value=std::make_unique<Evidence>();
-        value->facts.sha256=std::move(digest); value->facts.identity=true;
-        value->facts.device=device; value->facts.inode=inode;
-        value->facts.size=size; value->facts.mtime_ns=mtime;
-        return value;
-      }))
-      .def("__enter__", [](Evidence & value) { value.scope=std::make_unique<MappingEvidence>(value.facts); })
-      .def("__exit__", [](Evidence & value, py::object, py::object, py::object) { value.scope.reset(); });
     struct Fault
     {
       std::string point;
+      std::mutex mutex;
       std::unique_ptr<MappingTestFault> scope;
     };
     py::class_<Fault>(mod,"_MappingFault")
-      .def(py::init([](std::string point) { return Fault{std::move(point),nullptr}; }))
-      .def("__enter__", [](Fault & value) { value.scope=std::make_unique<MappingTestFault>(value.point); })
-      .def("__exit__", [](Fault & value, py::object, py::object, py::object) { value.scope.reset(); });
-    mod.def("_mapping_inventory_error", &mapping_inventory_error, curryrt::python::heap_access{});
+      .def(py::init([](std::string point) {
+        auto fault=std::make_unique<Fault>(); fault->point=std::move(point); return fault;
+      }))
+      .def("__enter__", [](Fault & value) {
+        std::lock_guard<std::mutex> lock(value.mutex);
+        if(value.scope) throw std::runtime_error("mapping fault is already active");
+        value.scope=std::make_unique<MappingTestFault>(value.point);
+      })
+      .def("__exit__", [](Fault & value, py::object, py::object, py::object) {
+        std::lock_guard<std::mutex> lock(value.mutex);
+        if(value.scope) value.scope->check_thread();
+        value.scope.reset();
+      });
     mod.def("_mapping_rethrow_refusal", &mapping_rethrow_refusal, curryrt::python::heap_access{});
     mod.def("object_mappings", [mapping_dict](std::string const & name) {
       py::list out;
@@ -110,6 +111,39 @@ namespace curryrt { namespace python
         curryrt::python::heap_access{});
     mod.def("object_file_digest", [mapping_dict](std::string const & path) {
       return mapping_dict(object_file_digest(path));
+    }, curryrt::python::heap_access{});
+
+    mod.def("_load_object", [](std::string const & filename, InterpreterState & state,
+        std::string const & name, std::string const & digest, intptr_t descriptor,
+        bool adopt, py::sequence steps) -> std::shared_ptr<SharedCurryModule> {
+      if(!adopt)
+      {
+        // The ordinary route reuses the first owner after a reset.
+        auto raw=mapping_open(filename,filename,name,nullptr,digest,descriptor);
+        try
+        {
+          if(!name.empty())
+            state.modules.storage->modules[name]=Module::find_or_create(process_registry(),name);
+          return std::make_shared<SharedCurryModule>(filename,raw,state.modules,false);
+        }
+        catch(std::exception const & error) { mapping_failed(raw,error.what()); throw; }
+        catch(...) { mapping_failed(raw,"unknown failure during binding or initialization"); throw; }
+      }
+      TieredJob job;
+      job.registry=state.modules; job.module=name; job.sofile=filename;
+      for(auto item: steps)
+      {
+        auto step=py::cast<py::tuple>(item);
+        job.steps.push_back({step[0].cast<std::string>(),step[1].cast<std::string>(),
+                            step[2].cast<InfoTable const *>()});
+      }
+      auto result=tiered_adopt_evidence(std::move(job),true,digest,descriptor);
+      if(!result.ok)
+      {
+        mapping_rethrow_refusal(result.error);
+        throw DynloadError("cannot load " + py::repr(py::str(filename)).cast<std::string>() + ": " + result.error);
+      }
+      return Module::find(state.modules,name)->shlib();
     }, curryrt::python::heap_access{});
 
     // The registry entry shared by every library loaded under one module name.

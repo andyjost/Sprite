@@ -434,13 +434,14 @@ namespace curryrt
 
     void * open_object(
         std::string const & sofile, std::string & loadpath, std::string * error,
-        std::string const & name)
+        std::string const & name, std::string const & recipe="",
+        std::string const & digest="", intptr_t descriptor=-1)
     {
       loadpath=sofile;
       bool os_failed=false;
       try
       {
-        auto handle=mapping_open(sofile, loadpath, name, &os_failed);
+        auto handle=mapping_open(sofile, loadpath, name, &os_failed, digest, descriptor, recipe);
         return handle;
       }
       catch(MappingRefusal const &) { throw; }
@@ -609,13 +610,37 @@ namespace curryrt
     // (none is expected) gets its object mapped all the same, and the
     // handle stays open, so that the object stays mapped.  Returns false
     // with the error of ``result`` set.
-    bool map_import(ModuleRegistry const & registry, TieredJob::Import const & imp, TieredResult & result)
+    // Recipes arrive with the job's immutable snapshot. Accept one only
+    // after checking that snapshot's ICurry and the child's ABI receipt.
+    // No later lookup of an adjacent stamp identifies a mapped generation.
+    std::string recipe_for(TieredJob const & job, std::string const & name,
+                           std::string const & object)
     {
-      if(file_exists(imp.sofile)) mapping_require(imp.module, imp.sofile);
+      auto prefix="_SPRITE_RECIPE_"+name+"=";
+      for(auto const & value: job.envp)
+        if(value.compare(0,prefix.size(),prefix)==0)
+        {
+          auto data=value.substr(prefix.size());
+          if(data.size()<=130 || data[64]!=':' || data[129]!=':') return {};
+          auto icy=std::filesystem::u8path(object); icy.replace_extension(".icy");
+          if(object_file_digest(icy.u8string()).sha256!=data.substr(65,64)) return {};
+          std::ifstream stamp(std::filesystem::u8path(object+".abi"));
+          std::string abi; std::getline(stamp,abi);
+          if(abi!=data.substr(130)) return {};
+          return data.substr(0,64);
+        }
+      return {};
+    }
+
+    bool map_import(TieredJob const & job, TieredJob::Import const & imp, TieredResult & result)
+    {
+      auto const & registry=job.registry;
+      auto recipe=recipe_for(job,imp.module,imp.sofile);
+      if(file_exists(imp.sofile)) mapping_require(imp.module, imp.sofile,recipe);
       auto module = Module::find(registry, imp.module);
       if(module && module->shlib())
       {
-        mapping_check(module->shlib()->handle());
+        module->shlib()->check_owner(module.get());
         return true;
       }
       if(!file_exists(imp.sofile))
@@ -632,7 +657,7 @@ namespace curryrt
         );
       std::string loadpath;
       Publication publication(module);
-      void * raw = open_object(path, loadpath, &result.error, imp.module);
+      void * raw = open_object(path, loadpath, &result.error, imp.module,recipe);
       publication.mapped = raw != nullptr;
       if(!raw)
       {
@@ -644,7 +669,7 @@ namespace curryrt
       {
         if(module)
         {
-          auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, registry, imp.module);
+          auto shlib = std::make_shared<SharedCurryModule>(path,raw,registry,true);
           module->adopt(shlib, {});
         }
         mapping_bound(raw);
@@ -661,10 +686,10 @@ namespace curryrt
     }
 
     // Loads the object of a finished job and swaps the steps.
-    TieredResult apply(Finished & done, bool in_evaluation)
+    void apply(Finished & done, bool in_evaluation, TieredResult & result,
+               std::string const & digest="", intptr_t descriptor=-1)
     {
       TieredJob & job = done.job;
-      TieredResult result;
       result.registry_id = job.registry.storage->id;
       result.module = job.module;
       result.sofile = job.sofile;
@@ -674,13 +699,13 @@ namespace curryrt
       if(!done.error.empty())
       {
         result.error = done.error;
-        return result;
+        return;
       }
       auto module = Module::find(job.registry, job.module);
       if(!module)
       {
         result.error = "the module is no longer loaded";
-        return result;
+        return;
       }
       // The tables must be the ones the job was made for: the swap writes
       // the steps of the job into them.  A module made again with other
@@ -689,13 +714,13 @@ namespace curryrt
         if(module->get_infotable(step.name) != step.info)
         {
           result.error = "the tables of the module were replaced";
-          return result;
+          return;
         }
       if(done.status != 0)
       {
         result.error = "the compile exited with status "
                      + std::to_string(done.status);
-        return result;
+        return;
       }
       if(!job.fingerprints.empty())
       {
@@ -708,7 +733,7 @@ namespace curryrt
           if(split == std::string::npos || record.find(expected.substr(split + 1)) == std::string::npos)
           {
             result.error = "the compiled dependency fingerprints differ from the loaded closure";
-            return result;
+            return;
           }
         }
       }
@@ -727,13 +752,14 @@ namespace curryrt
           && tiered_file_digest(job.icurryfile) != job.icurry_digest)
       {
         result.error = TIERED_EDITED;
-        return result;
+        return;
       }
-      mapping_require(job.module,path);
+      auto recipe=recipe_for(job,job.module,job.sofile);
+      if(digest.empty()) mapping_require(job.module,path,recipe);
       // The objects of the imports first; see tiered.hpp.
       for(auto const & imp: job.imports)
-        if(!map_import(job.registry, imp, result))
-          return result;
+        if(!map_import(job, imp, result))
+          return;
       std::vector<std::pair<std::string, InfoTable const *>> steps;
       for(auto const & step: job.steps)
         steps.emplace_back(step.symbol, step.info);
@@ -752,19 +778,19 @@ namespace curryrt
           {
             result.error = e.what();
           }
-          return result;
+          return;
         }
       // The load; see tiered.hpp. The process record owns the reference;
       // the library and the adoption borrow its handle.
       std::string loadpath;
       Publication publication(module);
-      void * raw = open_object(path, loadpath, &result.error, job.module);
+      void * raw = open_object(path, loadpath, &result.error, job.module,recipe,digest,descriptor);
       publication.mapped = raw != nullptr;
       if(!raw)
-        return result;
+        return;
       try
       {
-        auto shlib = std::make_shared<SharedCurryModule>(path, loadpath, job.registry, job.module);
+        auto shlib = std::make_shared<SharedCurryModule>(path,raw,job.registry,true);
         result.swapped = module->adopt(shlib, steps);
         result.ok = true;
         mapping_bound(raw);
@@ -775,7 +801,7 @@ namespace curryrt
         mapping_failed(raw, e.what());
         result.error = e.what();
       }
-      return result;
+      return;
     }
   }
 
@@ -811,7 +837,13 @@ namespace curryrt
   {
     // A hot job can be armed before another caller takes its name. Do
     // not start a compiler for a promotion that cannot be adopted.
-    try { mapping_require(job.module, ""); }
+    try {
+      std::string recipe;
+      auto prefix="_SPRITE_RECIPE_"+job.module+"=";
+      for(auto const & value: job.envp)
+        if(value.compare(0,prefix.size(),prefix)==0) recipe=value.substr(prefix.size(),64);
+      mapping_require(job.module, "",recipe);
+    }
     catch(MappingRefusal const & error)
     {
       std::lock_guard<std::mutex> lock(shared().mutex);
@@ -871,7 +903,7 @@ namespace curryrt
       TieredResult result;
       try
       {
-        result = apply(done, in_evaluation);
+        apply(done, in_evaluation, result);
       }
       catch(MappingRefusal const & e)
       {
@@ -901,12 +933,18 @@ namespace curryrt
 
   TieredResult tiered_adopt(TieredJob job, bool in_evaluation)
   {
+    return tiered_adopt_evidence(std::move(job),in_evaluation,"",-1);
+  }
+
+  TieredResult tiered_adopt_evidence(TieredJob job, bool in_evaluation,
+                                   std::string const & digest, intptr_t descriptor)
+  {
     HeapScope heap;
     Finished done{std::move(job), 0, 0, 0.0, {}, {}};
     TieredResult result;
     try
     {
-      result = apply(done, in_evaluation);
+      apply(done, in_evaluation, result,digest,descriptor);
     }
     catch(MappingRefusal const & e)
     {

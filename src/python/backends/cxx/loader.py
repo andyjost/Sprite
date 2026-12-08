@@ -259,7 +259,11 @@ def _prepare_module(interp, sofile, from_plan, fresh, _saved_payload, session):
 
 def _image_fallback(interp, sofile, name, error):
   from . import image, tiered
-  tiered.warn_mapped_name(name, error, interp)
+  refused = tiered.refused_module(error)
+  if refused == name:
+    tiered.warn_mapped_name(name, error, interp)
+  elif refused:
+    tiered.notice_import(name, refused, error)
   imodule = image.load(interp, _filenames.icurryfilename(sofile),
                        _program_path(interp, sofile))
   return interp._import_(imodule)
@@ -284,6 +288,7 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
     module = interp.modules[modulename]
     if getHandle(module).sofilename is None:
       if from_plan and interp.flags['interpret'] == 'new':
+        tiered.notice_import(name, modulename, tiered.import_refusal(interp, modulename))
         return _image_fallback(interp, sofile, name, '')
       raise exceptions.LoadError(
           'cannot load %r: its import %s runs without a compiled object'
@@ -297,29 +302,23 @@ def _open_module(interp, sofile, name, from_plan, fresh, before, _saved_payload,
   if isinstance(module, CurryPackage):
     module = None
   _findcurry.verify_loaded_product(sofile)
-  with open(sofile, 'rb') as stream:
-    identity = os.fstat(stream.fileno())
-    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
   native = curryrt._curryrtbindings
-  with native._ObjectEvidence(digest, identity.st_dev, identity.st_ino,
-                              identity.st_size, identity.st_mtime_ns):
-    if name is not None:
-      native._mapping_require(name, sofile)
-    registered = curryrt.SharedCurryModule.find_sofilename(name) if name else None
-    adopt = (tiered.has_binding(name, interp) and registered is None) or (
-        module is not None and getHandle(module).sofilename is None)
-    steps = tiered.prepare_adoption(interp, name) if adopt else []
-    owner = curryrt.Module.find_or_create(interp._its, name,
-        compiled=not adopt, runtime_tables=adopt) if name is not None else None
-    if adopt:
-      result = curryrt.tiered_adopt(interp._its, name, sofile, steps)
-      if not result['ok']:
-        native._mapping_rethrow_refusal(result['error'])
-        raise exceptions.LoadError('cannot load %r: %s' % (sofile, result['error']))
-      shlib = owner.shlib
-      tiered._refresh(name, interp)
-    else:
-      shlib = curryrt.SharedCurryModule(sofile, interp._its, name or "")
+  registered = curryrt.SharedCurryModule.find_sofilename(name) if name else None
+  adopt = (tiered.has_binding(name, interp) and registered is None) or (
+      module is not None and getHandle(module).sofilename is None)
+  steps = tiered.prepare_adoption(interp, name) if adopt else []
+  owner = (curryrt.Module.find_or_create(interp._its, name, runtime_tables=True)
+           if adopt and name is not None else None)
+  with open(sofile, 'rb') as stream:
+    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    descriptor = stream.fileno()
+    if os.name == 'nt':
+      import msvcrt
+      descriptor = msvcrt.get_osfhandle(descriptor)
+    shlib = native._load_object(sofile, interp._its, name or '', digest,
+                               descriptor, adopt, steps)
+  if adopt:
+    tiered._refresh(name, interp)
   bom = shlib.bom
   # The metadata of the record carries the keys of the optimizer passes that
   # ran on the module, so no pass runs again on a module without bodies

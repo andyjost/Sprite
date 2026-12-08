@@ -118,6 +118,8 @@ namespace curryrt
                       std::string const & name = "");
     SharedCurryModule(std::string const & sofilename, std::string const & loadpath,
                       ModuleRegistry const &, std::string const & name = "");
+    SharedCurryModule(std::string const &, void * mapped_handle,
+                      ModuleRegistry const &, bool fresh);
     SharedCurryModuleInfo const * info() const;
     ModuleBOM const * bom() const;
     void check_owner(Module const *) const;

@@ -2,6 +2,8 @@
 #include "curryrt/exceptions.hpp"
 #include <cstdint>
 #include <string>
+#include <memory>
+#include <thread>
 #include <vector>
 
 namespace curryrt
@@ -14,10 +16,11 @@ namespace curryrt
     bool identity = false, first = false;
     std::string state = "opening";
     void * handle = nullptr;
-    bool found_mapped = false, evidence_after_mapping = false;
+    std::string recipe;
+    uint64_t bytes_read=0, bytes_hashed=0, file_opens=0, file_stats=0;
     double digest_seconds = 0, read_seconds = 0, inspect_seconds = 0;
     double loader_seconds = 0, wait_seconds = 0;
-    double inventory_seconds = 0, open_seconds = 0;
+    double open_seconds = 0, lock_seconds = 0;
   };
 
   struct MappingRefusal : DynloadError { using DynloadError::DynloadError; };
@@ -28,35 +31,33 @@ namespace curryrt
     ~MappingTestFault();
     MappingTestFault(MappingTestFault const &) = delete;
     MappingTestFault & operator=(MappingTestFault const &) = delete;
-    std::string point;
-    MappingTestFault * previous;
+    void check_thread() const;
+    std::shared_ptr<std::string> token;
+    std::thread::id thread;
   };
   void mapping_adoption_checkpoint();
-  struct MappingEvidence
-  {
-    explicit MappingEvidence(ObjectMapping const & facts);
-    ~MappingEvidence();
-    MappingEvidence(MappingEvidence const &) = delete;
-    MappingEvidence & operator=(MappingEvidence const &) = delete;
-    ObjectMapping facts;
-    ObjectMapping const * previous;
-  };
+  struct TieredJob;
+  struct TieredResult;
+  TieredResult tiered_adopt_evidence(TieredJob, bool, std::string const &, intptr_t);
   void mapping_conflict(std::string const &);
   bool mapping_taken(std::string const &);
-  void mapping_require(std::string const & name, std::string const & path);
-  std::string mapping_inventory_error();
+  void mapping_require(std::string const & name, std::string const & path,
+                       std::string const & recipe = "");
   bool mapping_is_refusal(std::string const &);
   void mapping_rethrow_refusal(std::string const &);
 
-  // Callers hold the heap gate throughout open, binding and adoption.
+  // Reserve under the heap, open outside any added heap hold, bind under it.
   // The returned handle is borrowed; the process record retains it for life.
   void * mapping_open(std::string const & requested, std::string const & path,
-                      std::string const & name, bool * os_failed = nullptr);
+                      std::string const & name, bool * os_failed = nullptr,
+                      std::string const & digest = "", intptr_t descriptor = -1,
+                      std::string const & recipe = "");
   void mapping_preflight(std::string const & name);
   void mapping_bound(void *);
   void mapping_failed(void *, std::string const &);
   void mapping_check(void *);
   std::vector<ObjectMapping> object_mappings(std::string const & name);
+  ObjectMapping mapping_counters();
   ObjectMapping object_file_digest(std::string const & path);
   bool first_object_matches(std::string const & name, std::string const & path);
 }

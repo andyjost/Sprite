@@ -1,4 +1,4 @@
-"""Native records of explicit and loader-discovered Curry mappings."""
+"""Native records of Curry objects opened through the runtime."""
 import cytest # from ./lib; must be first
 from curry import config
 import os, pathlib, tempfile, unittest
@@ -16,46 +16,9 @@ root = pathlib.Path(directory)
 suffix = config.module_object_suffix()
 
 def complete():
-    assert not rt._curryrtbindings._mapping_inventory_error()
-    if sys.platform != 'linux':
-        print('SKIP mapping-table completeness: this reader uses Linux dl_iterate_phdr')
-        return
-    class Image(ctypes.Structure):
-        _fields_ = [('base', ctypes.c_size_t), ('name', ctypes.c_char_p),
-                    ('headers', ctypes.c_void_p), ('count', ctypes.c_ushort)]
-    class Address(ctypes.Structure):
-        _fields_ = [('filename', ctypes.c_char_p), ('base', ctypes.c_void_p),
-                    ('symbol', ctypes.c_char_p), ('address', ctypes.c_void_p)]
-    callback = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.POINTER(Image),
-                               ctypes.c_size_t, ctypes.c_void_p)
-    images = []
-    @callback
-    def visit(info, size, context):
-        images.append((info.contents.base, os.fsdecode(info.contents.name or b'')))
-        return 0
-    process = ctypes.CDLL(None)
-    process.dl_iterate_phdr.argtypes = [callback, ctypes.c_void_p]
-    process.dl_iterate_phdr(visit, None)
-    process.dladdr.argtypes = [ctypes.c_void_p, ctypes.POINTER(Address)]
-    process.dladdr.restype = ctypes.c_int
-    entries = rt.object_mappings()
-    handles = {e['handle'] for e in entries if e['handle']}
-    import _ctypes
-    for base, path in images:
-        lib = ctypes.CDLL(path or None, mode=os.RTLD_NOLOAD | os.RTLD_LAZY)
-        try:
-            try:
-                symbol = ctypes.addressof(ctypes.c_char.in_dll(lib, '_bom_'))
-            except ValueError:
-                continue
-            owner = Address()
-            assert process.dladdr(symbol, ctypes.byref(owner))
-            # dlsym can find a dependency's symbol. Inspect the owning image.
-            if owner.base == base:
-                assert lib._handle in handles, (path, base, entries)
-        finally:
-            _ctypes.dlclose(lib._handle)
-    _ctypes.dlclose(process._handle)
+    rows = rt.object_mappings()
+    assert len({row['name'] for row in rows}) == len(rows), rows
+    assert all(row['state'] in ('bound', 'uncertain') and row['handle'] for row in rows), rows
 
 def mapped(path):
     if os.name == 'nt':
@@ -103,7 +66,7 @@ curry.toolchain.makecurry(plan, source, [directory], is_sourcefile=True)
 def handmade(name, body, runtime=False, libraries=()):
     src = root / (name + '.cpp')
     target = root / (name + suffix)
-    src.write_text('#if defined(_WIN32)\n#include <windows.h>\n#endif\n'
+    src.write_text('#if defined(_WIN32)\n#define NOMINMAX\n#define WIN32_LEAN_AND_MEAN\n#include <windows.h>\n#endif\n'
         '#include "curryrt/bom.hpp"\n#include <stdexcept>\n'
         '#include <cstdlib>\n#include <atomic>\n#include <thread>\n'
         '#include "curryrt/object_mapping.hpp"\n#include "curryrt/dynload.hpp"\n'
@@ -120,6 +83,11 @@ def handmade(name, body, runtime=False, libraries=()):
         library = 'libcurryrt.lib' if os.name == 'nt' else (
             'libcurryrt.dylib' if sys.platform == 'darwin' else 'libcurryrt.so')
         cmd.append(config.installed_path('lib', library))
+    import re
+    own = re.search(r'_bom_ = \{[^,]+, "([^\"]+)"', body)
+    if own and os.name != 'nt':
+        option = '-install_name' if sys.platform == 'darwin' else '-soname'
+        cmd.append('-Wl,' + option + ',sprite-' + own[1] + '.so.0')
     cmd.extend(libraries)
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=root)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -228,7 +196,7 @@ assert rt.tiered_wait(120), 'compile did not finish'
 tiered.poll(curry._interpreter_)
 assert curry.eval(module.answer).one() == 7
 entry('MappingHot')
-assert entry('MappingHotDep')['found_mapped'] is False
+assert entry('MappingHotDep')['state'] == 'bound'
 assert any(r['module'] == 'MappingHot' and 'MappingHotDep' in r['mapped']
            for r in observed), observed
 print('MappingHotDep mapped by MappingHot map_import:', observed)
@@ -252,27 +220,27 @@ entry('MappingRawTarget', target)
 entry('MappingRawImport', dep)
 assert rt.SharedCurryModule(dep, name='MappingRawImport').bom.fullname == 'MappingRawImport'
 assert len(rt.object_mappings('MappingRawImport')) == 1
-# The import's existing-shlib shortcut must preserve an uncertain-name error.
+# A wrong stated name leaves a bound import usable on the shortcut.
 lib = rt.SharedCurryModule(dep, name='MappingRawImport')
 depowner = rt.Module.find_or_create(state, 'MappingRawImport', compiled=True)
 depowner.link(lib)
+before = rt.object_mappings('MappingRawImport')
 try:
     rt.SharedCurryModule(dep, name='WrongRawImport')
     assert False
 except curry.LoadError:
     pass
+assert rt.object_mappings('MappingRawImport') == before
 retry_owner = rt.Module.find_or_create(state, 'MappingRawRetry')
 target = handmade('MappingRawRetry', RECORD % ('bom::VERSION', '"MappingRawRetry"', ''))
-before = rt.object_mappings()
 rt.tiered_submit(state, 'MappingRawRetry', [sys.executable, '-c', 'pass'],
     [key + '=' + value for key, value in os.environ.items()], str(root / 'retry.log'),
     target, steps=[], imports=[('MappingRawImport', dep, '', '', '')])
 assert rt.tiered_wait(120)
 rt.tiered_poll()
 result = rt.tiered_results()[-1]
-assert not result['ok'] and 'MappingRawImport' in result['error'], result
-assert 'first load' in result['error'] and 'Start a new process' in result['error'], result
-assert rt.object_mappings() == before
+assert result['ok'], result
+assert rt.object_mappings('MappingRawImport') == before
 ''')
 
   def test_failed_adoption_keeps_first_failure(self):
@@ -285,16 +253,12 @@ try:
 except curry.LoadError:
     pass
 before = rt.object_mappings('MappingAdopt')
-assert before[0]['state'] == 'uncertain'
+assert before[0]['state'] == 'bound'
 owner = rt.Module.find_or_create(curry._interpreter_._its, 'MappingAdopt', compiled=True)
-try:
-    owner.link(lib)
-    assert False
-except curry.LoadError as error:
-    assert 'first load' in str(error) and 'MappingAdopt' in str(error)
-assert owner.shlib is None
+owner.link(lib)
+assert owner.shlib is not None
 result = rt.tiered_adopt(curry._interpreter_._its, 'MappingAdopt', path, [])
-assert not result['ok'] and 'Start a new process' in result['error'], result
+assert result['ok'], result
 assert rt.object_mappings('MappingAdopt') == before
 assert mapped(path)
 
@@ -370,7 +334,6 @@ cases = [
     ('Old', RECORD % ('bom::VERSION-1', '"Old"', ''), 'layout version'),
     ('Future', RECORD % ('bom::VERSION+1', '"Future"', ''), 'layout version'),
     ('NoName', RECORD % ('bom::VERSION', 'nullptr', ''), 'no name'),
-    ('Wrong', RECORD % ('bom::VERSION', '"Other"', ''), 'differs from stated'),
     ('Init', RECORD % ('bom::VERSION', '"Init"', '') +
      '\nEXPORT void _sprite_init_() { throw std::runtime_error("initializer failed"); }', 'initializer failed'),
     ('Binder', 'static InfoTable const * slot;\n'
@@ -532,88 +495,6 @@ assert not mapped(other)
 assert ctypes.CDLL(path).value() == 7
 ''')
 
-  def test_implicit_dependency_and_foreign_open(self):
-    self.scenario(r'''
-dep = handmade('ImplicitDependency', RECORD % ('bom::VERSION', '"ImplicitDependency"', '') +
-    '\nEXPORT int dependency_marker = 7;')
-versioned = pathlib.Path(dep)
-consumer = handmade('ImplicitConsumer', RECORD % ('bom::VERSION', '"ImplicitConsumer"', '') +
-    '\n#if defined(_WIN32)\n__declspec(dllimport) int dependency_marker;\n'
-    '#else\nextern int dependency_marker;\n#endif\n'
-    'EXPORT int * retained_dependency = &dependency_marker;',
-    libraries=[str(versioned.with_suffix('.lib'))] if os.name == 'nt' else [str(versioned)])
-base = [config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
-        '-I'+os.path.realpath(config.installed_path('include'))]
-if os.name == 'nt':
-    cmd = [config.cxx_tool(), '/LD', '/MD', '/std:c++17', '/EHsc',
-           '/I'+os.path.realpath(config.installed_path('include')),
-           str(root / 'ImplicitConsumer.cpp'), str(versioned.with_suffix('.lib')),
-           '/link', '/OUT:'+consumer]
-else:
-    if sys.platform == 'linux':
-        versioned = root / 'sprite-ImplicitDependency.so.1'
-        pathlib.Path(dep).rename(versioned)
-        subprocess.run(base + [str(root / 'ImplicitDependency.cpp'),
-            '-Wl,-soname,'+versioned.name, '-o', str(versioned)], check=True, timeout=120)
-    else:
-        subprocess.run(base + [str(root / 'ImplicitDependency.cpp'),
-            '-Wl,-install_name,'+str(versioned), '-o', str(versioned)], check=True, timeout=120)
-    cmd = base + [str(root / 'ImplicitConsumer.cpp'), str(versioned),
-                  '-Wl,-rpath,'+str(root), '-o', consumer]
-subprocess.run(cmd, check=True, timeout=120, cwd=root)
-lib = rt.SharedCurryModule(consumer, name='ImplicitConsumer')
-rows = rt.object_mappings('ImplicitDependency')
-assert len(rows) == 1 and rows[0]['state'] == 'found', rows
-assert rows[0]['found_mapped'] and rows[0]['evidence_after_mapping'], rows
-assert rows[0]['sha256'] == hashlib.sha256(versioned.read_bytes()).hexdigest()
-complete()
-depowner = rt.SharedCurryModule(str(versioned), name='ImplicitDependency')
-assert entry('ImplicitDependency')['found_mapped']
-foreign = handmade('MappingForeign', RECORD % ('bom::VERSION', '"MappingForeign"', ''))
-foreign_owner = ctypes.CDLL(foreign)
-assert not rt.object_mappings('MappingForeign')
-try:
-    rt.SharedCurryModule(str(root / 'absent.so'), name='Absent')
-    assert False
-except curry.LoadError:
-    pass
-rows = rt.object_mappings('MappingForeign')
-assert len(rows) == 1 and rows[0]['state'] == 'found', rows
-assert rows[0]['found_mapped'] and rows[0]['evidence_after_mapping']
-assert not rt.object_mappings('Absent')
-''')
-
-  def test_foreign_target_keeps_discovery_markers(self):
-    self.scenario(r'''
-first_path = None
-for relative in (False, True):
-    name = 'MappingForeignTarget' + str(int(relative))
-    path = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
-    foreign_owner = ctypes.CDLL(path)
-    assert not rt.object_mappings(name)
-    requested = path
-    if relative:
-        os.chdir(root)
-        if os.name == 'nt':
-            # LOAD_WITH_ALTERED_SEARCH_PATH leaves relative paths undefined;
-            # bare names are supported and must select the first loaded DLL.
-            import shutil
-            other_dir = root / 'another'
-            other_dir.mkdir()
-            other_path = other_dir / os.path.basename(path)
-            shutil.copyfile(first_path, other_path)
-            other_foreign = ctypes.CDLL(str(other_path))
-            assert other_foreign._handle != foreign_owner._handle
-            requested = os.path.basename(path)
-        else:
-            requested = os.path.join('.', os.path.basename(path))
-    else:
-        first_path = path
-    lib = rt.SharedCurryModule(requested, name=name)
-    record = entry(name, path)
-    assert record['found_mapped'] and record['evidence_after_mapping'], record
-    assert record['handle'] == foreign_owner._handle
-''')
 
   def test_mid_adoption_failure(self):
     self.scenario(r'''
@@ -622,8 +503,9 @@ path = handmade('MappingAdoptFault', RECORD % ('bom::VERSION', '"MappingAdoptFau
 helper = handmade('AdoptionHelper', r"""
 EXPORT int exercise(char const * path) {
   HeapScope heap;
-  auto lib = std::make_shared<SharedCurryModule>(path, process_registry(), "MappingAdoptFault");
   auto owner = Module::find_or_create(process_registry(), "MappingAdoptFault");
+  auto raw = mapping_open(path, path, "MappingAdoptFault");
+  auto lib = std::make_shared<SharedCurryModule>(path, raw, process_registry(), true);
   InfoTable info(0, 0, 0, 0, "probe", "", &trap_step, nullptr);
   MappingTestFault fault("adoption steps");
   try { owner->adopt(lib, {{"compiled", &info}}); return 1; }
@@ -644,6 +526,31 @@ try:
     assert False
 except curry.LoadError as error:
     assert 'injected failure after adoption steps' in str(error)
+''')
+
+  @cytest.posix_only('initializer thread rendezvous would wait inside DllMain on Windows')
+  def test_native_os_open_does_not_hold_heap(self):
+    self.scenario(r'''
+path = handmade('NativeHeapOpen', RECORD % ('bom::VERSION', '"NativeHeapOpen"', '') + r"""
+static int acquired=0;
+struct Probe {
+  Probe() {
+    std::thread other([] { if(heap_try_lock()) { acquired=1; heap_unlock(); } });
+    other.join();
+  }
+};
+static Probe probe;
+EXPORT int heap_was_free() { return acquired; }
+""", runtime=True)
+helper = handmade('HeapOpenHelper', r"""
+EXPORT int exercise(char const * path) {
+  SharedCurryModule lib(path,process_registry(),"NativeHeapOpen");
+  return ((int(*)())platform::symbol(lib.handle(),"heap_was_free"))();
+}
+""", runtime=True)
+lib = ctypes.CDLL(helper)
+lib.exercise.argtypes = [ctypes.c_char_p]
+assert lib.exercise(os.fsencode(path)) == 1
 ''')
 
   def test_native_opening_rendezvous(self):
@@ -716,7 +623,6 @@ assert not rt.object_mappings(name)
 lib = rt.SharedCurryModule(bare, name=name)
 row = entry(name, path)
 assert row['handle'] == foreign_owner._handle
-assert row['found_mapped'] and row['evidence_after_mapping'], row
 assert pathlib.Path(row['load_path']).resolve() == pathlib.Path(path).resolve()
 ''')
 
@@ -761,43 +667,6 @@ assert rt.object_mappings() == before
 assert not mapped(path)
 ''')
 
-  @unittest.skipUnless(__import__('sys').platform == 'linux', 'ELF indirect functions require Linux')
-  def test_inventory_does_not_resolve_foreign_ifunc(self):
-    self.scenario(r'''
-foreign = handmade('ForeignIFunc', r"""
-EXPORT int resolutions = 0;
-int target() { return 0; }
-void * resolve_bom() { ++resolutions; return reinterpret_cast<void *>(&target); }
-int _bom_() __attribute__((ifunc("resolve_bom")));
-""")
-foreign_owner = ctypes.CDLL(foreign)
-path = handmade('InventoryTrigger', RECORD % ('bom::VERSION', '"InventoryTrigger"', ''))
-lib = rt.SharedCurryModule(path, name='InventoryTrigger')
-assert ctypes.c_int.in_dll(foreign_owner, 'resolutions').value == 0
-assert not rt.object_mappings('ForeignIFunc')
-import _ctypes
-_ctypes.dlclose(foreign_owner._handle)
-''')
-
-  @unittest.skipUnless(__import__('sys').platform == 'darwin', 'dyld visibility regression')
-  def test_inventory_preserves_local_visibility(self):
-    self.scenario(r'''
-foreign = handmade('ForeignLocal', 'EXPORT int foreign_local_marker = 7;')
-foreign_owner = ctypes.CDLL(foreign, mode=os.RTLD_LOCAL)
-process = ctypes.CDLL(None)
-try:
-    ctypes.c_int.in_dll(process, 'foreign_local_marker')
-    assert False, 'fixture must start local'
-except ValueError:
-    pass
-path = handmade('InventoryTrigger', RECORD % ('bom::VERSION', '"InventoryTrigger"', ''))
-lib = rt.SharedCurryModule(path, name='InventoryTrigger')
-try:
-    ctypes.c_int.in_dll(process, 'foreign_local_marker')
-    assert False, 'inventory promoted a foreign local image'
-except ValueError:
-    pass
-''')
 
   def test_forged_refusal_marker_is_converted(self):
     self.scenario(r'''
@@ -838,23 +707,19 @@ for error in (OSError(5, 'ordinary'), OSError(5, 'forged'), curry.LoadError('for
         assert type(converted) is CurryIOError
 ''')
 
-  def test_inventory_and_attachment_faults(self):
+  def test_insertion_and_attachment_faults(self):
     self.scenario(r'''
 import _ctypes
 native = rt._curryrtbindings
-for point in ('retain', 'insertion'):
-    name = 'Fault' + point
-    path = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
-    foreign = ctypes.CDLL(path)
-    try:
-        with native._MappingFault(point):
-            rt.SharedCurryModule(str(root / 'absent.so'), name='Absent')
-        assert False
-    except curry.LoadError as error:
-        assert 'injected failure after ' + point in str(error), error
-    assert not rt.object_mappings(name)
-    (_ctypes.FreeLibrary if os.name == 'nt' else _ctypes.dlclose)(foreign._handle)
-    assert not mapped(path), point
+name = 'FaultInsertion'
+path = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
+try:
+    with native._MappingFault('insertion'):
+        rt.SharedCurryModule(path, name=name)
+    assert False
+except curry.LoadError as error:
+    assert 'injected failure after insertion' in str(error), error
+assert not rt.object_mappings(name) and not mapped(path)
 name = 'FaultAttachment'
 path = handmade(name, RECORD % ('bom::VERSION', '"' + name + '"', ''))
 try:
@@ -883,152 +748,18 @@ assert result['ok'], result
 assert curry.eval(module.answer).one() == 7
 ''')
 
-  def test_inventory_ignores_plain_foreign_library(self):
-    self.scenario(r'''
-path = handmade('PlainForeign', 'EXPORT int ordinary = 1;')
-foreign = ctypes.CDLL(path)
-trigger = handmade('PlainTrigger', RECORD % ('bom::VERSION', '"PlainTrigger"', ''))
-owner = rt.SharedCurryModule(trigger, name='PlainTrigger')
-assert all(row['load_path'] != path for row in rt.object_mappings())
-''')
-
-  @unittest.skipUnless(__import__('sys').platform == 'linux', 'surviving rollback uses ELF NODELETE')
-  def test_dependency_survives_refused_consumer(self):
-    self.scenario(r'''
-dep = handmade('SurvivingDependency', RECORD % ('bom::VERSION', '"SurvivingDependency"', '') +
-    '\nEXPORT int survivor = 7;')
-consumer = handmade('RefusedConsumer', RECORD % ('bom::VERSION', '"RefusedConsumer"', '') +
-    '\nextern int missing_data; EXPORT int * absent = &missing_data;')
-base = [config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
-        '-I'+os.path.realpath(config.installed_path('include'))]
-subprocess.run(base + [str(root / 'SurvivingDependency.cpp'), '-Wl,-z,nodelete',
-                      '-o', dep], check=True, timeout=120)
-# Activate NODELETE through a foreign loader, then relinquish that reference.
-# The consumer's refused load must still inventory this surviving dependency.
-foreign = ctypes.CDLL(dep)
-import _ctypes
-_ctypes.dlclose(foreign._handle)
-assert mapped(dep) and not rt.object_mappings('SurvivingDependency')
-subprocess.run(base + [str(root / 'RefusedConsumer.cpp'), '-Wl,--no-as-needed',
-                      dep, '-Wl,-rpath,'+str(root), '-o', consumer], check=True, timeout=120)
-try:
-    rt.SharedCurryModule(consumer, name='RefusedConsumer')
-    assert False
-except curry.LoadError as error:
-    assert 'missing_data' in str(error), error
-assert not rt.object_mappings('RefusedConsumer')
-row, = rt.object_mappings('SurvivingDependency')
-assert row['state'] == 'found' and row['found_mapped'] and mapped(dep), row
-''')
-
-  @unittest.skipUnless(__import__('sys').platform == 'linux', 'ELF loader interposition counts inventory references')
-  def test_inventory_probes_seen_image_once(self):
-    self.scenario(r'''
-foreign = handmade('InventoryOnceForeign', RECORD % ('bom::VERSION', '"InventoryOnceForeign"', ''))
-first = handmade('InventoryOnceFirst', RECORD % ('bom::VERSION', '"InventoryOnceFirst"', ''))
-second = handmade('InventoryOnceSecond', RECORD % ('bom::VERSION', '"InventoryOnceSecond"', ''))
-src = root / 'count-opens.cpp'
-src.write_text(r"""
-#include <dlfcn.h>
-#include <atomic>
-#include <cstring>
-static std::atomic<int> calls{0};
-static std::atomic<bool> armed{false};
-extern "C" void reset_count() { calls=0; armed=true; }
-extern "C" int get_count() { return calls.load(); }
-extern "C" void * dlopen(char const * path, int mode) {
-  using Open = void * (*)(char const *, int);
-  static auto next=reinterpret_cast<Open>(dlsym(RTLD_NEXT,"dlopen"));
-  if(armed && path && (mode & RTLD_NOLOAD) && std::strstr(path,"InventoryOnceForeign")) ++calls;
-  return next(path,mode);
-}
-""")
-preload = str(root / 'count-opens.so')
-subprocess.run([config.cxx_tool(), '-shared', '-fPIC', '-std=c++17', str(src),
-    '-ldl', '-o', preload], check=True, timeout=120)
-code = r"""
-import ctypes
-from curry.backends.cxx import curryrtbindings as rt
-foreign, first, second = %r
-held = ctypes.CDLL(foreign)
-a = rt.SharedCurryModule(first, name='InventoryOnceFirst')
-assert len(rt.object_mappings('InventoryOnceForeign')) == 1
-counter = ctypes.CDLL(None)
-counter.reset_count()
-b = rt.SharedCurryModule(second, name='InventoryOnceSecond')
-assert counter.get_count() == 0, counter.get_count()
-assert len(rt.object_mappings('InventoryOnceForeign')) == 1
-""" % ((foreign, first, second),)
-child = subprocess.run([sys.executable, '-c', code], env=dict(os.environ, LD_PRELOAD=preload),
-    capture_output=True, text=True, timeout=120)
-assert child.returncode == 0, child.stdout + child.stderr
-''')
-
-  @unittest.skipUnless(__import__('sys').platform == 'darwin', 'dyld surviving dependency fixture')
-  def test_dependency_survives_refused_macos_consumer(self):
-    self.scenario(r'''
-dep = handmade('SurvivingMacDependency', RECORD % ('bom::VERSION', '"SurvivingMacDependency"', '') +
-    '\nEXPORT int survivor = 7;')
-helper = handmade('MacPin', r"""
-#include <dlfcn.h>
-EXPORT int pin(char const * path) {
-  void * handle=dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
-  if(!handle) return 1;
-  return dlclose(handle);
-}
-""")
-base = [config.cxx_tool(), '-shared', '-fPIC', '-std=c++17',
-        '-I'+os.path.realpath(config.installed_path('include'))]
-subprocess.run(base + [str(root / 'SurvivingMacDependency.cpp'),
-    '-Wl,-install_name,'+dep, '-o', dep], check=True, timeout=120)
-owner = ctypes.CDLL(helper)
-owner.pin.argtypes = [ctypes.c_char_p]
-assert owner.pin(os.fsencode(dep)) == 0
-assert mapped(dep) and not rt.object_mappings('SurvivingMacDependency')
-body = RECORD % ('bom::VERSION', '"RefusedMacConsumer"', '') + \
-    '\nextern int survivor; EXPORT int * keep = &survivor;' + \
-    '\nextern int missing_data; EXPORT int * absent = &missing_data;'
-src = root / 'RefusedMacConsumer.cpp'
-src.write_text('#include "curryrt/bom.hpp"\nusing namespace curryrt;\n'
-    '#define EXPORT\nextern "C" {\n' + body + '\n}\n')
-consumer = str(root / ('RefusedMacConsumer' + suffix))
-subprocess.run(base + [str(src), dep, '-Wl,-undefined,dynamic_lookup', '-o', consumer],
-    check=True, timeout=120)
-try:
-    rt.SharedCurryModule(consumer, name='RefusedMacConsumer')
-    assert False
-except curry.LoadError as error:
-    assert 'missing_data' in str(error), error
-assert not rt.object_mappings('RefusedMacConsumer')
-row, = rt.object_mappings('SurvivingMacDependency')
-assert row['state'] == 'found' and row['found_mapped'] and mapped(dep), row
-''')
-
-  @unittest.skipUnless(__import__('os').name == 'nt', 'PE forwarded export regression')
-  def test_inventory_does_not_resolve_forwarded_export(self):
-    self.scenario(r'''
-target = handmade('ForwardTarget', 'EXPORT int forwarded = 7;')
-foreign = handmade('ForwardForeign', 'EXPORT int ordinary = 1;')
-subprocess.run([config.cxx_tool(), '/LD', '/MD', '/std:c++17', '/EHsc',
-    '/I'+os.path.realpath(config.installed_path('include')), str(root / 'ForwardForeign.cpp'),
-    '/link', '/OUT:'+foreign, '/EXPORT:_bom_=ForwardTarget.forwarded'],
-    check=True, timeout=120, cwd=root)
-os.add_dll_directory(directory)
-foreign_owner = ctypes.CDLL(foreign)
-assert not mapped(target)
-trigger = handmade('ForwardTrigger', RECORD % ('bom::VERSION', '"ForwardTrigger"', ''))
-owner = rt.SharedCurryModule(trigger, name='ForwardTrigger')
-assert not mapped(target), 'inventory resolved a forwarded export'
-assert not rt.object_mappings('ForwardForeign')
-''')
-
-  @unittest.skipUnless(__import__('sys').platform == 'linux', 'allocation interposition uses ELF LD_PRELOAD')
-  def test_real_allocation_failure_after_retain(self):
-    self.allocation_fault('retain')
 
   @unittest.skipUnless(__import__('sys').platform == 'linux', 'allocation interposition uses ELF LD_PRELOAD')
   def test_real_allocation_failure_after_attachment(self):
     self.allocation_fault('attachment')
+
+  @unittest.skipUnless(__import__('sys').platform == 'linux', 'allocation interposition uses ELF LD_PRELOAD')
+  def test_real_allocation_failure_in_loader_error(self):
+    self.allocation_fault('loader error')
+
+  @unittest.skipUnless(__import__('sys').platform == 'linux', 'allocation interposition uses ELF LD_PRELOAD')
+  def test_real_allocation_failure_in_loader_owner(self):
+    self.allocation_fault('loader owner')
 
   def allocation_fault(self, point):
     self.scenario('point = %r\n' % point + r'''
@@ -1050,8 +781,8 @@ extern "C" void arm(char const * path, int which) {
 extern "C" void * dlopen(char const * path, int flags) {
   static auto original=(void *(*)(char const *,int))dlsym(RTLD_NEXT,"dlopen");
   auto result=original(path,flags);
-  if(result && path && selected[0] && !std::strcmp(path,selected) &&
-      ((mode==1 && (flags&RTLD_NOLOAD)) || (mode==2 && !(flags&RTLD_NOLOAD))))
+  if(path && selected[0] && !std::strcmp(path,selected) &&
+      ((mode==3 && !result) || (mode==2 && result && !(flags&RTLD_NOLOAD))))
     fail.store(true);
   return result;
 }
@@ -1074,27 +805,23 @@ import curry
 from curry.backends.cxx import curryrtbindings as rt
 inject = ctypes.CDLL(preload)
 inject.arm.argtypes = [ctypes.c_char_p, ctypes.c_int]
-if point == 'retain':
-    foreign = ctypes.CDLL(path)
-inject.arm(os.fsencode(path), 1 if point == 'retain' else 2)
+if point == 'loader error':
+    path += '.absent'
+inject.arm(os.fsencode(path), 3 if point == 'loader error' else 2)
 try:
-    rt.SharedCurryModule(path if point == 'attachment' else path+'.absent', name=name)
+    if point == 'loader owner':
+        rt._curryrtbindings._load_object(path, curry._interpreter_._its,
+                                       name, '', -1, False, [])
+    else:
+        rt.SharedCurryModule(path, name=name)
     assert False, 'allocation fault did not fire'
 except MemoryError:
     pass
 finally:
     inject.arm(None, 0)
 rows = rt.object_mappings(name)
-if point == 'retain':
+if point == 'loader error':
     assert not rows, rows
-    _ctypes.dlclose(foreign._handle)
-    try:
-        leaked = ctypes.CDLL(path, mode=os.RTLD_NOLOAD)
-    except OSError:
-        pass
-    else:
-        _ctypes.dlclose(leaked._handle)
-        assert False, 'the temporary inventory reference leaked'
 else:
     assert len(rows) == 1 and rows[0]['state'] == 'uncertain', rows
     assert rows[0]['handle'] and 'bad_alloc' in rows[0]['failure'], rows
@@ -1103,34 +830,4 @@ result = subprocess.run([sys.executable, '-c',
     'point, preload, path, name = %r\n' % ((point, str(preload), path, name),) + child],
     env=dict(os.environ, LD_PRELOAD=str(preload)), capture_output=True, text=True, timeout=120)
 assert result.returncode == 0, result.stdout + result.stderr
-''')
-
-  @unittest.skipUnless(__import__('os').name == 'nt', 'failed DLL initializer and pinning require Windows')
-  def test_dependency_survives_failed_dll_initializer(self):
-    self.scenario(r'''
-dep = handmade('PinnedDependency', RECORD % ('bom::VERSION', '"PinnedDependency"', '') + r"""
-EXPORT int dependency_marker = 7;
-BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
-  if(reason==DLL_PROCESS_ATTACH) {
-    HMODULE pinned;
-    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-        reinterpret_cast<LPCWSTR>(&dependency_marker), &pinned);
-  }
-  return TRUE;
-}
-""")
-consumer = handmade('FailedDllConsumer', RECORD % ('bom::VERSION', '"FailedDllConsumer"', '') + r"""
-__declspec(dllimport) int dependency_marker;
-EXPORT int * retained_dependency = &dependency_marker;
-BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) { return reason!=DLL_PROCESS_ATTACH; }
-""", libraries=[str(pathlib.Path(dep).with_suffix('.lib'))])
-assert not mapped(dep)
-try:
-    rt.SharedCurryModule(consumer, name='FailedDllConsumer')
-    assert False
-except curry.LoadError:
-    pass
-assert not rt.object_mappings('FailedDllConsumer')
-row, = rt.object_mappings('PinnedDependency')
-assert row['state'] == 'found' and row['found_mapped'] and mapped(dep), row
 ''')

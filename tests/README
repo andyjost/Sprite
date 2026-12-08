@@ -1388,37 +1388,34 @@ and the retained/removed products of --output --tidy. It also checks that
 explicit C++ builds read image imports without
 opening or adopting compiled Curry objects, including compiler children,
 standalone ICurry, cache restoration, output copies and idle builds.
-unit_first_mapping.py checks the native process record of Curry object
-mappings: explicit opens, loader-discovered dependencies and foreign opens,
-post-open failures, first-use refusal and retry, process-lifetime retention,
-thread serialization, idle fork inheritance, and busy-fork query rejection.
-unit_one_object.py checks byte-identical reuse at another path, conflicting
-source images and explicit loads, A/B/A reuse, digest identity hand-over,
-late adoption refusal, and notices keyed by session and module name.
-Scenarios run in bounded child processes. Linux completeness walks the loader
-image list without filtering suffixes; other platforms skip this independent
-reader because it uses dl_iterate_phdr and dladdr. Dependency and bare-name
-fixtures have Linux, macOS, and Windows implementations. The surviving
-rollback fixtures use ELF NODELETE, dyld RTLD_NODELETE, and a Windows dependency
-that pins itself before its consumer refuses DLL initialization; each has its
-platform mark. A macOS-only
-fixture checks local visibility; a Windows-only fixture checks forwarded
-exports; the foreign indirect-function fixture requires ELF on Linux.
-Scoped faults cover temporary retention, insertion, attachment, and adoption.
-Each scope disarms on every exit. A native rendezvous observes the heap wait
-counter to establish overlap without a sleep. Thread tests print their GIL
-mode and also run in the free-threaded shard.
-The record keeps every Curry mapping for process life. Its states are opening,
-found, bound, and uncertain; there is no released state. Found mappings retain
-both origin markers on validation. File SHA-256 and identity describe the file
-read before opening, not certification against concurrent publication (#361).
-Python supplies its hashlib digest with device, inode, size, and nanosecond
-modification time. Native loading accepts it only for the same file identity.
-Inventory inspects the image file before resolving ordinary data exports;
-it rejects indirect functions and PE forwarding without resolving them.
-Seen image generations avoid repeated probes; unload notifications invalidate
-the observations. An unnamed caller without an inspectable module name is
-refused before opening. Equal bytes reuse the first mapping only with
-compatible table ownership. Changed or uncertain names use current images
-under interpret:new, with one notice per session; explicit and interpret:off
-loads raise LoadError. interpret:all continues to open no AOT object.
+unit_first_mapping.py checks the native process record of Curry objects opened
+through the runtime: explicit opens, post-open failures, first-use refusal and
+retry, process-lifetime retention, thread serialization, idle fork inheritance,
+and busy-fork query rejection. The record does not inventory foreign loads.
+unit_one_object.py checks byte-identical reuse, conflicting source images and
+explicit loads, A/B/A reuse, descriptor-based digest hand-over, native-first
+binding ownership, partial adoption, and notices keyed by session and name.
+It also checks independent C++ jobs of the same build in both adoption orders,
+and refusals for an edited import or another inline budget.
+Scenarios that leave a mapping run in bounded child processes. Native heap and
+thread tests rendezvous through events or counters, without fixed sleeps. Linux
+allocation interposition checks failure while constructing a loader error and
+failure after attachment; those fixtures have platform marks. Fault contexts
+reject active reentry and exit on a different thread; abandonment disarms them.
+The record keeps each opened Curry object for process life. Its states are
+opening, bound, and uncertain; there is no found or released state. The object's
+own name is inspected before opening an available file, even with a stated
+name. A contradictory name is refused without changing the record. A first
+native bare-name search still has no selected file to inspect before the OS
+open; its pre-open guarantee awaits a design decision. A nameless caller needs an
+inspectable module name. The Python loader keeps its digest descriptor open
+through the native call; native identity reads decide whether to accept the
+digest. Concurrent file replacement remains outside that evidence (#361).
+Equal bytes reuse the first mapping only with compatible table ownership.
+Verified C++ job recipes additionally admit a rebuild of the same inputs; the
+loader, explicit loads, saved programs and ordinary native callers use byte
+equality. A consumer with a refused import stays interpreted and logs the
+import and reason at INFO. A refusal of the module's own name uses the current
+image under interpret:new, with one notice per session; explicit and
+interpret:off loads raise LoadError. interpret:all opens no AOT object, but an
+enabled C++ JIT can subsequently compile and map a job.
