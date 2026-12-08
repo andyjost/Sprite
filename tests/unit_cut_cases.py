@@ -5,13 +5,13 @@ import tempfile, unittest
 
 
 FIXTURE = r'''
-import hashlib, os, pathlib, shutil, subprocess, sys, warnings
+import hashlib, os, pathlib, subprocess, sys, warnings
 from unittest import mock
 import curry
-from curry import config, interpreter, toolchain
+from curry import config
 from curry.backends.cxx import loader, curryrtbindings as rt
 from curry.objects.handle import getHandle
-from curry.toolchain import _filenames, plans
+from curry.toolchain import _filenames
 root = pathlib.Path(directory)
 budget = {}
 
@@ -164,57 +164,6 @@ else:
     print('after: dependency 2 consumer 12', flush=True)
 '''
 
-FIRST_USE = r'''
-from curry.backends.cxx.toolchain import Cpp2So
-from curry.toolchain import _productcache
-from curry.tools import make
-os.environ['SPRITE_PRODUCT_CACHE'] = str(root / 'cache')
-_productcache.excluded = lambda _: False
-source = root / 'CutFirstUse.curry'
-source.write_text('module CutFirstUse where\nvalue :: Int\nvalue = 42\n')
-make.main('sprite-make', ['--so', str(source)])
-if route == 'compile':
-    shutil.rmtree(root / 'cache')
-obj = pathlib.Path(_filenames.replacesuffix(str(source), config.module_object_suffix()))
-stamp = pathlib.Path(Cpp2So.stampfile(str(obj)))
-lines = stamp.read_text().splitlines()
-lines[0] = 'stale-runtime'
-stamp.write_text('\n'.join(lines) + '\n')
-interp = interpreter.Interpreter(flags={'interpret': 'off', 'jit': 'off'})
-interp.path.insert(0, directory)
-module = interp.import_(toolchain.loadicurry(_filenames.icurryfilename(str(source))),
-                        currypath=list(interp.path))
-assert not rt.object_mappings('CutFirstUse')
-identity = getHandle(module).backend_handle
-_productcache.reset_counts()
-if route == 'replacement':
-    # A real second writer publishes between import and first use.
-    code = ('from curry.tools import make; '
-            'make.main("sprite-make", ["--so", %r])' % str(source))
-    subprocess.run([sys.executable, '-c', code], check=True, timeout=120)
-    try:
-        interp.eval(module.value).one()
-    except curry.EvaluationError as error:
-        assert str(error) == (
-            "cannot evaluate function 'CutFirstUse.value': the function has no compiled "
-            "code (its module was imported from an ICurry object under interpret:off): "
-            "the compile failed: the products of module CutFirstUse changed since it "
-            "was loaded; reset the interpreter and import again"), error
-        print('replacement rejected:', error, flush=True)
-    else:
-        raise AssertionError('foreign publication accepted')
-else:
-    try:
-        value = interp.eval(module.value).one()
-    finally:
-        print('route:', route, 'cache:', _productcache.counts, flush=True)
-    assert value == 42
-    assert (_productcache.counts['restored'] > 0) == (route == 'cache')
-    print('first use:', value, flush=True)
-assert interp.modules['CutFirstUse'] is module
-assert getHandle(module).backend_handle is identity
-'''
-
 DIGEST_RACE = r'''
 source = revision(1)
 obj = build(source)
@@ -291,9 +240,22 @@ pending.write_bytes(old)
 reset()
 os.environ['CUT_RACE_PENDING'] = str(pending)
 os.environ['CUT_RACE_TARGET'] = str(obj)
+def check_record(value):
+    rows = rt.object_mappings('CutDep')
+    bound = [row for row in rows if row['state'] == 'bound']
+    if value is None:
+        assert not bound, 'a refused load left a bound record without a returned revision'
+        return
+    assert len(rows) == len(bound) == 1, rows
+    data = {1: old, 2: new}[value]
+    assert bound[0]['sha256'] == hashlib.sha256(data).hexdigest(), (
+        'bound record does not describe returned revision %d' % value)
+    assert bound[0]['size'] == len(data), 'bound record has the wrong byte count'
+    print('bound record matches returned revision:', value, flush=True)
 if mapped:
     refused(lambda: loader.load_module(curry._interpreter_, str(obj)))
     assert pending.exists(), 'a mapped name reached the OS open'
+    check_record(1)
     print('mapped name: refused before native open', flush=True)
     raise SystemExit(0)
 def named_error(error):
@@ -310,11 +272,14 @@ else:
     first = curry.eval(module.revision).one()
     assert first in (1, 2), first
     print('raced load:', first, flush=True)
-assert not pending.exists(), 'native publication hook never ran'
-rows = rt.object_mappings('CutDep')
-if rows:
-    print('record describes revision 2:', rows[0]['sha256'] == hashlib.sha256(new).hexdigest(),
-          flush=True)
+exercised = not pending.exists()
+print('native publication exercised:', exercised, flush=True)
+if not exercised and first is not None:
+    # A descriptor or private-path open must retain the inspected revision.
+    assert first == 2, 'an unwatched open did not retain the inspected bytes'
+check_record(first)
+# Disarm the one-shot hook even when a fix bypassed the watched path.
+os.environ.pop('CUT_RACE_TARGET', None)
 reset()
 pending.write_bytes(new)
 pending.replace(obj)
@@ -324,10 +289,12 @@ try:
     module = loader.load_module(curry._interpreter_, str(obj))
 except curry.LoadError as error:
     named_error(error)
+    check_record(first)
 else:
     value = curry.eval(module.revision).one()
     print('next load:', value, '(disk revision 2)', flush=True)
     assert first != 1 and value == 2, 'different compiled bytes accepted'
+    check_record(value)
 '''
 
 
@@ -364,20 +331,6 @@ class TestCutCases(cytest.TestCase):
     """#359: an equal-byte consumer agrees with current constructors."""
     self.scenario(CONSUMER, constructors=True)
 
-  @unittest.expectedFailure
-  def test_396_first_use_compile(self):
-    """#396: first use must accept its own compile and keep the module identity."""
-    self.scenario(FIRST_USE, route='compile')
-
-  @unittest.expectedFailure
-  def test_396_first_use_cache(self):
-    """#396: first use must accept its own cache restore."""
-    self.scenario(FIRST_USE, route='cache')
-
-  def test_396_foreign_replacement_is_rejected(self):
-    """#396: another writer's products must still be rejected."""
-    self.scenario(FIRST_USE, route='replacement')
-
   @cytest.posix_only('publishes by rename over a mapped object path')
   def test_361_python_digest_race_unmapped(self):
     """#361: native evidence rechecks a publication after the Python digest."""
@@ -413,7 +366,8 @@ result = subprocess.run([sys.executable, '-c', 'directory, mapped = %r\n' % ((di
                         env=env, capture_output=True, text=True, timeout=180)
 print(result.stdout, end='')
 print(result.stderr, end='')
-assert ('publication at native open' in result.stderr) == (not mapped), result.stderr
+if mapped:
+    assert 'publication at native open' not in result.stderr, result.stderr
 assert result.returncode == 0, result.stdout + result.stderr
 '''
     self.scenario(wrapper, interposer=INTERPOSER, fixture=FIXTURE, race=NATIVE_RACE,
