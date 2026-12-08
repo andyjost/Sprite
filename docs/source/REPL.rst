@@ -76,7 +76,8 @@ These PAKCS options are accepted in addition to Sprite's session flags:
 
 Unknown options are errors. Successful commands exit 0, errors and suspended
 computations exit 1, and evaluation without a value exits 2. At the interactive
-prompt, errors keep the session open; ``:quit`` returns the last status.
+prompt, the REPL accepts another command after an error; ``:quit`` returns
+the current status.
 
 The prompt names the loaded module.  The Prelude is loaded at the start.
 The REPL runs on the C++ runtime with the flags of ``SPRITE_INTERPRETER_FLAGS`` (see
@@ -149,7 +150,7 @@ strings.
     ``:reload`` or flag change retries them; ``:load`` replaces them.
 
 ``:quit``
-    Exits with the last evaluation status (initially 0). EOF does the same.
+    Exits with the current status (initially 0). EOF does the same.
 
 Commands can also be given on the command line. Each starts with its
 colon and takes the words that follow it. For example:
@@ -279,10 +280,10 @@ Both have status 1. A search without a value prints
 ``*** No value found!`` on standard output, with status 2. Success has
 status 0, including an ``IO ()`` action whose result line is suppressed.
 
-A command-line error ends the process. At the prompt the session continues;
-``:quit`` and EOF return the status of the last evaluation. A successful
-subsequent evaluation clears an earlier failure. Type and load commands
-keep that status. For example:
+A command-line error ends the process. At the prompt, the REPL accepts
+another command. ``:quit`` and EOF return the current status. A successful
+evaluation clears an earlier failure. A failed load sets status 1.
+For example:
 
 .. code-block:: bash
 

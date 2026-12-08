@@ -54,15 +54,15 @@ Compiled ahead of time
   ``interpret:off``, whatever the JIT settings say. ``curry.save`` writes such an object,
   or a program around it, for use elsewhere (:doc:`PythonAPI/UsingTheAPI`).
 
-  A process keeps one compiled object for each module name until it ends.
-  A source import that finds a different compiled object for that name
-  starts interpreted under ``interpret:new``. Under ``interpret:off``
-  it raises ``LoadError``;
-  start a new process to load it. See :doc:`AfterAnEdit`.
+  A conflicting compiled object makes a source import start interpreted
+  under ``interpret:new`` and raises ``LoadError`` under
+  ``interpret:off`` (:doc:`AfterAnEdit`).
 
-The default combines them: current objects load, everything else starts
-interpreted and the functions that run often are compiled behind the
-scenes. The front end runs once per change of a module and not at all
+Under the default flags, a usable current object loads; otherwise the
+module starts interpreted. The selected JIT compiles functions that run
+often, but the C++ backend cannot replace a compiled object already
+loaded under that module name.
+The front end runs once per change of a module and not at all
 when its products are current.
 
 The flags

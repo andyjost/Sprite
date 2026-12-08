@@ -2,10 +2,8 @@
 After an edit
 =============
 
-This page shows how to read an edited Curry file in a running REPL or Python
-session, and how to use data that changes while a program runs. To read an
-edited file, use ``:reload`` in the REPL. In Python, call ``curry.reset()``,
-repeat the imports, and build the terms again.
+To read an edited file, use ``:reload`` in the REPL. In Python, call
+``curry.reset()``, repeat the imports, and build the terms again.
 
 Both start a new session. A session begins at process start or at
 ``curry.reset()`` and lasts until the next reset. Within a session, Sprite
@@ -24,7 +22,9 @@ A process keeps one compiled object for each module name until it ends.
    curry.exceptions.LoadError: Cannot load compiled object for module 'Answer': this process already mapped a different object for that name. Start a new process; curry.reset() does not unload compiled objects.
 
 Start a new process to use the changed compiled object. Under the default
-flags, an edited module starts interpreted, and a new session reads it.
+flags, a new session reads the edited source. It starts interpreted when
+there is no current compiled object or the process already holds a
+different one for that name.
 
 Sprite reads code from a file on the search path at import, or from text
 passed to ``curry.compile``. Python supplies values through ``curry.term``
@@ -74,10 +74,8 @@ Start Python in the same directory, with ``answer = 41`` in the file again:
     >>> curry.eval(old).one()
     41
 
-Edit it to ``answer = 42``. As with a Python module, importing the name
-again returns the module that is already loaded; the edited file is read
-after ``curry.reset()``. The term built before the edit still gives the old
-answer. Reset, import, and build the term again:
+Edit it to ``answer = 42``. The term built before the edit still gives
+the old answer. Reset, import, and build the term again:
 
     >>> curry.eval(old).one()
     41

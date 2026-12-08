@@ -113,10 +113,9 @@ Known limits
   of a seven-element sort recompute exponentially (#247).
   0.9.0a3 ships with this known defect. The general fix comes after the
   release (decision #269, 2026-11-08).
-* A process keeps one compiled object for each module name until it ends.
-  A changed compiled object needs a new process. Under the default flags,
-  a new session reads an edited source and starts it interpreted
-  (:doc:`AfterAnEdit`). Under the C++ backend of the JIT,
+* Loading a different compiled object under a name already used in the
+  process needs a new process (:doc:`AfterAnEdit`).
+  Under the C++ backend of the JIT,
   a program shorter than its compile ends
   interpreted with no object written (#179).
 

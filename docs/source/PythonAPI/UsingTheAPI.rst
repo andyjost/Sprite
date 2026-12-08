@@ -359,11 +359,8 @@ Under LLVM there is nothing to wait for and both return at once.  ``reset(**flag
 retains the search path, leaves Prelude registered and stales earlier
 terms, variables and modules.
 
-A process keeps one compiled object for each module name until it ends.
-Reset does not unload it. Under ``interpret:off`` or with ``load``, a
-different compiled object for that name raises ``LoadError``. Start a new
-process to load it. Under the default flags, an edited source starts
-interpreted in the new session.
+Reset keeps compiled objects loaded; see :doc:`../AfterAnEdit` for
+loading changed code in a new session or process.
 
 ``save(M, path)`` writes a shared object.
 ``load(path)`` registers it; loading the same file again returns the same
