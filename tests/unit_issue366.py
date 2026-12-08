@@ -1,6 +1,8 @@
 '''Issue #366: type and display reads reject terms from an earlier session.'''
 import cytest # from ./lib; must be first
 import curry
+import json
+from pathlib import Path
 
 
 class TestStaleTermReads(cytest.TestCase):
@@ -45,34 +47,34 @@ class TestStaleTermReads(cytest.TestCase):
     from curry.objects.terms import Var, term
     from curry.exceptions import CurryTypeError
 
-    counts = dict(generated=0, construction_skips=0, evaluated=0,
+    counts = dict(generated=0, construction_rejections=0, evaluated=0,
                   rejected=0, diagnostic_str=0)
 
-    def stale_message(read, value):
+    golden = json.loads((Path(__file__).parent / 'data' / 'issue366-live.json').read_text())
+
+    def outcome(read, value):
       try:
         result = read(value)
         if isinstance(result, curry.Results):
           try:
             # All goals below are finite identities, constructors or literals.
             # The runner bounds the file; consume one result, never a whole search.
-            next(iter(result), None)
+            item = next(iter(result), None)
+            text = repr(item)
             counts['evaluated'] += 1
           finally:
             result.close()
       except curry.StaleError as error:
-        return str(error)
-      except (CurryTypeError, curry.EvaluationError):
-        # Finite type rejection is distinct from successful evaluation.
+        return ['stale', str(error)]
+      except (CurryTypeError, curry.EvaluationError) as error:
         if read is curry.eval:
           counts['rejected'] += 1
-        return None
+        return ['rejected', type(error).__name__, str(error)]
       else:
-        if isinstance(result, curry.Results):
-          result.close()
-        return None
+        return ['success', text if isinstance(result, curry.Results) else str(result)]
 
     for owner in ('main', 'second'):
-      for reset in ('none', 'main', 'second', 'both'):
+      for reset in ('none', 'main', 'second', 'both', 'reverse'):
         curry.reset(interpret='all', jit='off')
         main = curry._interpreter_
         other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
@@ -102,18 +104,28 @@ class TestStaleTermReads(cytest.TestCase):
               ('foreign-id', lambda p: peer.import_('Prelude').id(p))):
             with self.subTest(owner=owner, reset=reset, kind=kind, container=container):
               counts['generated'] += 1
+              refused = container == 'foreign-call' and kind in (
+                  'symbol', 'partial', 'string', 'shown', 'unshown')
               try:
                 value = build(part)
               except CurryTypeError as error:
-                counts['construction_skips'] += 1
-                self.skipTest('construction refused: %s' % error)
+                counts['construction_rejections'] += 1
+                self.assertTrue(refused, 'unexpected construction rejection: %s' % error)
+                continue
+              self.assertFalse(refused, 'expected construction rejection')
               cases.append((kind, container, value))
+        if reset == 'reverse':
+          other.reset()
+          main.reset()
         if reset in ('main', 'both'):
           main.reset()
         if reset in ('second', 'both'):
           other.reset()
         for kind, container, value in cases:
-          expected = stale_message(curry.eval, value)
+          key = '/'.join((owner, kind, container))
+          expected = outcome(curry.eval, value)
+          if expected[0] != 'stale':
+            self.assertEqual(expected, golden[key]['eval'], key + '/eval')
           for name, read in (('show', curry.show), ('str', str), ('typeof', curry.typeof),
                              ('defaulted', lambda v: curry.typeof(v, defaulted=True))):
             with self.subTest(owner=owner, reset=reset, kind=kind,
@@ -123,9 +135,30 @@ class TestStaleTermReads(cytest.TestCase):
                 counts['diagnostic_str'] += 1
                 self.assertIsInstance(str(value), str)
               else:
-                self.assertEqual(stale_message(read, value), expected)
+                actual = outcome(read, value)
+                self.assertEqual(actual, expected if expected[0] == 'stale'
+                                 else golden[key][name], key + '/' + name)
 
     print('Liveness table:', counts)
+
+  def test_table_detects_changed_live_read(self):
+    import unittest
+    from unittest.mock import patch
+    original = curry.show
+    for failure in ('text', 'rejection'):
+      def changed(value):
+        result = original(value)  # Preserve every stale rejection.
+        import sys
+        if sys._getframe(1).f_code.co_name not in ('outcome', 'stale_message'):
+          return result
+        if failure == 'rejection':
+          raise curry.CurryTypeError('injected live rejection')
+        return result + ' changed'
+      result = unittest.TestResult()
+      with patch.object(curry, 'show', changed):
+        type(self)('test_read_liveness_table').run(result)
+      with self.subTest(failure=failure):
+        self.assertTrue(result.failures, 'the table accepted a changed live read')
 
   def test_stale_answer_bindings(self):
     curry.reset(interpret='all', jit='off')
