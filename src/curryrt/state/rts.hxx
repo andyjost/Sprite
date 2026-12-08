@@ -132,6 +132,7 @@ namespace curryrt
   inline void RuntimeState::count_step()
   {
     ++this->steps_total;
+    ++this->gc_steps;
     for(Queue * Q: this->qstack)
       if(!Q->empty())
         ++Q->front()->steps;
