@@ -484,7 +484,8 @@ def rename_in_message(text, old, new):
   '''Renames module words without changing paths of other source files.'''
   # The slot has already rebound the exact input path. Protect qualified
   # paths before substituting module words (including a bare input filename).
-  component = r'''[^\s'"<>:;,()]*'''
+  # Paths can contain spaces, but cannot continue onto another diagnostic line.
+  component = r'''[^\r\n'"<>:;,()]*'''
   pattern = re.compile(
       r'(?P<path>' + component + r'[/\\]' + component + r'\.curry\b)'
       r'|(?<!\w)%s(?!\w)' % re.escape(old))

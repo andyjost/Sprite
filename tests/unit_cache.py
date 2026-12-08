@@ -759,16 +759,29 @@ class TestSlot(cytest.TestCase):
     self.assertIsNone(self.slot('T', text='f=x\n', subdir='third').error)
 
   def test_anonymous_error_keeps_foreign_paths(self):
+    stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first')
+    self.assertIsNone(first.error)
+    self.assertEqual(cache.Curry2ICurryCache.stats['miss'], stats['miss'] + 1)
     foreign = ('Other/Interactive_3.curry', 'Other\\Interactive_3.curry',
-        'Other/Interactive_3/Dependency.curry')
+        'Other/Interactive_3/Dependency.curry',
+        'Other/Interactive_3 data/Dependency.curry',
+        'Other\\Interactive_3 data\\Dependency.curry',
+        'Interactive_3 data/Other/Dependency.curry',
+        'Other/Interactive_3 data.curry')
     report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n' +
         ''.join(path + ':4:1 Error: dependency\n    previous at ' + path +
             ':3:1\n' for path in foreign))
     error = curry.CompileError(report)
     error.stderr = report
     first.update_error(error)
+    # A miss stores the diagnostic unchanged, including the foreign paths.
+    stored = first.db.execute(
+        'SELECT error FROM [%s] WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+        (first.key,)).fetchone()[0]
+    self.assertEqual(json.loads(stored)['stderr'], report)
     second = self.slot('Interactive_4', text='f=x\n', subdir='second')
+    self.assertEqual(cache.Curry2ICurryCache.stats['hit'], stats['hit'] + 1)
     expected = report.replace(first.file_in, second.file_in).replace(
         'undefined in Interactive_3', 'undefined in Interactive_4')
     self.assertEqual(second.error, expected)
