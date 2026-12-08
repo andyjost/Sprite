@@ -2,8 +2,6 @@
 import cytest # from ./lib; must be first
 from curry import config
 from curry.utility.binding import binding
-import ast
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -60,22 +58,60 @@ def tiered(*args, **kwds):
     raise AssertionError('a build adopted a compiled Curry object')
 rt.SharedCurryModule = shared
 rt.tiered_adopt = tiered
-# A launch is recorded by its parent before Popen starts the child. The
-# token is passed even when that child's PYTHONPATH has lost this probe.
-import subprocess, uuid
+# Record at the caller, even when the child loses this probe from PYTHONPATH.
+import contextlib, shlex, subprocess, threading, uuid
 popen = subprocess.Popen.__init__
-def launched(argv):
+launch_state = threading.local()
+os_launches = {name: getattr(os, name) for name in (
+    'spawnl', 'spawnle', 'spawnlp', 'spawnlpe',
+    'spawnv', 'spawnve', 'spawnvp', 'spawnvpe',
+    'execl', 'execle', 'execlp', 'execlpe',
+    'execv', 'execve', 'execvp', 'execvpe',
+    'posix_spawn', 'posix_spawnp', 'system', 'popen') if hasattr(os, name)}
+
+def make_command(args):
+    if isinstance(args, (str, bytes)):
+        try:
+            argv = shlex.split(os.fsdecode(args), posix=os.name != 'nt')
+        except ValueError:
+            return False
+    else:
+        argv = [os.fsdecode(arg) for arg in args]
+    argv = [arg.strip('"') for arg in argv]
+    return any(argv[i:i+2] == ['-m', 'curry.tools.make']
+        for i in range(len(argv))) or any(
+        Path(arg).name in ('sprite-make', 'sprite-make.exe') for arg in argv)
+
+def launched(argv, api):
     token = uuid.uuid4().hex
     directory = Path(os.environ['OBJMAKE_COUNTS'], 'launches')
     directory.mkdir(exist_ok=True)
-    (directory / (token + '.json')).write_text(json.dumps(dict(command=argv, token=token)))
+    command = os.fsdecode(argv) if isinstance(argv, (str, bytes)) else [os.fsdecode(a) for a in argv]
+    (directory / (token + '.json')).write_text(json.dumps(
+        dict(command=command, api=api, token=token)))
     return token
+
+@contextlib.contextmanager
+def launching(args, api, env=None):
+    # os's convenience functions call other wrapped APIs, and os.popen calls
+    # Popen. These are one launch, with the name of the outermost API.
+    if getattr(launch_state, 'active', False) or not make_command(args):
+        yield None
+        return
+    token = launched(args, api)
+    child_env = dict(os.environ if env is None else env)
+    key = b'OBJMAKE_LAUNCH' if child_env and isinstance(next(iter(child_env)), bytes) else 'OBJMAKE_LAUNCH'
+    child_env[key] = token.encode() if isinstance(key, bytes) else token
+    launch_state.active = True
+    try:
+        yield child_env
+    finally:
+        launch_state.active = False
 
 def native_dispatch(dispatch):
     def submit(state, name, argv, envp, *args, **kwds):
-        # The hot fixture evaluates every armed module. Log its command at
-        # the Python-to-native handoff, before the worker can spawn it.
-        token = launched(argv)
+        # Log at the Python-to-native handoff, before the worker can spawn it.
+        token = launched(argv, dispatch.__name__)
         envp = [entry for entry in envp if not entry.startswith('OBJMAKE_LAUNCH=')]
         return dispatch(state, name, argv, envp + ['OBJMAKE_LAUNCH=' + token], *args, **kwds)
     return submit
@@ -83,17 +119,60 @@ rt.cxx_arm = native_dispatch(rt.cxx_arm)
 rt.tiered_submit = native_dispatch(rt.tiered_submit)
 
 def launch(self, args, *positional, **kwds):
-    argv = list(args) if isinstance(args, (tuple, list)) else []
-    is_make = any(argv[i:i+2] == ['-m', 'curry.tools.make']
-        for i in range(len(argv))) or any(
-        Path(str(arg)).name in ('sprite-make', 'sprite-make.exe') for arg in argv[:2])
-    if is_make:
-        token = launched(argv)
-        env = dict(kwds.get('env') or os.environ)
-        env['OBJMAKE_LAUNCH'] = token
-        kwds['env'] = env
-    return popen(self, args, *positional, **kwds)
+    with launching(args, 'subprocess.Popen', kwds.get('env')) as env:
+        if env is not None:
+            kwds['env'] = env
+        return popen(self, args, *positional, **kwds)
 subprocess.Popen.__init__ = launch
+
+def spawn_exec(name):
+    original = os_launches[name]
+    family = 'spawn' if name.startswith('spawn') else 'exec'
+    suffix = name[len(family):]
+    def invoke(*args):
+        offset = 1 if family == 'spawn' else 0
+        path = args[offset]
+        tail = args[offset + 1:]
+        env = tail[-1] if suffix.endswith('e') else None
+        if suffix.endswith('e'):
+            tail = tail[:-1]
+        argv = tail if suffix.startswith('l') else tail[0]
+        with launching(argv, 'os.' + name, env) as child_env:
+            if child_env is None:
+                return original(*args)
+            # Use the corresponding vector/env form so inherited-environment
+            # APIs pass the token without changing this process's environment.
+            target = family + ('vpe' if 'p' in suffix else 've')
+            return os_launches[target](*args[:offset], path, argv, child_env)
+    return invoke
+
+def posix_spawn(name):
+    original = os_launches[name]
+    def invoke(path, argv, env, **kwds):
+        with launching(argv, 'os.' + name, env) as child_env:
+            return original(path, argv, env if child_env is None else child_env, **kwds)
+    return invoke
+
+def shell_launch(name):
+    original = os_launches[name]
+    def invoke(command, *args, **kwds):
+        with launching(command, 'os.' + name) as env:
+            if env is None:
+                return original(command, *args, **kwds)
+            # Shell APIs have no env argument. Keep the token in the command,
+            # including for popen's internal Popen, without mutating os.environ.
+            token = env['OBJMAKE_LAUNCH']
+            prefix = ('set "OBJMAKE_LAUNCH=' + token + '" && ' if os.name == 'nt'
+                else 'OBJMAKE_LAUNCH=' + token + '; export OBJMAKE_LAUNCH; ')
+            if isinstance(command, bytes):
+                prefix = prefix.encode()
+            return original(prefix + command, *args, **kwds)
+    return invoke
+
+for name in os_launches:
+    wrapper = (posix_spawn if name.startswith('posix_spawn') else
+        shell_launch if name in ('system', 'popen') else spawn_exec)
+    setattr(os, name, wrapper(name))
 record = None
 launch_token = os.environ.pop('OBJMAKE_LAUNCH', None)
 def entered(frame, event, arg):
@@ -142,69 +221,6 @@ if os.environ.get('OBJMAKE_CXX_PRODUCTS'):
     def report_products():
         Path(os.environ['OBJMAKE_CXX_PRODUCTS'], str(os.getpid()) + '.json').write_text(json.dumps(generated))
 """
-
-
-# These launch APIs bypass the probe's Popen/native handoffs. Reject their
-# use in executable project Python, regardless of the command: a caller can
-# assemble the build command indirectly. A new use needs probe coverage first.
-UNOBSERVED_LAUNCH = {
-    'execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe',
-    'spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp',
-    'spawnvpe', 'posix_spawn', 'posix_spawnp', 'system',
-}
-
-
-def unobserved_launches(source):
-  tree = ast.parse(source)
-  aliases = {'os'} | {alias.asname or alias.name for node in ast.walk(tree)
-      if isinstance(node, ast.Import) for alias in node.names if alias.name == 'os'}
-  return [node.lineno for node in ast.walk(tree)
-      if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
-          and node.value.id in aliases and node.attr in UNOBSERVED_LAUNCH)
-      or (isinstance(node, ast.ImportFrom) and node.module == 'os' and
-          any(alias.name in UNOBSERVED_LAUNCH or alias.name == '*'
-              for alias in node.names))
-      or (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-          and node.func.id == 'getattr' and len(node.args) > 1
-          and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases
-          and isinstance(node.args[1], ast.Constant)
-          and node.args[1].value in UNOBSERVED_LAUNCH)]
-
-
-class TestCompilerLaunchCoverage(cytest.TestCase):
-  def test_tree_has_no_unobserved_launch_api(self):
-    root = Path(__file__).resolve().parents[1]
-    excluded = {'extern', 'install', 'object-root', '__pycache__'}
-    for directory, subdirs, files in os.walk(root, followlinks=False):
-      subdirs[:] = sorted(name for name in subdirs if name not in excluded
-          and (not name.startswith('.') or name == '.github'))
-      for name in sorted(files):
-        if not name.endswith('.py'):
-          continue
-        path = Path(directory, name)
-        with self.subTest(path=str(path.relative_to(root))):
-          if path.relative_to(root).as_posix() == 'frontend/curry_frontend/__init__.py':
-            # The separate front-end package execs its own native binary.
-            # Pin the entire existing launcher so changing its target or
-            # adding another launch requires reviewing probe coverage too.
-            self.assertEqual(hashlib.sha256(path.read_text(encoding='utf-8').encode('utf-8')).hexdigest(),
-                '27d6a2b25e688d26c3b5a9741c517959c456aec39da84c02be6ba6e0854d126e',
-                'front-end launcher changed; review compiler probe coverage')
-            continue
-          self.assertEqual(unobserved_launches(path.read_text(encoding='utf-8')), [],
-              'launch bypasses compiler probe: ' + str(path.relative_to(root)))
-
-  def test_guard_rejects_spawn_and_exec_callers(self):
-    for name in sorted(UNOBSERVED_LAUNCH):
-      for source in (
-          'import os; os.%s("sprite-make", ["sprite-make"])' % name,
-          'import os as process; process.%s(command)' % name,
-          'from os import %s as launch; launch(command)' % name,
-          'import os; getattr(os, %r)(command)' % name):
-        with self.subTest(source=source):
-          self.assertTrue(unobserved_launches(source))
-    self.assertTrue(unobserved_launches('from os import *'))
-    self.assertFalse(unobserved_launches('import os; os.path.exists("sprite-make")'))
 
 
 class TestBuildImages(cytest.TestCase):
@@ -261,7 +277,7 @@ class TestBuildImages(cytest.TestCase):
       for launch in (counts / 'launches').glob('*.json'):
         data = json.loads(launch.read_text())
         self.assertIn(data['token'], completed_launches,
-            'compiler launch has no completed probe record: ' + repr(data['command']))
+            'compiler launch has no completed probe record: ' + data['api'] + ' ' + repr(data['command']))
       if roles is not None:
         self.assertCountEqual(observed, roles, 'missing or unexpected compiler probe records')
       self.assertEqual(totals, {'ordinary': 0, 'adopt': 0})
@@ -998,6 +1014,69 @@ class TestBuildImages(cytest.TestCase):
         child = subprocess.run([sys.executable, str(unrelated)], timeout=120)
         assert child.returncode == 0
         ''', roles=('parent',))
+
+  def os_launch_family(self, names):
+    for name in names:
+      if not hasattr(os, name):
+        continue
+      for unprobed in (False, True):
+        with self.subTest(api=name, unprobed=unprobed):
+          body = r'''
+              import shlex
+              name, unprobed = CASE
+              argv = [sys.executable, '-m', 'curry.tools.make', '--cxx', main]
+              env = dict(os.environ)
+              if unprobed:
+                  env['PYTHONPATH'] = os.pathsep.join(p for p in env.get('PYTHONPATH', '').split(os.pathsep)
+                      if p != str(pathlib.Path(root, 'probe')))
+              # Non-e variants and shells inherit this environment.
+              os.environ.update(env)
+              launch = getattr(os, name)
+              if name.startswith('posix_spawn'):
+                  pid = launch(sys.executable, argv, env)
+                  assert os.waitpid(pid, 0)[1] == 0
+              elif name.startswith(('spawn', 'exec')):
+                  family = 'spawn' if name.startswith('spawn') else 'exec'
+                  suffix = name[len(family):]
+                  args = [os.P_WAIT] if family == 'spawn' else []
+                  args += [sys.executable]
+                  args += argv if suffix.startswith('l') else [argv]
+                  if suffix.endswith('e'):
+                      args.append(env)
+                  result = launch(*args)
+                  assert family == 'spawn' and result == 0, result
+              else:
+                  command = subprocess.list2cmdline(argv) if os.name == 'nt' else shlex.join(argv)
+                  if name == 'system':
+                      assert launch(command) == 0
+                  else:
+                      stream = launch(command)
+                      stream.read()
+                      assert stream.close() is None
+              '''.replace('CASE', repr((name, unprobed)))
+          if unprobed:
+            with self.assertRaisesRegex(AssertionError,
+                r'compiler launch has no completed probe record: os\.' + name + r' '):
+              self.build(body, roles=('make',))
+          else:
+            self.build(body, roles=('make',))
+
+  def test_spawn_without_probe_is_rejected(self):
+    self.os_launch_family(('spawnl', 'spawnle', 'spawnlp', 'spawnlpe',
+        'spawnv', 'spawnve', 'spawnvp', 'spawnvpe'))
+
+  def test_posix_spawn_without_probe_is_rejected(self):
+    self.os_launch_family(('posix_spawn', 'posix_spawnp'))
+
+  def test_exec_without_probe_is_rejected(self):
+    self.os_launch_family(('execl', 'execle', 'execlp', 'execlpe',
+        'execv', 'execve', 'execvp', 'execvpe'))
+
+  def test_system_without_probe_is_rejected(self):
+    self.os_launch_family(('system',))
+
+  def test_popen_without_probe_is_rejected(self):
+    self.os_launch_family(('popen',))
 
   def test_unlisted_unprobed_compiler_is_rejected(self):
     with self.assertRaisesRegex(AssertionError, 'compiler launch has no completed probe record'):
