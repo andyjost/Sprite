@@ -20,6 +20,12 @@ def complete():
     assert len({row['name'] for row in rows}) == len(rows), rows
     assert all(row['state'] in ('bound', 'uncertain') and row['handle'] for row in rows), rows
 
+def check_helper(result, expected, name, fault_seen='not armed', rows=None, **details):
+    diagnostic = dict(helper_return=result, expected=expected, fault_seen=fault_seen,
+                      rows=rt.object_mappings(name) if rows is None else rows, **details)
+    print('Native helper:', diagnostic, flush=True)
+    assert result == expected, diagnostic
+
 def mapped(path):
     if os.name == 'nt':
         query = ctypes.WinDLL('kernel32', use_last_error=True).GetModuleHandleW
@@ -492,25 +498,65 @@ try:
 except curry.LoadError as error:
     assert 'already mapped a different object' in str(error), error
 assert not mapped(other)
-assert ctypes.CDLL(path).value() == 7
+check_helper(ctypes.CDLL(path).value(), 7, name)
 ''')
 
+
+  def test_native_trap_installation(self):
+    """A forwarding function models a DLL consumer's distinct import thunk."""
+    self.scenario(r'''
+helper = handmade('TrapHelper', r"""
+static tag_type forwarded_trap(RuntimeState * rts, Configuration * C) {
+  return trap_step(rts, C);
+}
+EXPORT int exercise() {
+  InfoTable info(T_FUNC, 0, 0, 0, "probe", "", &forwarded_trap, nullptr);
+  if(is_trapped(&info)) return 1;
+  info.step = nullptr;
+  install_trap(&info);
+  if(!is_trapped(&info)) return 2;
+  return 0;
+}
+""", runtime=True)
+check_helper(ctypes.CDLL(helper).exercise(), 0, 'TrapHelper')
+''')
 
   def test_mid_adoption_failure(self):
     self.scenario(r'''
 path = handmade('MappingAdoptFault', RECORD % ('bom::VERSION', '"MappingAdoptFault"', '') +
     '\nEXPORT tag_type compiled(RuntimeState *, Configuration *) { return 0; }')
 helper = handmade('AdoptionHelper', r"""
+static bool saw_fault=false, trapped_before=false, trapped_after=false;
+static bool compiled_after=false, linked_after=false;
+static std::string caught;
+EXPORT int fault_seen() { return saw_fault; }
+EXPORT int before_trapped() { return trapped_before; }
+EXPORT int after_trapped() { return trapped_after; }
+EXPORT int after_compiled() { return compiled_after; }
+EXPORT int after_linked() { return linked_after; }
+EXPORT char const * caught_error() { return caught.c_str(); }
 EXPORT int exercise(char const * path) {
   HeapScope heap;
   auto owner = Module::find_or_create(process_registry(), "MappingAdoptFault");
   auto raw = mapping_open(path, path, "MappingAdoptFault");
   auto lib = std::make_shared<SharedCurryModule>(path, raw, process_registry(), true);
-  InfoTable info(0, 0, 0, 0, "probe", "", &trap_step, nullptr);
+  InfoTable info(T_FUNC, 0, 0, 0, "probe", "", nullptr, nullptr);
+  // Store and recognize the runtime's address, not this DLL's import thunk.
+  install_trap(&info);
+  trapped_before = is_trapped(&info);
   MappingTestFault fault("adoption steps");
-  try { owner->adopt(lib, {{"compiled", &info}}); return 1; }
-  catch(DynloadError const &) {}
-  if(info.step == &trap_step || owner->shlib()) return 2;
+  bool threw=false;
+  try { owner->adopt(lib, {{"compiled", &info}}); }
+  catch(DynloadError const & error) {
+    threw=true;
+    caught=error.what();
+    saw_fault=caught=="injected failure after adoption steps";
+  }
+  trapped_after = is_trapped(&info);
+  compiled_after = info.step == (stepfunc_type)platform::symbol(raw, "compiled");
+  linked_after = bool(owner->shlib());
+  if(!threw) return 1;
+  if(!trapped_before || trapped_after || !compiled_after || linked_after) return 2;
   auto rows = object_mappings("MappingAdoptFault");
   if(rows.size()!=1 || rows[0].state!="uncertain" ||
       rows[0].failure!="injected failure after adoption steps") return 3;
@@ -519,7 +565,15 @@ EXPORT int exercise(char const * path) {
 """, runtime=True)
 helper_owner = ctypes.CDLL(helper)
 helper_owner.exercise.argtypes = [ctypes.c_char_p]
-assert helper_owner.exercise(os.fsencode(path)) == 0
+result = helper_owner.exercise(os.fsencode(path))
+helper_owner.caught_error.restype = ctypes.c_char_p
+check_helper(result, 0, 'MappingAdoptFault',
+    fault_seen=bool(helper_owner.fault_seen()),
+    trapped_before=bool(helper_owner.before_trapped()),
+    trapped_after=bool(helper_owner.after_trapped()),
+    compiled_after=bool(helper_owner.after_compiled()),
+    linked_after=bool(helper_owner.after_linked()),
+    caught_error=helper_owner.caught_error().decode())
 assert mapped(path)
 try:
     rt.SharedCurryModule(path, name='MappingAdoptFault')
@@ -550,7 +604,7 @@ EXPORT int exercise(char const * path) {
 """, runtime=True)
 lib = ctypes.CDLL(helper)
 lib.exercise.argtypes = [ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path)) == 1, 'waiter did not acquire the heap after open'
+check_helper(lib.exercise(os.fsencode(path)), 1, 'NativeHeapInit')
 ''')
 
   @cytest.posix_only('OS initializer rendezvous is unsafe inside Windows DllMain')
@@ -606,7 +660,7 @@ changed = handmade('ChangedBeforeAttach',
     RECORD % ('bom::VERSION', '"BeforeAttach"', '') + '\nEXPORT int different_bytes = 1;')
 assert pathlib.Path(path).read_bytes() != pathlib.Path(changed).read_bytes()
 lib.exercise.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path), os.fsencode(changed)) == 0
+check_helper(lib.exercise(os.fsencode(path), os.fsencode(changed)), 0, 'BeforeAttach')
 entry('BeforeAttach', path)
 assert not mapped(changed)
 ''')
@@ -642,7 +696,7 @@ EXPORT int exercise(char const * path) {
 """, runtime=True)
 helper_owner = ctypes.CDLL(helper)
 helper_owner.exercise.argtypes = [ctypes.c_char_p]
-assert helper_owner.exercise(os.fsencode(path)) == 0
+check_helper(helper_owner.exercise(os.fsencode(path)), 0, 'MappingOverlap')
 print('Native threads overlapped an opening entry; GIL enabled:', getattr(sys, '_is_gil_enabled', lambda: True)())
 ''')
 
@@ -701,7 +755,7 @@ EXPORT int exercise(char const * path) {
 """, runtime=True)
 lib = ctypes.CDLL(helper)
 lib.exercise.argtypes = [ctypes.c_char_p]
-assert lib.exercise(os.fsencode(path)) == 1
+check_helper(lib.exercise(os.fsencode(path)), 1, 'SelfOpen')
 row, = rt.object_mappings('SelfOpen')
 assert row['state'] == 'uncertain' and row['handle']
 assert row['failure'] == "compiled object is still opening for module 'SelfOpen'"
@@ -758,15 +812,21 @@ EXPORT int query() {
 }
 """, runtime=True)
 probe = ctypes.CDLL(helper)
+rows = rt.object_mappings('MappingBusyFork')
 native = rt._curryrtbindings
 token = native._fork_work_begin()
 pid = os.fork()
 if pid == 0:
     del lib
-    os._exit(0 if probe.query() == 1 else 1)
+    try:
+        # Querying the runtime's rows in this busy child would itself raise.
+        check_helper(probe.query(), 1, 'MappingBusyFork', rows=rows)
+    except AssertionError:
+        os._exit(1)
+    os._exit(0)
 native._fork_work_end(token)
 _, status = os.waitpid(pid, 0)
-assert os.waitstatus_to_exitcode(status) == 0
+assert os.waitstatus_to_exitcode(status) == 0, (status, rows)
 entry('MappingBusyFork', path)
 ''')
 
