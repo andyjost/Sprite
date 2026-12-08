@@ -120,7 +120,7 @@ assert curry.show(current) == 'LT'
 ''' % mode)
 
   def test_constructor_class_identity_and_stale_term_use(self):
-    for mode in ('new', 'all'):
+    for mode in ('new', 'all', 'off'):
       with self.subTest(mode=mode):
         self.run_child(r'''
 import curry

@@ -19,6 +19,13 @@ def constructor_term(value):
 
 
 class _ConstructorMeta(type):
+  def __getattribute__(cls, name):
+    # Class metadata and value fields share public names. Class reads use
+    # private slots, including Python's module and pattern-match metadata.
+    if name in ('symbol', 'datatype', '__module__', '__match_args__'):
+      name = '.' + name.strip('_')
+    return type.__getattribute__(cls, name)
+
   def __getattr__(cls, name):
     # Node builders still read the symbol metadata through a held term.
     return getattr(cls.symbol._info, name)
@@ -58,7 +65,7 @@ class _ConstructorMeta(type):
       return repr(constructor_term(cls))
     except StaleError:
       return '<Constructor %s (stale)>' % cls.__name__
-  def __hash__(cls): return hash(cls._comparison_key)
+  def __hash__(cls): return hash(getattr(cls, '.comparison_key'))
   def __eq__(cls, other):
     # Type comparisons, the ABC caches among them, never read a held class
     # as a Curry term: with the Prelude's tables owned by the process, a
@@ -69,7 +76,7 @@ class _ConstructorMeta(type):
       return False
     if other._session is not getattr(cls.symbol._module, '.session'):
       return False
-    return cls._comparison_key == _graph_key(other._node, variable_nodes(other))
+    return getattr(cls, '.comparison_key') == _graph_key(other._node, variable_nodes(other))
   def __bool__(cls): return bool(constructor_term(cls))
 
 
@@ -158,15 +165,21 @@ def build_classes(interp, module):
       names = symbol.fields or tuple('_%d' % i for i in range(symbol._info.info.arity))
       attrs = {
           '__module__': module.__name__, '__match_args__': names
+        , '.symbol': symbol, '.datatype': datatype
         , 'symbol': symbol, 'datatype': datatype
+        , '.module': module.__name__, '.match_args': names
         }
       # Keep the unapplied graph's key without typing or reading the symbol
       # again. Hashing and equality remain valid after the module is stale.
       partial = interp.backend.fundamental_symbols.PartApplic if symbol._info.info.arity else None
-      attrs['_comparison_key'] = _graph_key(
+      attrs['.comparison_key'] = _graph_key(
           interp.backend.make_node(symbol._info, partial_info=partial))
       for index, name in enumerate(names):
-        attrs[name] = property(lambda self, index=index: self.args[index])
+        field = property(lambda self, index=index: self.args[index])
+        if name == 'symbol':
+          # Value conversion writes the term metadata before its fields.
+          field = field.setter(lambda self, value: self.__dict__.__setitem__('symbol', value))
+        attrs[name] = field
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
       metadata._classes[symbol.name] = cls
 
