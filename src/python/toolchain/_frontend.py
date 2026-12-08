@@ -96,7 +96,7 @@ from contextvars import ContextVar
 import warnings
 from ..utility import curryname, filesys
 from ..utility.procfork import work as fork_work
-import logging, os, re, shlex, sys, time
+import logging, os, re, shlex, sys, threading, time
 
 __all__ = [
     'QUIET_FLAGS', 'ROUTE_VERSION', 'WARNINGS_VARIABLE', 'WARNING_FLAGS'
@@ -182,6 +182,42 @@ def source_root(file_in):
   return root
 
 _effective_imports = ContextVar('effective_imports', default=False)
+_diagnostic_mapper = ContextVar('diagnostic_mapper', default=None)
+
+
+class _DiagnosticScope:
+  def __init__(self, filename, mapper):
+    self.owner = threading.current_thread()
+    self.active = True
+    self.filename = filename
+    self.mapper = mapper
+
+  def transform(self, report):
+    if self.active and self.owner is threading.current_thread() and self.mapper is not None:
+      return self.mapper(report, self.filename)
+    return report
+
+
+@contextmanager
+def diagnostic_mapping(filename, mapper):
+  """Scope a text compiler's diagnostic transform to this compilation."""
+  scope = _DiagnosticScope(filename, mapper)
+  token = _diagnostic_mapper.set(scope)
+  try:
+    yield
+  except CompileError as error:
+    report = scope.transform(error.report)
+    if report == error.report:
+      raise
+    result = CompileError(report)
+    # Preserve the raw report and process details; only presentation changes.
+    result.__dict__.update((name, value) for name, value in vars(error).items()
+        if name not in ('line', 'column', '__notes__'))
+    raise result from None
+  finally:
+    scope.active = False
+    scope.mapper = None
+    _diagnostic_mapper.reset(token)
 
 
 @contextmanager
@@ -497,6 +533,9 @@ def report_warnings(stderr, moduledir):
   (``moduledir``) by its name alone.  Text of another shape makes one
   record of its own.  An empty text reports nothing.
   '''
+  scope = _diagnostic_mapper.get()
+  if scope is not None:
+    stderr = scope.transform(stderr)
   for filename, text in warnings_by_file(stderr):
     warnings.warn(text, CurryWarning, stacklevel=2)
     if filename is None:
