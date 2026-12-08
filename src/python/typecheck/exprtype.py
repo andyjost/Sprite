@@ -313,11 +313,19 @@ class _Env:
       if entry is None:
         raise UnknownTypeConstructorError(text, [modulename], source)
       return entry
-    found = []
-    for modulename in self.modules():
-      entry = self.entry(modulename, text)
-      if entry is not None:
-        found.append((modulename, entry))
+    # Provisional module views belong to their import transaction. Never
+    # publish their answers into the interpreter's shared resolution cache.
+    cache = self.table._type_resolutions \
+        if self.interp.modules is self.interp._modules else {}
+    key = self.module, text
+    found = cache.get(key)
+    if found is None:
+      found = []
+      for modulename in self.modules():
+        entry = self.entry(modulename, text)
+        if entry is not None:
+          found.append((modulename, entry))
+      cache[key] = found
     if not found:
       raise UnknownTypeConstructorError(text, self.searched(), source)
     if len(found) > 1 and self.module is None:

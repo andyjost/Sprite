@@ -103,8 +103,12 @@ with tempfile.TemporaryDirectory() as directory:
     return result
   def entering(self):
     result = original_enter(self)
-    if ((ready and phase == 'store') or (not ready and phase == 'provisional')) and \
-        self.mapping is vars(parent) and self.key == 'Owner':
+    # Construction binds only the private registry; parent stores belong
+    # to final publication once the module is complete (#335).
+    if (ready and phase == 'store' and
+        self.mapping is vars(parent) and self.key == 'Owner') or (
+        not ready and phase == 'provisional' and
+        self.mapping is interp.modules and self.key == name):
       hit.append(phase)
       if phase == 'provisional':
         retained.append(self.value)
@@ -113,7 +117,7 @@ with tempfile.TemporaryDirectory() as directory:
   def exiting(self, *exc):
     result = original_exit(self, *exc)
     if ready and phase == 'provisional_exit' and not hit and \
-        self.mapping is getHandle(parent).icurry and self.key == 'Owner':
+        self.mapping is interp.modules and self.key == name:
       hit.append(phase)
       raise KeyboardInterrupt('injected normal provisional exit')
     return result

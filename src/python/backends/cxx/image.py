@@ -464,7 +464,9 @@ class Resolver:
     return ('T', ref[1], ref[2])
 
 
-def write(interp, module, currypath=None, path=None, imports=None):
+def write(interp, module, currypath=None, path=None, imports=None, publications=None):
+  # A bootstrap caller collects serialized products while its temporary
+  # native tables are protected, then publishes after retiring those tables.
   if not module.filename:
     return None
   inputs = {}
@@ -484,6 +486,10 @@ def write(interp, module, currypath=None, path=None, imports=None):
   for name, raw in inputs.items():
     if resolver.inputs.get(name) is not raw:
       raise exceptions.CompileError('module %r changed during image translation' % name)
+  if publications is not None:
+    data = _encode(interp, module, imports, builtins, registry, resolver)
+    publications.append((path, data))
+    return path
   with _productlock.locked(path):
     try:
       _check(interp, module.filename, path, imports, registry)
@@ -493,7 +499,26 @@ def write(interp, module, currypath=None, path=None, imports=None):
     return _write(interp, module, path, imports, builtins, registry, resolver)
 
 
+def _publish(path, data):
+  # This phase owns no interpreter or native descriptors. The bytes contain
+  # their source/import receipts, so a later reader still checks freshness.
+  with _productlock.locked(path):
+    try:
+      with open(path, 'rb') as stream:
+        if stream.read() == data:
+          return path
+    except OSError:
+      pass
+    cache.write_file(path, data)
+  return path
+
+
 def _write(interp, module, path, imports, builtins, registry, resolver):
+  cache.write_file(path, _encode(interp, module, imports, builtins, registry, resolver))
+  return path
+
+
+def _encode(interp, module, imports, builtins, registry, resolver):
   out = Encoder()
   out.text(module.fullname)
   out.word(len(module.imports))
@@ -551,8 +576,7 @@ def _write(interp, module, path, imports, builtins, registry, resolver):
   header['body'] = hashlib.sha256(out.data).hexdigest()
   header = json.dumps(header, sort_keys=True, separators=(',', ':')).encode('ascii')
   data = PREFIX.pack(MAGIC, VERSION, len(header)) + header + out.data
-  cache.write_file(path, bytes(data))
-  return path
+  return bytes(data)
 
 
 def _publication_path(interp, source, path, imports, importing=False):

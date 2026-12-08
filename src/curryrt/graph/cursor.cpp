@@ -148,7 +148,8 @@ namespace curryrt
     assert(this->target.kind == 'p' && this->target->info->tag == T_CHOICE);
     auto cid = inspect::xget_choice_id(this->target);
     for(auto * set: this->guards)
-      set->escape_set.insert(cid);
+      if(set) // A partial set application has not assigned its set yet.
+        set->escape_set.insert(cid);
   }
 
   // The slow path of rvalue: the variable crossed set guards, and the value

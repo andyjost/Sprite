@@ -482,6 +482,13 @@ def _make_one(program_name, plan, name, args, kwds, *, dependencies_built=False)
         if job is target:
           continue
         source = _filenames.curryfilename(job.currentfile)
+        if args.so:
+          compiler = plan.stages[-2].step
+          # An earlier target may have built this import privately. Validate
+          # the command's receipt before rebuilding from the original source.
+          if compiler.build.object(_filenames.module_name(source),
+              compiler, job.currypath) is not None:
+            continue
         _reset_changed_imports(plan.interp, source, plan=plan)
         toolchain.makecurry(plan, source, job.currypath,
             is_sourcefile=True, resolved_path=True, image_importing=True)
@@ -528,8 +535,15 @@ def _convert_icy(program_name, name, args, plan, *, dependencies_built=False):
     graph = JobGraph(plan, config.currypath(), importing=True)
     for dependency in imports_of(name, plan.interp):
       graph.add(dependency)
+    compiler = plan.stages[-2].step
     for job in graph.jobs:
       source = _filenames.curryfilename(job.currentfile)
+      # An earlier standalone conversion may have built this import in a
+      # private directory. Validate and reuse the command's receipt before
+      # the graph's original source sends it through the pipeline again.
+      if compiler.build.object(_filenames.module_name(source),
+          compiler, job.currypath) is not None:
+        continue
       _reset_changed_imports(plan.interp, source, plan=plan)
       toolchain.makecurry(plan, source, job.currypath,
           is_sourcefile=True, resolved_path=True, image_importing=True)

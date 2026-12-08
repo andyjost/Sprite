@@ -1,6 +1,7 @@
 '''Classes for the constructors of a loaded Curry module.'''
 
 import re
+from ..exceptions import StaleError
 from ..utility import locking
 
 from .terms import (
@@ -52,7 +53,11 @@ class _ConstructorMeta(type):
     return term
 
   def __str__(cls): return str(constructor_term(cls))
-  def __repr__(cls): return repr(constructor_term(cls))
+  def __repr__(cls):
+    try:
+      return repr(constructor_term(cls))
+    except StaleError:
+      return '<Constructor %s (stale)>' % cls.__name__
   def __hash__(cls): return hash(constructor_term(cls))
   def __eq__(cls, other):
     # Type comparisons, the ABC caches among them, never read a held class

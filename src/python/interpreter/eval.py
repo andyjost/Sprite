@@ -128,6 +128,17 @@ def _live_values(interp, session, values):
     yield value
 
 
+def _results_check(interp, session):
+  started = False
+  def check():
+    nonlocal started
+    if session is not interp._session:
+      raise StaleError('the interpreter was reset while consuming results' if started
+          else 'the interpreter was reset before consuming the results')
+    started = True
+  return check
+
+
 def _run(interp, goal, convert, answer=False, session=None, search=None):
   if session is None:
     session = interp._session
@@ -183,7 +194,8 @@ def _evaluate(interp, args, kwds, raw, search=None):
   goal = goals.make_goal(interp, args, exprtype=kwds.pop('exprtype', None), anchors=kwds)
   text = goal.text or _lazy_text(args[0])
   convert = None if raw else _converter(interp, expressions.result_type(interp, goal.expr), variables)
-  return Results(_run(interp, goal, convert, session=session, search=search), text)
+  return Results(_run(interp, goal, convert, session=session, search=search), text,
+      check=_results_check(interp, session))
 
 
 def solve(interp, goal, *, search=None):
@@ -218,7 +230,7 @@ def solve(interp, goal, *, search=None):
     goal = goals.make_goal(interp, args)
     convert = _converter(interp, expressions.result_type(interp, goal.expr), all_vars)
     values = _run(interp, goal, convert, answer=True, session=session, search=search)
-  return Results(values, _lazy_text(value))
+  return Results(values, _lazy_text(value), check=_results_check(interp, session))
 
 
 def _yield_type(interp, printer):
