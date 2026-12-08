@@ -223,10 +223,17 @@ def diagnostic_mapping(filename, mapper):
 @contextmanager
 def effective_imports():
   token = _effective_imports.set(True)
+  # A second guard covers an interrupt at the first reset.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _effective_imports.reset(token)
   finally:
-    _effective_imports.reset(token)
+    try:
+      _effective_imports.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 def searchdirs(file_in, currypath):

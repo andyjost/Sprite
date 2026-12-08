@@ -165,13 +165,21 @@ def loader_inputs(records=None, interp=None):
   current = _loader_inputs.get()
   token = _loader_inputs.set(_LoaderInputs(records, interp)) \
       if current is None or records is not None else None
+  # A second guard covers an interrupt at the first reset.
   try:
-    if token is None:
-      current.inherit(interp)
-    yield _loader_inputs.get()
+    try:
+      if token is None:
+        current.inherit(interp)
+      yield _loader_inputs.get()
+    finally:
+      if token is not None:
+        _loader_inputs.reset(token)
   finally:
-    if token is not None:
-      _loader_inputs.reset(token)
+    try:
+      if token is not None:
+        _loader_inputs.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 def with_loader_inputs(function):
@@ -276,10 +284,17 @@ _translation_interp = ContextVar('translation_interp', default=None)
 @contextmanager
 def resolving(interp):
   token = _translation_interp.set(interp)
+  # A second guard covers an interrupt at the first reset.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _translation_interp.reset(token)
   finally:
-    _translation_interp.reset(token)
+    try:
+      _translation_interp.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 def with_resolution(function):

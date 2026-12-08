@@ -258,6 +258,70 @@ namespace
   }
   struct Holding {};
 
+  // Product ownership must be retired without Python bytecode between the
+  // individual stores. Two enclosing finally clauses may call this ticket;
+  // the second call also covers an interrupt before the first call starts.
+  struct ProductLockExit
+  {
+    long long pid;
+    pybind11::object path, mutex, registry, locks, descriptors, held;
+    pybind11::function close;
+    int fd = -1;
+    bool done = false;
+    ProductLockExit(long long pid, pybind11::object path,
+        pybind11::object mutex, pybind11::object registry,
+        pybind11::object locks, pybind11::object descriptors,
+        pybind11::function close)
+      : pid(pid), path(path), mutex(mutex), registry(registry),
+        locks(locks), descriptors(descriptors), close(close)
+    {}
+    void file(int descriptor, pybind11::object entries)
+    { fd = descriptor; held = entries; }
+    void operator()()
+    {
+      namespace py = pybind11;
+      if(done || pid != curryrt::platform::process_id()) return;
+      std::exception_ptr failure;
+      auto finish = [&](auto action)
+      {
+        try { action(); }
+        catch(...) { if(!failure) failure = std::current_exception(); }
+      };
+      // Waiting for the registry can dispatch a signal. Remember it, finish
+      // retirement, and propagate it only after releasing both mutexes.
+      for(;;)
+      {
+        try { lock_state(registry).acquire(true, -1); break; }
+        catch(py::error_already_set const & error)
+        {
+          if(!error.matches(PyExc_KeyboardInterrupt)) throw;
+          if(!failure) failure = std::current_exception();
+        }
+      }
+      done = true;
+      if(fd >= 0)
+      {
+        finish([&] { held.attr("pop")(path, py::none()); });
+        finish([&] { descriptors.attr("discard")(fd); });
+        // Retained at registration: the platform's os.close builtin runs no
+        // Python bytecode and keeps its existing EINTR/CRT behavior.
+        finish([&] { close(fd); });
+      }
+      finish([&]
+      {
+        auto entry = locks[path].cast<py::tuple>();
+        auto users = entry[1].cast<size_t>();
+        if(users == 1) locks.attr("pop")(path);
+        else locks[path] = py::make_tuple(mutex, users - 1);
+      });
+      // HostLock::release dispatches signals only after releasing ownership.
+      // Do not retry it if that dispatch raises KeyboardInterrupt.
+      finish([&] { lock_state(mutex).release(); });
+      finish([&] { lock_state(registry).release(); });
+      if(failure) std::rethrow_exception(failure);
+    }
+  };
+
   void register_host_locks(pybind11::module_ mod)
   {
     namespace py = pybind11;
@@ -266,6 +330,15 @@ namespace
     drain_logs = drain.release().ptr();
     py::class_<HostLock>(mod, "_HostLock")
       .def(py::init<bool>());
+    py::function close = py::module_::import("os").attr("close");
+    py::class_<ProductLockExit>(mod, "_ProductLockExit")
+      .def(py::init([close](
+          long long pid, py::object path, py::object mutex,
+          py::object registry, py::object locks, py::object descriptors)
+        { return new ProductLockExit(pid, path, mutex, registry,
+                                     locks, descriptors, close); }))
+      .def("file", &ProductLockExit::file)
+      .def("__call__", &ProductLockExit::operator());
     py::class_<Holding>(mod, "_Holding")
       .def(py::init<>())
       .def("__enter__", [](Holding &)

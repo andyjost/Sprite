@@ -228,10 +228,17 @@ class Interpreter(object):
   @contextlib.contextmanager
   def _using_path(self, values):
     token = self._path_view.set(list(values))
+    # A second guard covers an interrupt at the first reset.
     try:
-      yield
+      try:
+        yield
+      finally:
+        self._path_view.reset(token)
     finally:
-      self._path_view.reset(token)
+      try:
+        self._path_view.reset(token)
+      except RuntimeError: # This token was already reset.
+        pass
 
   @contextlib.contextmanager
   def _private_modules(self):
