@@ -4,6 +4,7 @@ from ...objects import CurryPackage
 from ...utility import binding, filesys, curryname
 from ...utility.locking import native_metadata
 from ...objects.handle import getHandle
+import copy, types
 
 class ICurry2TargetSource(object):
   manages_product_lock = True
@@ -85,18 +86,23 @@ class ICurry2TargetSource(object):
       if existing is not None and not isinstance(existing, CurryPackage):
         return self._generate(file_in, currypath, icurry, **ignored)
       with _ImportTransaction(self.interp) as temporary:
-        # A shallow private view shares existing parents. Restore the bindings
-        # made by the raw import before retiring its temporary native owner.
-        for prefix in list(curryname.prefixes(icurry.fullname))[1:]:
-          parent, _, local = prefix.rpartition('.')
-          package = self.interp.modules.get(parent)
+        # Give the temporary child private parent bindings. Undoing stores
+        # in shared parents cannot revoke references taken by other threads.
+        for prefix in list(curryname.prefixes(icurry.fullname))[:-1]:
+          package = self.interp.modules.get(prefix)
           if package is not None:
-            mappings = [vars(package)]
+            private = types.ModuleType.__new__(type(package), package.__name__)
+            vars(private).update(vars(package))
             raw = getHandle(package).icurry
             if isinstance(raw, icurry_types.IPackage):
-              mappings.append(raw)
-            for mapping in mappings:
-              temporary.publish(mapping, local, mapping.get(local, binding.del_))
+              setattr(private, '.icurry', copy.copy(raw))
+            self.interp.modules[prefix] = private
+            parent, _, local = prefix.rpartition('.')
+            if parent:
+              ancestor = self.interp.modules[parent]
+              setattr(ancestor, local, private)
+              if isinstance(ancestor, CurryPackage):
+                getHandle(ancestor).icurry[local] = getHandle(private).icurry
         try:
           temporary.owner = rt.Module.find_or_create(
               self.interp._its, icurry.fullname, runtime_tables=True)

@@ -103,6 +103,7 @@ class _ImportTransaction:
     self.interp = interp
     self.enclosing = enclosing
     self.owner = self.bom = None
+    self.modules = []
     self.publications = []
     self.undos = []
     self.committed = False
@@ -123,6 +124,10 @@ class _ImportTransaction:
 
   def __exit__(self, *exc):
     if not self.committed:
+      # A reader may have retained a wrapper during publication. Revoke it
+      # before restoring bindings or allowing its native tables to be reused.
+      for module in self.modules:
+        setattr(module, '.retired', True)
       # A per-binding commit is not a transaction commit. Even an interrupt
       # between those commits must restore all the bindings.
       for publication in reversed(self.undos):
@@ -467,6 +472,9 @@ def _provisionalModule(interp, imodule, commit=True, enclosing=None):
   '''
   obj = objects.create_module_or_package(interp, imodule)
   with _ImportTransaction(interp, enclosing) as transaction:
+    # Removing the provisional registry entry is not attachment rollback:
+    # the enclosing publication still owns this wrapper until its commit.
+    (enclosing or transaction).modules.append(obj)
     transaction.publish(interp.modules, imodule.fullname, obj)
     packagename, _, modulename = imodule.fullname.rpartition('.')
     if packagename and commit:
