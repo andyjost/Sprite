@@ -41,28 +41,126 @@ def compile(interp, string, imports=None, modulename=None):
     raise exceptions.ModuleExistsError(
         "module %r is loaded; call curry.reset() and compile again, or omit name= and the module header for a fresh module"
         % modulename)
-  string = _module_source(string, modulename, stmts)
+  source, edits = _module_source(string, modulename, stmts)
   moduleobj, icur = toolchain.str2module(
-      interp, string, currypath
+      interp, source, currypath
     , modulename=modulename
     , keep_temp_files=interp.flags['keep_temp_files']
     , postmortem=interp.flags['postmortem']
+    , diagnostic_mapper=lambda report, filename: _module_diagnostic(
+        report, string, source, edits, filename)
     )
   return moduleobj
 
 def _module_source(string, modulename, stmts):
+  # Record each edit in the coordinates of the source just before that edit.
+  edits = []
   header = re.search(r'^\s*module\s+([\w.]+)\b', string, re.M)
   if header:
+    if header[1] != modulename:
+      edits.append((header.start(1), len(header[1]), len(modulename)))
     string = string[:header.start(1)] + modulename + string[header.end(1):]
     start = header.start(1) + len(modulename)
     where = re.search(r'\bwhere\b', string[start:])
     if where is None:
-      return string
+      return string, edits
     end = where.end() + start
-    return string[:end] + '\n' + '\n'.join(stmts) + string[end:]
+    inserted = '\n' + '\n'.join(stmts)
+    edits.append((end, 0, len(inserted)))
+    return string[:end] + inserted + string[end:], edits
   if '.' in modulename:
     stmts = ['module %s where' % modulename] + list(stmts)
-  return '%s\n%s' % ('\n'.join(stmts), string)
+  inserted = '\n'.join(stmts) + '\n'
+  return inserted + string, [(0, 0, len(inserted))]
+
+
+def _module_diagnostic(report, original, source, edits, filename):
+  """Map only exact generated-file references and their source excerpts."""
+  lines = source.splitlines(keepends=True)
+  originals = original.splitlines()
+  def position(line, column):
+    # Front-end columns count tab stops, not characters. Never clamp a
+    # position: inserted text and out-of-bounds coordinates have no inverse.
+    line, column = int(line), int(column)
+    if not 1 <= line <= len(lines) or column < 1:
+      return None
+    offset = sum(map(len, lines[:line - 1]))
+    visual = 1
+    for char in lines[line - 1]:
+      if visual >= column or char in '\r\n':
+        break
+      offset += 1
+      visual += 8 - (visual - 1) % 8 if char == '\t' else 1
+    if visual != column:
+      return None
+    for start, removed, inserted in reversed(edits):
+      if start <= offset < start + inserted:
+        return None
+      elif offset >= start + inserted:
+        offset += removed - inserted
+    if not 0 <= offset <= len(original):
+      return None
+    prefix = original[:offset]
+    number = prefix.count('\n') + 1
+    if number > len(originals):
+      return None
+    return number, len(prefix.rsplit('\n', 1)[-1].expandtabs(8)) + 1
+
+  # Accept either separator spelling of this exact path, never a suffix.
+  path = r'[\\/]'.join(re.escape(part) for part in filename.replace('\\', '/').split('/'))
+  reference = re.compile(r'(?<![\w./\\])' + path + r':(\d+):(\d+)(?:-(\d+):(\d+))?')
+  header = re.compile(r'^([^\r\n]*?\.curry):(\d+):(\d+)(?:-(\d+):(\d+))?.*\b(?:Error|Warning):')
+  gutter = re.compile(r'^(\s*)(\d+)( \| ?)(.*)$')
+  caret = re.compile(r'^(\s*\| )( *)(\^+)(.*)$')
+  mapped = []
+  own = False
+  excerpt = None
+  caret_gutter = None
+  anchor = None
+  for part in report.splitlines(keepends=True):
+    ending = part[len(part.rstrip('\r\n')):]
+    text = part.rstrip('\r\n')
+    match = header.match(text)
+    if match:
+      own = match[1].replace('\\', '/') == filename.replace('\\', '/')
+      anchor = (int(match[2]), int(match[3])) if own else None
+      excerpt = None
+      caret_gutter = None
+    elif own and (match := gutter.match(text)):
+      excerpt = int(match[2])
+      caret_gutter = None
+      column = anchor[1] if anchor and anchor[0] == excerpt else 1
+      target = position(excerpt, column)
+      if target:
+        number = str(target[0]).rjust(len(match[2]))
+        prefix = match[1] + number + match[3]
+        caret_gutter = ' ' * (len(match[1]) + len(number)) + match[3]
+        text = prefix + originals[target[0] - 1].expandtabs(8)
+      mapped.append(text + ending)
+      continue
+    elif own and excerpt is not None and (match := caret.match(text)):
+      first = position(excerpt, len(match[2]) + 1)
+      last = position(excerpt, len(match[2]) + len(match[3]))
+      if caret_gutter is not None and first and last and first[0] == last[0]:
+        text = caret_gutter + ' ' * (first[1] - 1) + '^' * (last[1] - first[1] + 1) + match[4]
+
+    added = False
+    def replace(match):
+      nonlocal added
+      first = position(match[1], match[2])
+      last = position(match[3], match[4]) if match[3] else first
+      if first is None or last is None:
+        added = True
+        return match[0]
+      location = '%d:%d' % first
+      if match[3]:
+        location += '-%d:%d' % last
+      return match[0][:match.start(1) - match.start()] + location
+    text = reference.sub(replace, text)
+    if added:
+      text += ' (in text added by curry.compile)'
+    mapped.append(text + ending)
+  return ''.join(mapped)
 
 
 @fork_work
