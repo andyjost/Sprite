@@ -30,12 +30,48 @@
 
 namespace curryrt
 {
+  // Only the outermost scheduler may drain this debt: every step of the
+  // state must have unwound. Clear it before collecting, since finalizers
+  // can enter another evaluation. Normal mode services the request once;
+  // stress mode owes a collection for every counted step since the last.
+  static void collect_pending(RuntimeState * rts)
+  {
+    assert(!rts->in_recursive_call());
+    size_t const steps = rts->gc_steps;
+    rts->gc_steps = 0;
+    if(g_gc_collect)
+    {
+      run_gc();
+      if(gc_stress())
+        for(size_t i = 1; i < steps; ++i)
+          run_gc();
+    }
+  }
+
   Expr RuntimeState::procD()
   {
     HeapScope lock;
     if(this->escalated && !on_evaluation_worker())
       return worker_evaluate(*this);
-    Expr value = this->procD_loop();
+    Expr value;
+    try
+    {
+      value = this->procD_loop();
+    }
+    catch(...)
+    {
+      // A limit or host exception can interrupt a counted step, including
+      // restart propagation. Nested callers must unwind first. Leave no
+      // debt on a low-level state that its caller might resume afterward.
+      if(!this->in_recursive_call())
+      {
+        // procD_loop's scope has unwound too. A different state's caller
+        // may still be in a step, so restore the collector's nesting guard.
+        EvaluationScope evaluation_scope;
+        collect_pending(this);
+      }
+      throw;
+    }
     if(this->escalation_requested)
     {
       this->escalation_requested = false;
@@ -148,18 +184,7 @@ namespace curryrt
         case E_GC      : C->forced_rotate = true;
                          if(this->in_recursive_call())
                            return this->yield_control(E_GC);
-                         {
-                           // A restart reached this safepoint only after
-                           // every enclosing step counted it. Stress mode
-                           // owes a collection for each of those counts;
-                           // a normal collection services them all at once.
-                           size_t const restarts = this->restart_steps;
-                           this->restart_steps = 0;
-                           run_gc();
-                           if(gc_stress())
-                             for(size_t i = 1; i < restarts; ++i)
-                               run_gc();
-                         }
+                         collect_pending(this);
                          continue;
         // E_ROTATE names the queue to rotate (see check_interrupts).  A
         // nested procD rotates its own queue as well, when that queue holds
@@ -184,6 +209,15 @@ namespace curryrt
                          }
                          this->rotate_target = nullptr;
                          this->rotate(Q, true);
+                         // Keep the chosen rotation and queue order. If
+                         // its target was nested, hand collection outward
+                         // only after rotating; do not force the new front.
+                         if(g_gc_collect)
+                         {
+                           if(this->in_recursive_call())
+                             return this->yield_control(E_GC);
+                           collect_pending(this);
+                         }
                          continue;
         case E_UNWIND  : if(this->unwind(Q, C))
                            continue;
@@ -205,7 +239,13 @@ namespace curryrt
         case E_DIVERGE : C->forced_rotate = true;
                          return this->yield_control(E_DIVERGE);
         case E_YIELD   : {
+                           // emit_step counts itself. Its event is no
+                           // longer in the graph, so root it across GC.
                            Node * event = this->stream_event;
+                           gc_add_root(event);
+                           std::unique_ptr<Node, decltype(&gc_remove_root)>
+                               keep_event(event, gc_remove_root);
+                           collect_pending(this);
                            this->stream_event = nullptr;
                            this->stream_yielded = true;
                            C->scan.reset();
@@ -222,7 +262,7 @@ namespace curryrt
                            tag = E_GC;
                            goto redoD;
                          }
-                         this->restart_steps = 0;
+                         this->gc_steps = 0;
                          tag = inspect::tag_of(C->root);
                          goto redoD;
         // A set guard at the root: the value of the set function is a
@@ -385,9 +425,7 @@ namespace curryrt
       SCHEDULER_COUNT_SHARED(redex, C);
       if(__builtin_expect(last, 0))
         return E_TERMINATE;
-      if(status == E_RESTART)
-        ++this->restart_steps;
-      else
+      if(status != E_RESTART)
         status = this->check_interrupts(status);
     }
     return status;

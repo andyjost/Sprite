@@ -1,10 +1,10 @@
-'''Restarting steps reach the collector without changing rewrite counts (#272).'''
+'''Counted exits reach the collector without changing the schedule (#272).'''
 import cytest # from ./lib; must be first
 import json, os, unittest
 from unittest import mock
 
 
-CHILD = r'''
+SETUP = r'''
 import curry, json
 curry.reset(backend='cxx', jit='off', rotation='steps:65536')
 m = curry.compile("""module RestartSafepoint where
@@ -25,7 +25,18 @@ capsule :: Int
 capsule = head (sortValues (set0 bound))
 nested :: Int
 nested = head (sortValues (set0 capsule))
+rotateValues :: Int -> Int
+rotateValues x = (x + 1) ? (x + 2)
+rotateCapsule :: [Int]
+rotateCapsule = sortValues (set1 rotateValues 0)
+rotateOuter :: [Int]
+rotateOuter = rotateCapsule ? [3]
+rotateNested :: [[Int]]
+rotateNested = sortValues (set0 rotateCapsule)
 """)
+'''
+
+CHILD = SETUP + r'''
 results = {}
 for name in ('bound', 'private', 'substitution', 'normal', 'capsule', 'nested'):
   before = curry.stats()
@@ -38,15 +49,185 @@ print(json.dumps(results))
 
 
 class TestRestartSafepoint(cytest.TestCase):
+  def run_child(self, code, stress):
+    # Leave interpret to the runner; children are bounded on every platform.
+    with mock.patch.dict(os.environ, {'SPRITE_GC_STRESS': str(stress)}):
+      proc = cytest.run_in_subprocess(code, timeout=120)
+    self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+    return json.loads(proc.stdout)
+
+  def test_rotation_collections(self):
+    # The fork queues two id steps, each of which returns a final value.
+    # Both rotations must collect before either value leaves the scheduler.
+    code = r'''
+import cytest, curry, json
+curry.reset(backend='cxx', jit='off', rotation='steps:1')
+p = curry.import_('Prelude')
+goal = cytest.raw.expr(cytest.raw.choice([p.id, 1], [p.id, 2]))
+before = curry.stats()
+values = [int(str(value)) for value in cytest.raw.values(goal)]
+after = curry.stats()
+print(json.dumps(dict(values=values, **{
+    key: after[key] - before[key] for key in ('steps', 'forks', 'collections')})))
+'''
+    for stress in ('0', '1'):
+      with self.subTest(stress=stress):
+        result = self.run_child(code, stress)
+        print('rotation', stress, result)
+        self.assertEqual(result['values'], [1, 2])
+        self.assertEqual((result['steps'], result['forks']), (2, 1))
+        if stress == '1':
+          self.assertGreaterEqual(result['collections'], result['steps'])
+
+  def test_nested_rotation_collections(self):
+    # Cover a nested rotation target and a target outside the capsule.
+    code = SETUP.replace('steps:65536', 'steps:1') + r'''
+results = {}
+for name in ('rotateCapsule', 'rotateOuter', 'rotateNested'):
+  before = curry.stats()
+  values = list(curry.eval(getattr(m, name)))
+  after = curry.stats()
+  results[name] = dict(values=values, **{
+      key: after[key] - before[key] for key in ('steps', 'forks', 'collections')})
+print(json.dumps(results))
+'''
+    plain, stress = (self.run_child(code, mode) for mode in (0, 1))
+    for name, values in dict(rotateCapsule=[[1, 2]],
+                             rotateOuter=[[3], [1, 2]],
+                             rotateNested=[[[1, 2]]]).items():
+      with self.subTest(goal=name):
+        print(name, 'plain', plain[name], 'stress', stress[name])
+        self.assertEqual(plain[name]['values'], values)
+        self.assertEqual(stress[name]['values'], values)
+        for key in ('steps', 'forks'):
+          self.assertEqual(stress[name][key], plain[name][key])
+        self.assertGreaterEqual(stress[name]['collections'], stress[name]['steps'])
+
+  def test_limit_during_restart_and_resume(self):
+    # Every limit includes the enclosing frames of each restart, and the
+    # same state resumes after the exception. Also check nested E_GC debt.
+    code = SETUP + r'''
+import cytest
+from curry.backends.cxx import curryrtbindings as native
+results = {}
+for name, steps in (('bound', 13), ('capsule', 25), ('nested', 37)):
+  rows = []
+  for limit in range(1, steps + 1):
+    rts = native.RuntimeState(cytest.raw.interp(), cytest.raw.expr(getattr(m, name)))
+    try:
+      rts.step_limit = limit
+      before = native.gc_collections()
+      try:
+        rts.next()
+      except native.StepLimitReached:
+        pass
+      else:
+        raise AssertionError('the limit did not terminate the evaluation')
+      stopped = rts.steps_total
+      collections = native.gc_collections() - before
+      assert stopped == limit, (name, limit, stopped)
+      if native.gc_stress():
+        assert collections >= stopped, (name, limit, collections, stopped)
+      rts.step_limit = native.NOLIMIT
+      before = native.gc_collections()
+      values = [int(str(value)) for value in rts.generate_values()]
+      remaining = rts.steps_total - stopped
+      if native.gc_stress():
+        assert native.gc_collections() - before >= remaining, (name, limit)
+      assert values == [42], (name, limit, values)
+      rows.append((stopped, remaining, rts.forks_total, values))
+    finally:
+      rts.close()
+  results[name] = rows
+print(json.dumps(results))
+'''
+    plain, stress = (self.run_child(code, mode) for mode in (0, 1))
+    self.assertEqual(stress, plain)
+    print('restart limits and same-state resume:',
+          {name: len(rows) for name, rows in stress.items()})
+
+  def test_stream_yield_collections(self):
+    # Each emit counts itself but returns E_YIELD without check_interrupts.
+    code = r'''
+import curry, json
+curry.reset(backend='cxx', jit='off', rotation='steps:1')
+m = curry.import_('StreamChannel')
+stream = curry.stream(m.three)
+rows = []
+try:
+  for expected in (1, 2, 3):
+    before = curry.stats()
+    value = next(stream)
+    after = curry.stats()
+    assert value == expected, value
+    rows.append(dict(value=value, **{
+        key: after[key] - before[key] for key in ('steps', 'forks', 'collections')}))
+finally:
+  stream.close()
+print(json.dumps(rows))
+'''
+    plain, stress = (self.run_child(code, mode) for mode in (0, 1))
+    for normal, collected in zip(plain, stress):
+      print('stream', 'plain', normal, 'stress', collected)
+      for key in ('value', 'steps', 'forks'):
+        self.assertEqual(collected[key], normal[key])
+      self.assertGreaterEqual(collected['collections'], collected['steps'])
+
+  def test_independent_states_and_reset(self):
+    # Two evaluations can be active on separate threads, but heap ownership
+    # serializes their native steps. The collection debt belongs to each state.
+    code = SETUP + r'''
+import cytest, threading
+from concurrent.futures import ThreadPoolExecutor
+from curry.backends.cxx import curryrtbindings as native
+states = [native.RuntimeState(cytest.raw.interp(), cytest.raw.expr(m.nested))
+          for _ in range(2)]
+barrier = threading.Barrier(2)
+def evaluate(rts):
+  barrier.wait(timeout=30)
+  values = [int(str(value)) for value in rts.generate_values()]
+  return (values, rts.steps_total, rts.forks_total)
+try:
+  before = native.gc_collections()
+  with ThreadPoolExecutor(max_workers=2) as pool:
+    results = list(pool.map(evaluate, states))
+  if native.gc_stress():
+    assert native.gc_collections() - before >= sum(row[1] for row in results)
+finally:
+  for rts in states:
+    rts.close()
+# Fresh and reset-created interpreter states start without another run's debt.
+from curry.interpreter import Interpreter
+other = Interpreter(flags=dict(curry.flags))
+fresh = []
+for reset in (False, True):
+  if reset:
+    other.reset()
+  goal = cytest.raw.expr(other.prelude.id, 42, interpreter=other)
+  rts = native.RuntimeState(other, goal)
+  try:
+    before = native.gc_collections()
+    values = [int(str(value)) for value in rts.generate_values()]
+    collections = native.gc_collections() - before
+    assert values == [42] and rts.steps_total == 1
+    if native.gc_stress():
+      assert collections == 1, collections
+    fresh.append((values, rts.steps_total, rts.forks_total))
+  finally:
+    rts.close()
+print(json.dumps(dict(concurrent=results, fresh=fresh)))
+'''
+    plain, stress = (self.run_child(code, mode) for mode in (0, 1))
+    self.assertEqual(stress, plain)
+    self.assertEqual(stress['concurrent'], [[[42], 37, 0]] * 2)
+    print('independent states and reset:', stress)
+
   def test_restart_collections_and_counters(self):
     # Each child has a timeout: a lost restart can loop inside native code.
     # Leave interpret to the runner so the same test covers all and off.
     results = []
     for stress in ('0', '1'):
-      with mock.patch.dict(os.environ, {'SPRITE_GC_STRESS': stress}):
-        proc = cytest.run_in_subprocess(CHILD, timeout=120)
-      self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-      results.append(json.loads(proc.stdout))
+      results.append(self.run_child(CHILD, stress))
     expected = dict(bound=[42], private=[42, 42], substitution=[42],
                     normal=[[41]], capsule=[42], nested=[42])
     for name, values in expected.items():
