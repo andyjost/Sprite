@@ -769,6 +769,9 @@ class TestSlot(cytest.TestCase):
         'Other\\Interactive_3 data\\Dependency.curry',
         'Interactive_3 data/Other/Dependency.curry',
         'Other/Interactive_3 data.curry')
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    for path in foreign:
+      write(path.replace('\\', '/'), '-- dependency\n')
     report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n' +
         ''.join(path + ':4:1 Error: dependency\n    previous at ' + path +
             ':3:1\n' for path in foreign))
@@ -785,6 +788,52 @@ class TestSlot(cytest.TestCase):
     expected = report.replace(first.file_in, second.file_in).replace(
         'undefined in Interactive_3', 'undefined in Interactive_4')
     self.assertEqual(second.error, expected)
+
+  def test_module_word_before_positioned_path(self):
+    for separator in ['/', '\\']:
+      with self.subTest(separator=separator):
+        first = self.slot('Interactive_3', text='f=x\n' + separator)
+        path = 'Other' + separator + 'Dependency.curry'
+        report = 'M.curry:2:3 Error: undefined in Interactive_3 at ' + path + ':4:1'
+        error = curry.CompileError(report)
+        error.stderr = report
+        first.update_error(error)
+        second = self.slot('Interactive_4', text='f=x\n' + separator)
+        self.assertEqual(second.error, report.replace(
+            'undefined in Interactive_3', 'undefined in Interactive_4'))
+
+  def test_spaced_path_replay_uses_current_files(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    for separator in ['/', '\\']:
+      for state in ['exists', 'missing', 'removed', 'other-cwd']:
+        for quote in ['', "'", '"']:
+          with self.subTest(separator=separator, state=state, quote=quote):
+            native = os.path.join('Other', 'Interactive_3 data', 'Dependency.curry')
+            if state != 'missing':
+              write(native, '-- dependency\n')
+            path = native.replace(os.sep, separator)
+            source = 'f=x\n-- ' + repr((separator, state, quote))
+            first = self.slot('Interactive_3', text=source)
+            report = ('M.curry:2:3 Error: undefined in Interactive_3 at ' +
+                quote + path + quote + ':4:1-4:2\n')
+            error = curry.CompileError(report)
+            error.stderr = report
+            first.update_error(error)
+            if state == 'removed':
+              os.unlink(native)
+            elsewhere = os.path.join(self.tmpdir, 'elsewhere')
+            os.makedirs(elsewhere, exist_ok=True)
+            with contextlib.chdir(elsewhere if state == 'other-cwd' else self.tmpdir):
+              second = self.slot('Interactive_4', text=source)
+            expected = report.replace('undefined in Interactive_3',
+                'undefined in Interactive_4')
+            if state != 'exists':
+              # Without a file the last whitespace-free run is protected;
+              # the earlier component remains ambiguous prose and renames.
+              expected = expected.replace('Interactive_3 data', 'Interactive_4 data')
+            self.assertEqual(second.error, expected)
+            if os.path.exists(native):
+              os.unlink(native)
 
   def test_program_error(self):
     '''A positioned error of the front end is stored; another failure is not.'''

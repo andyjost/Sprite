@@ -480,16 +480,55 @@ def is_program_error(stderr):
      and _PROGRAM_ERROR.search(stderr) is not None \
      and _MISSING_MODULE.search(stderr) is None
 
+def positioned_paths(text):
+  '''
+  Yields (start, end) offsets of paths ending at .curry[:line:column].
+
+  At replay, choose the longest candidate naming an existing file. Candidates
+  start at the beginning of a delimiter-bounded segment or after whitespace;
+  they end before a position marker (optionally separated by a closing quote).
+  Quotes, CR/LF and <>:;,() delimit segments, except a drive's colon. Both
+  slash forms are treated as separators for the filesystem lookup only.
+  The pinned front end prints unquoted absolute imported paths, spaces intact.
+  Relative candidates resolve against the current working directory. If no
+  candidate is a file, use the final whitespace-free run, as before #390.
+  Thus a missing file or a changed working directory can leave the beginning
+  of a spaced path unprotected. Quoted paths use the same rule; literal quotes
+  or the other delimiters in filenames are not supported. If several suffixes
+  exist, the longest wins, even if it includes words intended as prose.
+  '''
+  pattern = re.compile(
+      r'''(?:[A-Za-z]:)?[^\r\n'"<>:;,()]*?\.curry(?=['"]?:\d+:\d+)''')
+  for match in pattern.finditer(text):
+    segment = match[0]
+    starts = [word.start() for word in re.finditer(r'(?<!\S)\S', segment)]
+    for start in starts:
+      candidate = segment[start:].replace('\\', os.sep).replace('/', os.sep)
+      if os.path.isfile(candidate):
+        break
+    else:
+      start = starts[-1]
+    yield match.start() + start, match.end()
+
 def rename_in_message(text, old, new):
-  '''Renames module words without changing paths of other source files.'''
-  # The slot has already rebound the exact input path. Protect qualified
-  # paths before substituting module words (including a bare input filename).
-  # Paths can contain spaces, but cannot continue onto another diagnostic line.
-  component = r'''[^\r\n'"<>:;,()]*'''
+  '''Renames module words outside the paths selected by positioned_paths.'''
+  # The slot has already rebound the exact input path. Keep the old protection
+  # for unpositioned qualified paths, and rename a bare input filename too.
+  component = r'''[^\s'"<>:;,()]*'''
   pattern = re.compile(
       r'(?P<path>' + component + r'[/\\]' + component + r'\.curry\b)'
       r'|(?<!\w)%s(?!\w)' % re.escape(old))
-  return pattern.sub(lambda match: match[0] if match['path'] else new, text)
+  def rename(part):
+    return pattern.sub(lambda match: match[0] if match['path'] else new, part)
+  parts = []
+  end = 0
+  for start, stop in positioned_paths(text):
+    path = text[start:stop]
+    if '/' in path or '\\' in path or any(char.isspace() for char in path):
+      parts.extend((rename(text[end:start]), path))
+      end = stop
+  parts.append(rename(text[end:]))
+  return ''.join(parts)
 
 def icurry_modulename(text):
   '''The module name an ICurry text declares, or None.'''
