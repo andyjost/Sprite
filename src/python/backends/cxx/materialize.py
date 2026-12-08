@@ -451,7 +451,6 @@ def compile_pending(entry):
   module then stays trapped.
   '''
   from . import image, tiered, toolchain
-  from ...toolchain import _findcurry
   interp = entry.interp()
   moduleobj = entry.module()
   if interp is None or moduleobj is None:
@@ -509,9 +508,7 @@ def compile_pending(entry):
     # Cpp2So prepares its dependencies through the interpreter. It owns the
     # production lock for compilation/publication and accepts another winner.
     with _productlock.locked(cppfile):
-      _findcurry.verify_loaded_product(cppfile, interp)
       cache.write_file(cppfile, text)
-      toolchain.DiskBuild(interp).verify(published=(cppfile,), paths=(cppfile,))
     sofile = cpp2so(cppfile, currypath, is_sourcefile=True)
   steps = []
   for ifun in imodule.functions.values():

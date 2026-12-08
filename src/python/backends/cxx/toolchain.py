@@ -521,7 +521,6 @@ class DiskBuild:
   def __init__(self, interp):
     self.interp = interp
     self.objects = {}
-    self.verified = {}
 
   def _source(self, name, currypath):
     if name.endswith(('.curry', '.icy', '.img', '.cpp', config.module_object_suffix())):
@@ -561,7 +560,6 @@ class DiskBuild:
   def imports(self, names, currypath):
     from . import image
     from ...utility.binding import binding
-    self.verify()
     currypath = _findcurry.import_path(self.interp, currypath)
     if currypath is None:
       currypath = list(self.interp.path)
@@ -588,9 +586,13 @@ class DiskBuild:
       # The ordinary image importer still validates source, route and imports.
       with binding(self.interp.flags, 'inline_budget', budget):
         self.interp._import_(name, currypath=currypath)
+      # Before image-only builds this import mapped the current object.
+      # Keep its byte receipt, but never capture stale planned outputs.
+      generation = _findcurry.loaded_generation(name, self.interp)
+      if generation is not None:
+        generation.acquire_object(objectfile)
     for name in names:
       visit(name)
-    self.verify()
 
   def reset(self):
     from . import image
@@ -606,16 +608,6 @@ class DiskBuild:
     # remain the one a current object supplied, even for a foreign budget.
     with binding(self.interp.flags, 'inline_budget', budget):
       self.interp.reset()
-
-  def retire_target(self, filename):
-    """Verify the image session before replacing a loaded target's products."""
-    self.verify()
-    generation = _findcurry.generation_for_source(filename, self.interp)
-    if generation is not None:
-      # Reset reloads a loaded Prelude. Unlink the target first so even
-      # that module's old native snapshot is retired before publication.
-      getHandle(self.interp.modules[generation.name]).unlink(self.interp)
-      self.reset()
 
   def remember(self, path):
     from . import image
@@ -647,41 +639,14 @@ class DiskBuild:
       del self.objects[name]
     return None
 
-  def verify(self, *, published=(), paths=None):
-    from . import image, tiered
-    from types import SimpleNamespace
-    # Keep the first observation of every path independently of the session.
-    # Reloading after reset must never bless an outside replacement.
-    generations = []
-    for name in self.interp.modules.copy():
+  def verify(self, except_path=None):
+    # Retiring a compiler session must not hide an unrelated outside write.
+    for name in list(self.interp.modules):
       generation = _findcurry.loaded_generation(name, self.interp)
       if generation is not None:
-        generations.append(generation)
-        receipt = self.verified.setdefault(name,
-            SimpleNamespace(name=name, digests={}))
-        for path, digest in generation.digests.copy().items():
-          receipt.digests.setdefault(path, digest)
-    published = {os.path.realpath(path): image.digest(path) for path in published}
-    paths = None if paths is None else {os.path.realpath(path) for path in paths}
-    for receipt in self.verified.values():
-      for path in receipt.digests:
-        if path not in published and (paths is None or path in paths):
-          _findcurry.verify_product(receipt, path)
-    for generation in generations:
-      receipt = self.verified[generation.name]
-      for path, digest in generation.digests.copy().items():
-        if path not in published and (paths is None or path in paths) \
-            and digest != receipt.digests[path]:
-          _findcurry.verify_product(generation, path)
-    # Only actual publications replace evidence. An interpreted generation
-    # accepts its own outputs; a mapped generation still names its old object.
-    if published:
-      with tiered._state.directory_lock:
-        receipts = list(self.verified.values()) + [
-            generation for generation in generations if generation.object is None]
-        for receipt in receipts:
-          for path in receipt.digests.keys() & published.keys():
-            receipt.digests[path] = published[path]
+        for path in generation.digests:
+          if except_path is None or path != os.path.realpath(except_path):
+            _findcurry.verify_product(generation, path)
 
 
 class ICurry2Cpp(ICurry2TargetSource):
@@ -698,7 +663,7 @@ class ICurry2Cpp(ICurry2TargetSource):
       self.build.verify()
     product = super().__call__(*args, **kwds)
     if self.build is not None:
-      self.build.verify(published=(product,))
+      self.build.verify(except_path=product)
       self.build.reset()
     return product
 
@@ -1287,8 +1252,6 @@ class Cpp2So(object):
           'No .so filename for module %r' % h.fullname
         )
     _findcurry.verify_loaded_product(sofilename, self.interp)
-    if self.build is not None:
-      self.build.verify(paths=(sofilename, self.stampfile(sofilename)))
     return sofilename
 
   def _object_on_disk(self, modulename, currypath):
@@ -1511,11 +1474,6 @@ class Cpp2So(object):
   def __call__(self, file_in, currypath, **ignored):
     from ...toolchain import _destination
     file_in = _destination.canonical(file_in)
-    if self.build is not None:
-      self.build.retire_target(file_in)
-    evidence = self.build
-    if evidence is not None:
-      evidence.verify()
     _findcurry.verify_loaded_product(file_in, self.interp)
     names = self._importedModules(file_in)
     if self.build is not None:
@@ -1607,8 +1565,6 @@ class Cpp2So(object):
       facts = self.product_facts(curryfile, registry) if curryfile else None
       compile_env = msvc.environment()
       with _productlock.locked(file_in) as waited:
-        if evidence is not None:
-          evidence.verify()
         # A producer that published while we prepared or waited wins, even
         # during a forced rebuild.  The stamp is checked without an import.
         # An object that merely postdates the generated file is not taken:
@@ -1633,12 +1589,6 @@ class Cpp2So(object):
             raise
           _system.pexec(fallback, env=compile_env)
         _productlock.log(logger, logging.INFO, 'Compiled %r in %.3f s', file_out, time.monotonic() - compile_start)
-        published = (file_out, self.stampfile(file_out))
-        if evidence is not None:
-          evidence.verify()
-        else:
-          for path in published:
-            _findcurry.verify_loaded_product(path, self.interp)
         # Invalidate the old stamp only for publication. Never unlink the
         # live object while a reader may open it; rename the complete one.
         self.remove_stamp(file_out)
@@ -1649,8 +1599,6 @@ class Cpp2So(object):
           raise exceptions.CompileError(
               'cannot publish %r: %s' % (file_out, error)) from None
         self.write_stamp(file_out, provenance, source_record(cpp))
-        (evidence or DiskBuild(self.interp)).verify(published=published,
-            paths=None if evidence is not None else published)
         _findcurry.verify_loaded_product(file_in)
         with open(file_in, 'rb') as stream:
           if stream.read() == source:
@@ -1771,11 +1719,6 @@ class Cpp2So(object):
       return None
     if _productcache.excluded(_filenames.curryfilename(file_in)):
       return None
-    if self.build is not None:
-      self.build.retire_target(file_in)
-    evidence = self.build
-    if evidence is not None:
-      evidence.verify()
     from ...toolchain import _destination
     names = _interfaces.imports(_filenames.icurryfilename(file_in))
     if self.build is not None:
@@ -1819,21 +1762,8 @@ class Cpp2So(object):
         _productlock.log(logger, logging.INFO, 'module %s: product cache miss', _filenames.logging_module_name(file_in))
       return None
     with _makecurry.compile_clock, _productlock.locked(file_in):
-      cppfile = _filenames.replacesuffix(sofile, '.cpp')
-      published = (cppfile, sofile, self.stampfile(sofile))
-      if evidence is not None:
-        evidence.verify()
-      else:
-        for path in published:
-          _findcurry.verify_loaded_product(path, self.interp)
-      generation = _findcurry.generation_for_source(file_in, self.interp)
-      publication_interp = None if generation is not None \
-          and generation.object is None else self.interp
       try:
-        # An interpreted target owns these outputs. The retained evidence
-        # checks their old bytes; cache admission checks the new ones.
-        with _findcurry.resolving(publication_interp):
-          placed = _productcache.restore(digest, key, directory, names)
+        placed = _productcache.restore(digest, key, directory, names)
       except OSError as exc:
         _productlock.log(logger, logging.WARNING,
             'cannot restore %r from the product cache (%s); it is compiled'
@@ -1842,12 +1772,7 @@ class Cpp2So(object):
         return None
       if placed is None:
         return None
-      # The restored C++ is an output too; stamp its new bytes before
-      # refreshing precisely the paths this restore wrote.
-      with _findcurry.resolving(publication_interp):
-        self.write_stamp(sofile)
-      (evidence or DiskBuild(self.interp)).verify(published=published,
-          paths=None if evidence is not None else published)
+      self.write_stamp(sofile)
     _productlock.log(logger, logging.INFO, 'Restored %r from the product cache', sofile)
     if logger.isEnabledFor(logging.INFO):
       _productlock.log(logger, logging.INFO, 'module %s: product cache hit (%s)',

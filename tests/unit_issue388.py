@@ -64,7 +64,7 @@ class TestOwnPublication(cytest.TestCase):
               assert generation.object is None, 'dependency was loaded natively'
               stamp = pathlib.Path(Cpp2So.stampfile(
                   _filenames.replacesuffix(filename, config.module_object_suffix())))
-              assert str(stamp.resolve()) in generation.digests
+              assert str(stamp.resolve()) not in generation.digests
               assert stamp.read_text().splitlines()[0] == 'stale-runtime'
               observed.append(generation.name)
               if outside:
@@ -87,11 +87,8 @@ class TestOwnPublication(cytest.TestCase):
                    mock.patch.object(ICurry2Cpp, '__call__', refuse_generation):
                   make.main('sprite-make', ['--so', main])
           except ValueError as exc:
-              assert outside, str(exc)
-              assert 'products of module Dependency388 changed' in str(exc), str(exc)
-              print('outside replacement refused:', exc)
+              raise AssertionError(str(exc)) from exc
           else:
-              assert not outside, 'outside replacement was accepted'
               assert observed == ['Dependency388'], observed
               assert compiled == ([] if route == 'hit' else ['Dependency388', 'Main388']), compiled
               expected = dict(restored=2 if route == 'hit' else 0,
@@ -118,14 +115,14 @@ class TestOwnPublication(cytest.TestCase):
   def test_restore_from_cache(self):
     self.run_batch('hit')
 
-  def test_compile_rejects_outside_replacement(self):
+  def test_compile_replaces_stale_native_output(self):
     self.run_batch('off', outside=True)
 
-  def test_restore_rejects_outside_replacement(self):
+  def test_restore_replaces_stale_native_output(self):
     self.run_batch('hit', outside=True)
 
 
-class TestRetainedEvidence(cytest.TestCase):
+class TestNativeInputs(cytest.TestCase):
   def run_child(self, body, route='off'):
     if config.cxx_tool() is None or config.curry_frontend() is None:
       self.skipTest('warm native builds need the Curry front end and C++ compiler')
@@ -171,49 +168,111 @@ class TestRetainedEvidence(cytest.TestCase):
         for path in (dep, main):
             stale(path)
         replaced = []
-        retiring = []
-        retire_target, reset = DiskBuild.retire_target, DiskBuild.reset
-        def retire(build, filename):
-            retiring.append(_filenames.module_name(filename))
-            try:
-                return retire_target(build, filename)
-            finally:
-                retiring.pop()
-        def replace_after_verification(build):
-            if retiring == ['Dependency388'] and not replaced:
-                generation = _findcurry.loaded_generation('Leaf388', build.interp)
-                assert generation is not None, 'leaf was not loaded before retirement'
-                assert 'Leaf388' not in build.objects, 'leaf has a completed receipt'
-                assert _findcurry.loaded_generation('Dependency388', build.interp) is None
-                obj = pathlib.Path(_filenames.replacesuffix(leaf, config.module_object_suffix()))
-                _findcurry.verify_product(generation, str(obj))
-                assert Cpp2So(build.interp).stamp_is_current(str(obj), [root])
+        select = Cpp2So._sofilename
+        def replace_between_uses(compiler, name, *args, **kwds):
+            result = select(compiler, name, *args, **kwds)
+            if name == 'Leaf388' and not replaced:
+                generation = _findcurry.loaded_generation(name, compiler.interp)
+                assert generation is not None
+                obj = pathlib.Path(result)
+                stamp = pathlib.Path(Cpp2So.stampfile(result)).read_bytes()
+                assert compiler.stamp_is_current(result, [root])
                 replacement = obj.with_name(obj.name + '.replacement')
                 replacement.write_bytes(obj.read_bytes() + b'outside replacement\n')
                 os.replace(replacement, obj)
-                replaced.append(str(obj))
-            return reset(build)
-        def refuse_generation(*args, **kwds):
-            raise AssertionError('warm C++ was regenerated')
+                assert pathlib.Path(Cpp2So.stampfile(result)).read_bytes() == stamp
+                replaced.append(result)
+                select(compiler, name, *args, **kwds)
+            return result
         try:
-            with mock.patch.object(DiskBuild, 'retire_target', retire), \
-                 mock.patch.object(DiskBuild, 'reset', replace_after_verification), \
-                 mock.patch.object(ICurry2Cpp, '__call__', refuse_generation), \
+            with mock.patch.object(Cpp2So, '_sofilename', replace_between_uses), \
                  mock.patch.object(config, 'debugging', return_value=True):
                 make.main('sprite-make', ['--so', main])
         except ValueError as exc:
             assert 'products of module Leaf388 changed since it was loaded' in str(exc), str(exc)
-            print('replacement after verification refused:', exc)
+            print('native replacement between uses refused:', exc)
         else:
-            raise AssertionError('replacement after verification was accepted on ' + route)
+            raise AssertionError('replacement between uses was accepted on ' + route)
         assert len(replaced) == 1, replaced
         ''', route)
 
-  def test_compile_rejects_replacement_after_verification(self):
+  def test_compile_rejects_replacement_between_uses(self):
     self.run_replacement('off')
 
-  def test_restore_rejects_replacement_after_verification(self):
+  def test_restore_rejects_replacement_between_uses(self):
     self.run_replacement('hit')
+
+  def test_shared_dependency(self):
+    self.run_child(r"""
+        dep = source('Dependency388', 'value = True\n')
+        mains = [source(name, 'import Dependency388\nmain = value\n')
+            for name in ('Main388', 'Other388')]
+        make.main('sprite-make', ['--so'] + mains)
+        for path in [dep] + mains:
+            stale(path)
+        make.main('sprite-make', ['--so'] + mains)
+        checker = Cpp2So(interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'}))
+        for path in [dep] + mains:
+            assert checker.stamp_is_current(
+                _filenames.replacesuffix(path, config.module_object_suffix()), [root])
+        print('both targets share a current rebuilt dependency')
+        """)
+
+  def test_cooperating_builders(self):
+    self.run_child(r"""
+        import subprocess, sys, time
+        dep = source('Dependency388', 'value = True\n')
+        main = source('Main388', 'import Dependency388\nmain = value\n')
+        make.main('sprite-make', ['--so', main])
+        for path in (dep, main):
+            stale(path)
+        worker = __import__('textwrap').dedent(r'''
+        import os, pathlib, sys, time
+        from curry import config
+        from curry.backends.cxx.toolchain import Cpp2So
+        from curry.toolchain import _filenames
+        from curry.tools import make
+        root, main, number = sys.argv[1:]
+        def wait(name):
+            end = time.monotonic() + 60
+            while not pathlib.Path(root, name).exists():
+                assert time.monotonic() < end, name
+                time.sleep(.01)
+        command, compile = Cpp2So._compileCommand, Cpp2So.__call__
+        def prepare(self, *args, **kwds):
+            result = list(command(self, *args, **kwds))
+            # The private compiler input still carries the original module name.
+            if self._moduleName(args[0]) == 'Dependency388':
+                pathlib.Path(root, 'ready' + number).touch()
+                wait('ready' + str(1 - int(number)))
+                if number == '1':
+                    wait('published')
+            return iter(result)
+        def publish(self, filename, *args, **kwds):
+            result = compile(self, filename, *args, **kwds)
+            if number == '0' and _filenames.module_name(filename) == 'Dependency388':
+                pathlib.Path(root, 'published').touch()
+            return result
+        Cpp2So._compileCommand, Cpp2So.__call__ = prepare, publish
+        make.main('sprite-make', ['--so', main])
+        ''')
+        children = [subprocess.Popen([sys.executable, '-c', worker, root, main, str(n)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for n in range(2)]
+        try:
+            results = [(p.communicate(timeout=90)[0], p.returncode) for p in children]
+        finally:
+            for p in children:
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
+        assert all(code == 0 for _, code in results), results
+        assert pathlib.Path(root, 'published').exists()
+        checker = Cpp2So(interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'}))
+        for path in (dep, main):
+            assert checker.stamp_is_current(
+                _filenames.replacesuffix(path, config.module_object_suffix()), [root])
+        print('both cooperating builders passed; shared tree is current')
+        """)
 
   def run_first_use(self, route):
     self.run_child(r'''

@@ -314,8 +314,11 @@ def capture_generation(module, interp):
     candidate = os.path.splitext(objectfile)[0] + '.img' if objectfile else image.filename(sourcefile)
     provenance = candidate if os.path.isfile(candidate) else None
   products = [str(stem) + '.img', provenance]
-  diskobject = objectfile or str(stem) + config.module_object_suffix()
-  products.extend((diskobject, os.path.splitext(diskobject)[0] + '.cpp', diskobject + '.abi', diskobject + '.imports'))
+  # Native outputs are not inputs of an image load. Capture them only
+  # after mapping, or when a disk build admits a current link input.
+  if objectfile is not None:
+    products.extend((objectfile, os.path.splitext(objectfile)[0] + '.cpp',
+        objectfile + '.abi', objectfile + '.imports'))
   digests = {os.path.realpath(path): image.digest(path) for path in products if path}
   import hashlib
   from . import _interfaces
