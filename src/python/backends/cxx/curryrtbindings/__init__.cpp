@@ -8,6 +8,8 @@
 #include <csignal>
 #include <exception>
 #include <system_error>
+#include <chrono>
+#include <thread>
 #ifndef _WIN32
 #include <pthread.h>
 #include <sys/wait.h>
@@ -202,6 +204,7 @@ namespace
   {
     pybind11::object mutex;
     pybind11::function acquire_mutex, release_mutex;
+    pybind11::tuple nonblocking_args;
     std::atomic<unsigned long> owner{0};
     size_t count = 0;
     int acquire_signal = 0, release_signal = 0;
@@ -211,6 +214,7 @@ namespace
       mutex = thread.attr(recurse ? "RLock" : "allocate_lock")();
       acquire_mutex = mutex.attr("acquire");
       release_mutex = mutex.attr("release");
+      nonblocking_args = pybind11::make_tuple(false);
     }
     bool acquire(bool blocking, double timeout)
     {
@@ -237,19 +241,44 @@ namespace
       catch(...) { release(); throw; }
       return true;
     }
-    void release()
+    // Cleanup already owns a product mutex. A blocking Python lock acquire
+    // can dispatch signals on EINTR, so poll its nonblocking C entry instead.
+    void acquire_deferred()
+    {
+      for(;;)
+      {
+        PyObject * result = PyObject_Call(acquire_mutex.ptr(), nonblocking_args.ptr(), nullptr);
+        if(!result) throw pybind11::error_already_set();
+        bool acquired = result == Py_True;
+        Py_DECREF(result); // Exact immortal bool, never a finalizer.
+        if(acquired) break;
+        pybind11::gil_scoped_release unlocked;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      ++lock_depth;
+      owner.store(PyThread_get_thread_ident());
+      ++count;
+      if(acquire_signal)
+      { int sig = acquire_signal; acquire_signal = 0; std::raise(sig); }
+    }
+    void release(bool dispatch = true)
     {
       if(owner.load() != PyThread_get_thread_ident())
         throw std::runtime_error("cannot release un-acquired lock");
       // Clear before unlocking so a free-threaded successor cannot race this
       // record update. The retained C builtin runs no Python bytecode here.
       if(!--count) owner.store(0);
-      try { release_mutex(); }
+      try
+      {
+        PyObject * result = PyObject_CallNoArgs(release_mutex.ptr());
+        if(!result) throw pybind11::error_already_set();
+        Py_DECREF(result); // The retained _thread builtin returns None.
+      }
       catch(...) { owner.store(PyThread_get_thread_ident()); ++count; throw; }
       if(release_signal)
       { int sig = release_signal; release_signal = 0; std::raise(sig); }
       leave_lock();
-      if(PyErr_CheckSignals() < 0) throw pybind11::error_already_set();
+      if(dispatch && PyErr_CheckSignals() < 0) throw pybind11::error_already_set();
     }
   };
   HostLock & lock_state(pybind11::object self)
@@ -287,38 +316,57 @@ namespace
         try { action(); }
         catch(...) { if(!failure) failure = std::current_exception(); }
       };
-      // Waiting for the registry can dispatch a signal. Remember it, finish
-      // retirement, and propagate it only after releasing both mutexes.
-      for(;;)
-      {
-        try { lock_state(registry).acquire(true, -1); break; }
-        catch(py::error_already_set const & error)
-        {
-          if(!error.matches(PyExc_KeyboardInterrupt)) throw;
-          if(!failure) failure = std::current_exception();
-        }
-      }
+      lock_state(registry).acquire_deferred();
       done = true;
       if(fd >= 0)
       {
-        finish([&] { held.attr("pop")(path, py::none()); });
-        finish([&] { descriptors.attr("discard")(fd); });
-        // Retained at registration: the platform's os.close builtin runs no
-        // Python bytecode and keeps its existing EINTR/CRT behavior.
-        finish([&] { close(fd); });
+        // These containers hold only exact strings and integers. Use the C
+        // APIs so method calls cannot allocate GC-tracked argument tuples.
+        finish([&] {
+          if(PyDict_Contains(held.ptr(), path.ptr()) == 1 &&
+              PyDict_DelItem(held.ptr(), path.ptr()) < 0)
+            throw py::error_already_set();
+        });
+        finish([&] {
+          py::int_ descriptor(fd);
+          if(PySet_Discard(descriptors.ptr(), descriptor.ptr()) < 0)
+            throw py::error_already_set();
+          // os.close is retained at registration. Its C implementation does
+          // not check signals; CallOneArg avoids a GC-tracked argument tuple.
+          PyObject * result = PyObject_CallOneArg(close.ptr(), descriptor.ptr());
+          if(!result) throw py::error_already_set();
+          Py_DECREF(result); // Exact None, never a finalizer.
+        });
       }
+      // Keep the removed entry alive until after both releases. Its mutex
+      // reference must not be destroyed under the registry mutex.
+      py::object retired;
       finish([&]
       {
-        auto entry = locks[path].cast<py::tuple>();
-        auto users = entry[1].cast<size_t>();
-        if(users == 1) locks.attr("pop")(path);
-        else locks[path] = py::make_tuple(mutex, users - 1);
+        PyObject * entry = PyDict_GetItemWithError(locks.ptr(), path.ptr());
+        if(!entry) throw py::error_already_set();
+        retired = py::reinterpret_borrow<py::object>(entry);
+        size_t users = PyLong_AsSize_t(PyList_GetItem(entry, 1));
+        if(PyErr_Occurred()) throw py::error_already_set();
+        if(users == 1)
+        {
+          if(PyDict_DelItem(locks.ptr(), path.ptr()) < 0)
+            throw py::error_already_set();
+        }
+        else
+        {
+          PyObject * remaining = PyLong_FromSize_t(users - 1);
+          if(!remaining) throw py::error_already_set();
+          if(PyList_SetItem(entry, 1, remaining) < 0)
+            throw py::error_already_set();
+        }
       });
-      // HostLock::release dispatches signals only after releasing ownership.
-      // Do not retry it if that dispatch raises KeyboardInterrupt.
-      finish([&] { lock_state(mutex).release(); });
-      finish([&] { lock_state(registry).release(); });
+      // Neither transition may dispatch a handler while the other mutex is
+      // held: a handler may wait for a worker entering the product registry.
+      finish([&] { lock_state(mutex).release(false); });
+      finish([&] { lock_state(registry).release(false); });
       if(failure) std::rethrow_exception(failure);
+      if(PyErr_CheckSignals() < 0) throw py::error_already_set();
     }
   };
 

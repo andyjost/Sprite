@@ -211,6 +211,44 @@ print('all product cleanup boundaries passed', len(boundaries))
 '''
 
 
+HANDLER_WORKER = r'''
+with fixture() as (interp, caller, source, path):
+  ready, proceed, done = (threading.Event() for _ in range(3))
+  def worker():
+    ready.set()
+    assert proceed.wait(20)
+    with _productlock.locked(str(path)):
+      pass
+    done.set()
+  thread = threading.Thread(target=worker, daemon=True)
+  thread.start()
+  assert ready.wait(20)
+  handled = []
+  def handler(signum, frame):
+    proceed.set()
+    assert done.wait(10), 'signal handler blocked behind cleanup mutex'
+    handled.append(True)
+    raise KeyboardInterrupt
+  previous = signal.signal(signal.SIGINT, handler)
+  try:
+    try:
+      with _productlock.locked(str(path)):
+        key = os.path.realpath(_productlock.lockfile(str(path)))
+        _productlock._locks[key][0]._signal_at_transition('release', signal.SIGINT)
+    except KeyboardInterrupt:
+      pass
+    else:
+      raise AssertionError('pending interrupt did not propagate')
+  finally:
+    signal.signal(signal.SIGINT, previous)
+  thread.join(20)
+  assert not thread.is_alive()
+  assert handled == [True]
+  assert key not in _productlock._locks
+print('handler and worker completed')
+'''
+
+
 def run_child(code):
   with tempfile.TemporaryDirectory() as work:
     return cytest.run_in_subprocess(
@@ -222,6 +260,10 @@ class TestIssue345(cytest.TestCase):
   def scenario(self, windows, mode, signal_step=None):
     result = run_child('windows = %r\nmode = %r\nsignal_step = %r\n'
         % (windows, mode, signal_step) + PRODUCT)
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+  def test_handler_waits_for_worker(self):
+    result = run_child(HANDLER_WORKER)
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
   def test_import_native(self):

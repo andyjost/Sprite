@@ -18,9 +18,11 @@ def caller_value(interp):
   function, variable = selection(interp)
   token = None
   if nondefault:
+    from curry.interpreter import Interpreter
+    resolver = Interpreter({'backend': 'cxx', 'interpret': 'all', 'jit': 'off'})
     value = {
         'path': list(curry.path), 'effective': True,
-        'inputs': _findcurry._LoaderInputs(None, interp), 'resolving': interp
+        'inputs': _findcurry._LoaderInputs(None, interp), 'resolving': resolver
     }[kind]
     token = variable.set(value)
   try:
