@@ -247,9 +247,11 @@ class TestNativeInputs(cytest.TestCase):
             raise AssertionError('ordinary interpreter accepted replaced native products')
         ''', mode)
 
+  @cytest.posix_only('curry.save selects no dependency object on Windows, so it has no replaced product to refuse there')
   def test_interpret_new_rejects_replaced_stale_products(self):
     self.run_interpreter_replacement('new')
 
+  @cytest.posix_only('curry.save selects no dependency object on Windows, so it has no replaced product to refuse there')
   def test_interpret_all_rejects_replacement_with_unchanged_stamp(self):
     self.run_interpreter_replacement('all')
 
