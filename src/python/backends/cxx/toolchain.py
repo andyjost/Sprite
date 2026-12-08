@@ -1784,7 +1784,18 @@ class Cpp2So(object):
     with _makecurry.compile_clock, _productlock.locked(file_in):
       self.verify_first_use()
       try:
-        placed = _productcache.restore(digest, key, directory, names)
+        if self.first_use is None:
+          placed = _productcache.restore(digest, key, directory, names)
+        else:
+          # The destination was checked above. Validate replacement bytes
+          # against the cache manifest, not the destination's stale receipt.
+          with tempfile.TemporaryDirectory(prefix='.restore-', dir=directory) as staging:
+            placed = _productcache.restore(digest, key, staging, names)
+            if placed is not None:
+              self.remove_stamp(sofile)
+              for name in names:
+                _productcache._place(placed[name], os.path.join(directory, name),
+                    link=name.endswith(_productcache.LINK_SUFFIXES), publish=True)
       except OSError as exc:
         _productlock.log(logger, logging.WARNING,
             'cannot restore %r from the product cache (%s); it is compiled'

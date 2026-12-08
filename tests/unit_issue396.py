@@ -4,7 +4,7 @@ from curry import config
 import tempfile, unittest
 
 FIXTURE = r'''
-import os, pathlib, shutil, subprocess, sys
+import os, pathlib, shutil, subprocess, sys, hashlib, contextlib
 import concurrent.futures, threading
 from unittest import mock
 import curry
@@ -36,6 +36,12 @@ if dependency:
 make.main('sprite-make', ['--so', str(source)])
 if route == 'compile':
     shutil.rmtree(root / 'cache')
+own_object = pathlib.Path(_filenames.replacesuffix(str(source), config.module_object_suffix()))
+own_bytes = own_object.read_bytes()
+if globals().get('different_bytes', False):
+    # A stale native object may differ even with identical current inputs.
+    own_object.unlink()
+    own_object.write_bytes(own_bytes + b'stale object bytes')
 for item in sources:
     obj = pathlib.Path(_filenames.replacesuffix(str(item), config.module_object_suffix()))
     stamp = pathlib.Path(Cpp2So.stampfile(str(obj)))
@@ -58,22 +64,90 @@ if reset:
 assert not rt.object_mappings('CutFirstUse')
 identity = getHandle(module).backend_handle
 _productcache.reset_counts()
-if route == 'replacement':
-    # A real second writer publishes between import and first use.
+def receipt():
+    return tuple(hashlib.sha256(path.read_bytes()).hexdigest() for path in
+                 (own_object, stamp, own_object.with_suffix('.cpp')))
+stale_receipt = receipt()
+replacement = globals().get('replacement', False)
+adoption_gap = globals().get('adoption_gap', False)
+if replacement or adoption_gap:
+    other = root / 'other'
+    other.mkdir()
+    foreign_source = other / source.name
+    foreign_source.write_text('module CutFirstUse where\nvalue :: Int\nvalue = 99\n')
     code = ('from curry.tools import make; '
-            'make.main("sprite-make", ["--so", %r])' % str(source))
+            'make.main("sprite-make", ["--so", %r])' % str(foreign_source))
     subprocess.run([sys.executable, '-c', code], check=True, timeout=120)
-    try:
-        interp.eval(module.value).one()
-    except curry.EvaluationError as error:
-        assert str(error) == (
-            "cannot evaluate function 'CutFirstUse.value': the function has no compiled "
-            "code (its module was imported from an ICurry object under interpret:off): "
-            "the compile failed: the products of module CutFirstUse changed since it "
-            "was loaded; reset the interpreter and import again"), error
-        print('replacement rejected:', error, flush=True)
+    foreign_object = pathlib.Path(_filenames.replacesuffix(str(foreign_source), config.module_object_suffix()))
+    assert foreign_object.read_bytes() != own_bytes
+    # Start outside native evaluation; the pipe is the release event.
+    code = ("import os, shutil, sys; from curry.toolchain import _productlock\n"
+            "assert sys.stdin.readline() == 'publish\\n'\n"
+            "with _productlock.locked(%r):\n" % str(own_object))
+    for src, dst in ((foreign_object.with_suffix('.cpp'), own_object.with_suffix('.cpp')),
+                     (foreign_object, own_object),
+                     (pathlib.Path(str(foreign_object) + '.abi'), stamp)):
+        code += '    shutil.copyfile(%r, %r)\n    os.replace(%r, %r)\n' % (
+            str(src), str(dst) + '.replacement', str(dst) + '.replacement', str(dst))
+    writer = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def replace():
+        try:
+            out, err = writer.communicate('publish\n', timeout=120)
+        except BaseException:
+            writer.kill()
+            writer.communicate()
+            raise
+        assert writer.returncode == 0, (out, err)
+        assert receipt() != stale_receipt
+        assert own_object.read_bytes() == foreign_object.read_bytes()
+    if replacement:
+        replace()
+        replaced = receipt()
+        with mock.patch.object(rt, 'publish_object', wraps=rt.publish_object) as publish, \
+             mock.patch.object(_productcache, 'restore', wraps=_productcache.restore) as restore:
+            try:
+                interp.eval(module.value).one()
+            except curry.EvaluationError as error:
+                assert 'changed since it was loaded' in str(error), error
+            else:
+                raise AssertionError('foreign publication accepted')
+            assert receipt() == replaced
+            assert publish.call_count == restore.call_count == 0
+            assert _productcache.counts == dict(restored=0, stored=0)
     else:
-        raise AssertionError('foreign publication accepted')
+        from curry.toolchain import _productlock
+        published = threading.Event()
+        original_stamp = Cpp2So.write_stamp
+        original_lock = _productlock.locked
+        def write_stamp(self, path, *args, **kwds):
+            result = original_stamp(self, path, *args, **kwds)
+            if pathlib.Path(path) == own_object:
+                published.set()
+            return result
+        lock_depth = 0
+        @contextlib.contextmanager
+        def release_hook(*args, **kwds):
+            global lock_depth
+            lock_depth += 1
+            try:
+                with original_lock(*args, **kwds) as waited:
+                    yield waited
+            finally:
+                lock_depth -= 1
+            if lock_depth == 0 and published.is_set():
+                published.clear()
+                replace()
+        with mock.patch.object(Cpp2So, 'write_stamp', write_stamp), \
+             mock.patch.object(_productlock, 'locked', release_hook):
+            try:
+                value = interp.eval(module.value).one()
+            except curry.EvaluationError as error:
+                assert ('changed since it was loaded' in str(error) or
+                        'different compiled object' in str(error)), error
+            else:
+                assert value == 42, ('adopted foreign value', value)
+
 else:
     try:
         if threads:
@@ -122,8 +196,18 @@ class TestIssue396(cytest.TestCase):
 
   def test_396_foreign_replacement_is_rejected(self):
     """#396: another writer's products must still be rejected."""
-    self.scenario(FIRST_USE, route='replacement')
+    self.scenario(FIRST_USE, route='compile', replacement=True)
 
+
+  def test_foreign_replacement_cache(self):
+    self.scenario(FIRST_USE, route='cache', replacement=True)
+
+  def test_cache_replaces_different_bytes(self):
+    self.scenario(FIRST_USE, route='cache', different_bytes=True)
+
+  @unittest.expectedFailure # #361: native evidence is not an admission constraint.
+  def test_publication_adoption_gap(self):
+    self.scenario(FIRST_USE, route='compile', adoption_gap=True)
 
   def test_stale_import_compile(self):
     self.scenario(FIRST_USE, route='compile', dependency=True)
