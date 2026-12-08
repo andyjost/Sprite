@@ -501,7 +501,9 @@ def positioned_paths(text):
       r'''(?:[A-Za-z]:)?[^\r\n'"<>:;,()]*?\.curry(?=['"]?:\d+:\d+)''')
   for match in pattern.finditer(text):
     segment = match[0]
-    starts = [word.start() for word in re.finditer(r'(?<!\S)\S', segment)]
+    # Keep leading whitespace, both at the segment start and after another
+    # whitespace character: it may belong to the first directory's name.
+    starts = [0] + [space.end() for space in re.finditer(r'\s', segment)]
     for start in starts:
       candidate = segment[start:].replace('\\', os.sep).replace('/', os.sep)
       if os.path.isfile(candidate):

@@ -835,6 +835,40 @@ class TestSlot(cytest.TestCase):
             if os.path.exists(native):
               os.unlink(native)
 
+  def test_leading_space_paths_in_cached_error(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    paths = [' Other/Interactive_3 data/Dependency.curry',
+        ' Next/Interactive_3 data/Second.curry']
+    for path in paths:
+      write(path, '-- dependency\n')
+      self.assertFalse(os.path.isfile(path.lstrip()))
+    for separator in ['/', '\\']:
+      first_path, second_path = [p.replace('/', separator) for p in paths]
+      for case, references in [
+          ('quoted', "at '" + first_path + "':4:1"),
+          ('line-start', '\n' + first_path + ':4:1'),
+          ('after-space', 'at ' + first_path + ':4:1'),
+          ('two-paths', "at '" + first_path + "':4:1 and \"" +
+              second_path + '\":5:2')]:
+        with self.subTest(separator=separator, case=case):
+          source = 'f=x\n-- ' + repr((separator, case))
+          stats = dict(cache.Curry2ICurryCache.stats)
+          first = self.slot('Interactive_3', text=source)
+          self.assertIsNone(first.error)
+          self.assertEqual(cache.Curry2ICurryCache.stats['miss'], stats['miss'] + 1)
+          report = 'M.curry:2:3 Error: undefined in Interactive_3 ' + references
+          error = curry.CompileError(report)
+          error.stderr = report
+          first.update_error(error)
+          stored = first.db.execute(
+              'SELECT error FROM [%s] WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+              (first.key,)).fetchone()[0]
+          self.assertEqual(json.loads(stored)['stderr'], report)
+          second = self.slot('Interactive_4', text=source)
+          self.assertEqual(cache.Curry2ICurryCache.stats['hit'], stats['hit'] + 1)
+          self.assertEqual(second.error, report.replace(
+              'undefined in Interactive_3', 'undefined in Interactive_4'))
+
   def test_program_error(self):
     '''A positioned error of the front end is stored; another failure is not.'''
     def failure(stderr):
