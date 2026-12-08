@@ -673,9 +673,16 @@ assert curry.eval(module.answer).one() == 42
       write(2)
       os.utime(source, (1000000000, 1000000000))
       curry.reset(backend='cxx', interpret='off', jit='off')
-      module = curry.import_(source)
-      self.assertIsNotNone(getHandle(module).sofilename)
-      self.assertEqual(curry.eval(module.answer).one(), 2)
+      from curry.backends.cxx import curryrtbindings as rt
+      before = rt.object_mappings('ImageRecompiled')
+      with self.assertRaisesRegex(curry.LoadError, "module 'ImageRecompiled'.*Start a new process"):
+        curry.import_(source)
+      self.assertEqual(rt.object_mappings('ImageRecompiled'), before)
+      curry.reset(interpret='new', jit='off')
+      with self.assertWarnsRegex(curry.CurryWarning, "Module 'ImageRecompiled' is using its current image"):
+        current = curry.import_(source)
+      self.assertIsNone(getHandle(current).sofilename)
+      self.assertEqual(curry.eval(current.answer).one(), 2)
 
   def test_parent_imports_child_symbol(self):
     with tempfile.TemporaryDirectory() as directory:

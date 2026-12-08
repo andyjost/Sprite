@@ -29,6 +29,10 @@ class TestIssue138(cytest.TestCase):
       curry.wait()
       curry.reset()
       write('Int', '1')
+      if curry.flags['interpret'] == 'off':
+        with self.assertRaisesRegex(curry.LoadError, "module 'EdTyped'.*Start a new process"):
+          curry.import_(source)
+        curry.reset(interpret='all', jit='off')
       curry.import_(source)
       curry.wait()
       write('Bool', 'True')
@@ -45,12 +49,13 @@ class TestIssue138(cytest.TestCase):
 
   def check_products(self, remove_icurry=False, remove_stamp=False):
     with tempfile.TemporaryDirectory() as work:
-      source = Path(work) / 'Ed.curry'
-      source.write_text('module Ed where\nf :: Int\nf = 1\n')
+      name = 'Ed' + ('NoIcy' if remove_icurry else 'NoStamp' if remove_stamp else 'Newer')
+      source = Path(work) / (name + '.curry')
+      source.write_text('module %s where\nf :: Int\nf = 1\n' % name)
       first = curry.import_(source)
       self.assertEqual(curry.eval(first.f).one(), 1)
       curry.wait()
-      source.write_text('module Ed where\nf :: Int\nf = 2\n')
+      source.write_text('module %s where\nf :: Int\nf = 2\n' % name)
       # Pin the race without depending on compiler speed: every product
       # of the old text is newer than the edit.
       stamp = time.time_ns() + 1000000000
@@ -64,6 +69,10 @@ class TestIssue138(cytest.TestCase):
         for product in (Path(work) / '.curry').rglob('*.icy.source'):
           product.unlink()
       curry.reset()
+      if curry.flags['interpret'] == 'off':
+        with self.assertRaisesRegex(curry.LoadError, "module '%s'.*Start a new process" % name):
+          curry.import_(source)
+        curry.reset(interpret='all', jit='off')
       second = curry.import_(source)
       self.assertEqual(curry.eval(second.f).one(), 2)
       with self.assertRaises(curry.StaleError):

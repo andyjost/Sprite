@@ -221,7 +221,7 @@ class TestPlainDataBOM(cytest.TestCase):
             'bom::VERSION + (%d)' % offset, '"%s"' % name))
         with self.assertRaisesRegex(curry.LoadError,
             r'layout version \d+, and this runtime reads version \d+'):
-          curryrt.SharedCurryModule(sofile)
+          curryrt.SharedCurryModule(sofile, name)
         records = [entry for entry in curryrt.object_mappings()
                    if entry['requested_path'] == sofile]
         self.assertEqual(len(records), 1)
@@ -229,15 +229,15 @@ class TestPlainDataBOM(cytest.TestCase):
         # Retrying used to repeat layout validation after another open.
         # It now reports the retained first failure before another open.
         with self.assertRaisesRegex(curry.LoadError, 'first load.*Start a new process'):
-          curryrt.SharedCurryModule(sofile)
+          curryrt.SharedCurryModule(sofile, name)
     sofile = build('CxxBomNone', 'int cxxbom_nothing = 1;')
     with self.assertRaisesRegex(curry.LoadError, '_bom_'):
-      curryrt.SharedCurryModule(sofile)
+      curryrt.SharedCurryModule(sofile, 'CxxBomNone')
     sofile = build('CxxBomNoName', record % ('bom::VERSION', 'nullptr'))
     with self.assertRaisesRegex(curry.LoadError, 'no name'):
-      curryrt.SharedCurryModule(sofile)
+      curryrt.SharedCurryModule(sofile, 'CxxBomNoName')
     sofile = build('CxxBomEmpty', record % ('bom::VERSION', '"CxxBomEmpty"'))
-    shlib = curryrt.SharedCurryModule(sofile)
+    shlib = curryrt.SharedCurryModule(sofile, 'CxxBomEmpty')
     bom = shlib.bom
     self.assertEqual(
         (

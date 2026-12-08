@@ -329,7 +329,7 @@ with _findcurry.loader_inputs(interp=curry._interpreter_):
   def test_jit_io(self):
     curry.reset(interpret='new', jit='eager', jit_backend='cxx', inline_budget=0)
     with self.assertLogs('curry.backends.cxx.tiered', level='INFO') as logs:
-      M = curry.compile(PROGRAM)
+      M = curry.compile(PROGRAM.replace('module UnsafePrimitives', 'module UnsafePrimitivesEager'))
     self.assertTrue(any('jit eager: module' in line for line in logs.output))
     self.assertFalse(curryrt.icurry_is_interpreted(M.counter.info))
     self.assertEqual(curry.eval(M.counter).one(), 3)
@@ -338,7 +338,7 @@ with _findcurry.loader_inputs(interp=curry._interpreter_):
       curry.eval(M.raisingAction).one()
 
   def test_unbound_constraint(self):
-    M = curry.compile(PROGRAM)
+    M = curry.compile(PROGRAM.replace('module UnsafePrimitives', 'module UnsafePrimitivesUnbound'))
     code = '''import curry, sys
 curry.reset(interpret=sys.argv[2], jit='off')
 M = curry.import_(sys.argv[1])
@@ -358,7 +358,7 @@ else:
 
   def test_divergent_constraint(self):
     # Wait for the import before timing: it may need to compile a stale object.
-    M = curry.compile(PROGRAM)
+    M = curry.compile(PROGRAM.replace('module UnsafePrimitives', 'module UnsafePrimitivesDivergent'))
     for mode in ('off', 'all'):
       code = '''import curry, sys
 curry.reset(interpret=sys.argv[2], jit='off')

@@ -633,28 +633,41 @@ Reattaching identical bytecode to a reused table preserves its existing
 constants, including addresses held by cached native code. Image literals
 are shared for the process lifetime, with partial applications keyed by the
 function table and missing argument count.
-The loader keeps two process-lifetime records under the native metadata gate.
-``_objects[name]`` is the last-load record: the file and disk digest, updated
-after native opening and the filename check, before Python publication, for
-an ordinary open and for an adoption. ``_ordinary_objects[realpath]`` retains
-the disk digest read before the first successful ordinary open of that path;
-it is never overwritten, adoption does not write it, and it does not verify
-the bytes of a mapping that existed before. After validating dependency
-witnesses, the loader hashes the object once. If the file matches the
-last-load record but differs from the ordinary-open record for its real path,
-it is treated as changed: an ordinary open would return other bytes from the
-retained mapping. All other decisions are unchanged, including the selection
-flags, file switching, unnamed objects, adoption and the mapped-name refusal
-with its image fallback. A return to bytes that the path mapped first goes
-through adoption like any changed object when the last-load record holds a
-later revision. Rebuilt objects must be published by replacement, not written
-in place over a mapped inode.
-
-Four cases remain open: an unchanged consumer keeps its first binding to a
-rebuilt dependency (#359), a load with neither selection flag takes the
-ordinary open for a rebuilt object (#360), another process publishes
-between hashing and opening (#361), and a path first mapped by an adoption
-has no ordinary-open record (#362).
+The native mapping record keeps the first compiled object for each module name
+for the life of the process, with its handle, file evidence and bound tables.
+An entry is ``opening`` while reserved or being bound, ``bound`` after binding,
+or ``uncertain`` after its first load fails with an attached handle; an exception
+before attachment removes the reservation, and a later request cannot replace the
+first failure or a bound entry.
+The loader, native opens, first use and the C++ tier consult the record before
+opening, binding or adopting an object, and refuse incompatible table owners.
+Ordinary loads reuse the first object when its bytes match, while the C++ tier
+also accepts equal nonempty recipes captured from verified build inputs and
+receipts; neither case opens the candidate again.
+A source import under ``interpret=new`` uses its current image after a refusal,
+with one warning for that module per session, while ``interpret=off`` and an
+explicit object load raise ``LoadError``.
+The tier logs dependency refusals and completed-job refusals at INFO; a module's
+own import or pre-submit refusal also warns with ``CurryWarning``, as does its
+completed-job mapping refusal, and warnings can be errors.
+The mode ``interpret=all`` opens no ahead-of-time object but still permits enabled
+JIT compilation.
+A cached ``curry.load`` can return its live module without opening or checking
+bytes, and another path for a live name can retain the already-loaded error.
+Reset and the last caller's departure release no recorded mapping or owner;
+a new process can use a changed compiled object.
+A native library outside the toolchain can cause the operating system to map
+a Curry dependency unknown to the record, so a later request for that name is
+answered as the first request.
+An initializer that calls back into the loader for its own module remains a
+limit of the load protocol.
+A pathname replaced between the evidence read and the operating system open
+is not atomically certified by the evidence (#361).
+The first native bare-name search has no selected file to inspect before the
+operating system opens it, so an inconsistent stated name can be refused only
+after that open.
+Rebuilt objects must be published by replacement, not written in place over
+a mapped inode.
 
 Reset invalidates the interpreter's queued and posted LLVM hot work before
 retiring its modules. An idle child after a fork refreshes its inherited

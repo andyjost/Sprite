@@ -276,9 +276,8 @@ edited import after a reload, a module compiled from a string made again
 after a reset, the failure path in the process and under sprite-exec, a
 fresh program under sprite-exec, a curry.load of the object of a module
 while its background compile runs (the loader waits for the compile, after
-a reset as well, and loads the object it wrote; the object of a module
-that runs, or ran, interpreted without a library of its name loaded is
-refused, before and after a reset; issue #109), and the save-then-load
+a reset as well, for a name with no mapping yet, and loads the object it
+wrote; a mapped name refuses a changed object before submission), and the save-then-load
 sequence of the Quickstart twice with an edit between, each in a child
 process.  unit_issue357.py tests whole-file publication by curry.save,
 retained descriptors and mapped objects, interrupted publication with and
@@ -286,10 +285,15 @@ without an old build stamp, permission preservation, replacement of destination
 links, refusal of directory destinations, directory write permission, cleanup,
 and executable programs (issue #357).  unit_loadsave.py
 tests the refusal of a second object of a loaded module name, decided
-before the object is opened (issue #109).  unit_reload.py tests that an
+before the object is opened (issue #109), and cold saved loads built in a
+separate process.  unit_repl_reload.py checks that :load and :reload restart
+under interpret:off too: unchanged objects reuse the first mapping, changed
+objects raise LoadError, and recovery keeps the remembered selection and
+settings at a Prelude prompt.  unit_issue343.py checks changed images, exact
+first-byte reuse and explicit-load refusals while the first mapping stays.  unit_reload.py tests that an
 edited source is not read again within a session (issue #110): import_
 returns the loaded module silently, :load starts a new session and reads
-the sources again (except under interpret:off), and an import warns for another
+the sources again, and an import warns for another
 file of the same module name, the swap refused for an object compiled from an edited
 source, which keeps the module interpreted, and the swap kept for an edit
 of a comment (the check is of the ICurry file, not of the JSON).  An interpreted module that applies
