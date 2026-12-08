@@ -36,15 +36,24 @@ namespace curryrt
   // stress mode owes a collection for every counted step since the last.
   static void collect_pending(RuntimeState * rts)
   {
+    // A callback may have forked while the heap was owned. Such a child
+    // must leave the inherited graph and its finalizers untouched.
+    fork_check();
     assert(!rts->in_recursive_call());
     size_t const steps = rts->gc_steps;
     rts->gc_steps = 0;
     if(g_gc_collect)
     {
       run_gc();
+      // A finalizer can fork too: reject its child before another
+      // collection or the caller's next access to the graph.
+      fork_check();
       if(gc_stress())
         for(size_t i = 1; i < steps; ++i)
+        {
           run_gc();
+          fork_check();
+        }
     }
   }
 
@@ -60,6 +69,9 @@ namespace curryrt
     }
     catch(...)
     {
+      // As in heap_dispose, do no cleanup in an unsafe fork child,
+      // including construction of the collector's evaluation scope.
+      if(fork_poisoned()) throw;
       // A limit or host exception can interrupt a counted step, including
       // restart propagation. Nested callers must unwind first. Leave no
       // debt on a low-level state that its caller might resume afterward.
@@ -239,6 +251,7 @@ namespace curryrt
         case E_DIVERGE : C->forced_rotate = true;
                          return this->yield_control(E_DIVERGE);
         case E_YIELD   : {
+                           fork_check();
                            // emit_step counts itself. Its event is no
                            // longer in the graph, so root it across GC.
                            Node * event = this->stream_event;

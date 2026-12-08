@@ -26,13 +26,13 @@ capsule = head (sortValues (set0 bound))
 nested :: Int
 nested = head (sortValues (set0 capsule))
 rotateValues :: Int -> Int
-rotateValues x = (x + 1) ? (x + 2)
+rotateValues x = (x + 2) ? (x + 1)
 rotateCapsule :: [Int]
-rotateCapsule = sortValues (set1 rotateValues 0)
+rotateCapsule = valuesOf (set1 rotateValues 0)
 rotateOuter :: [Int]
 rotateOuter = rotateCapsule ? [3]
 rotateNested :: [[Int]]
-rotateNested = sortValues (set0 rotateCapsule)
+rotateNested = valuesOf (set0 rotateCapsule)
 """)
 '''
 
@@ -80,7 +80,8 @@ print(json.dumps(dict(values=values, **{
           self.assertGreaterEqual(result['collections'], result['steps'])
 
   def test_nested_rotation_collections(self):
-    # Cover a nested rotation target and a target outside the capsule.
+    # Cover nested and outer targets, exposing the unsorted inner order.
+    # Nonascending answers make accidental sorting observable too.
     code = SETUP.replace('steps:65536', 'steps:1') + r'''
 results = {}
 for name in ('rotateCapsule', 'rotateOuter', 'rotateNested'):
@@ -92,9 +93,9 @@ for name in ('rotateCapsule', 'rotateOuter', 'rotateNested'):
 print(json.dumps(results))
 '''
     plain, stress = (self.run_child(code, mode) for mode in (0, 1))
-    for name, values in dict(rotateCapsule=[[1, 2]],
-                             rotateOuter=[[3], [1, 2]],
-                             rotateNested=[[[1, 2]]]).items():
+    for name, values in dict(rotateCapsule=[[2, 1]],
+                             rotateOuter=[[3], [2, 1]],
+                             rotateNested=[[[2, 1]]]).items():
       with self.subTest(goal=name):
         print(name, 'plain', plain[name], 'stress', stress[name])
         self.assertEqual(plain[name]['values'], values)
@@ -102,6 +103,102 @@ print(json.dumps(results))
         for key in ('steps', 'forks'):
           self.assertEqual(stress[name][key], plain[name][key])
         self.assertGreaterEqual(stress[name]['collections'], stress[name]['steps'])
+
+  @cytest.posix_only('requires fork and POSIX child status')
+  def test_poisoned_fork_skips_exception_collection(self):
+    code = r'''
+import cytest, curry, json, os, signal, threading, time
+curry.reset(backend='cxx', jit='off', rotation='steps:1')
+p = curry.import_('Prelude')
+parent = os.getpid()
+children, finalized = [], []
+locked, release = threading.Event(), threading.Event()
+lock = threading.Lock()
+read_fd, write_fd = os.pipe()
+
+def hold_lock():
+  with lock:
+    locked.set()
+    assert release.wait(30), 'lock holder was not released'
+
+def orphan():
+  try:
+    yield 7
+  finally:
+    if os.getpid() != parent:
+      os.write(write_fd, b'finalizer entered; ')
+    with lock:
+      finalized.append(True)
+
+thread = threading.Thread(target=hold_lock)
+def values():
+  # Drop the only graph root inside the callback, after the last safepoint.
+  # The native generator retains the started Python iterator until GC.
+  iterator = orphan()
+  assert next(iterator) == 7
+  dead = cytest.raw.expr(iterator)
+  del dead, iterator
+  assert not finalized, 'orphan finalized before the fork'
+  thread.start()
+  assert locked.wait(10), 'lock holder did not start'
+  pid = os.fork()
+  if pid:
+    children.append(pid)
+    release.set()
+  yield 42
+
+try:
+  try:
+    result = list(cytest.raw.values(cytest.raw.expr(p.head, values())))
+  except curry.ForkError:
+    if os.getpid() == parent:
+      raise
+    os.write(write_fd, b'ForkError')
+    os._exit(0)
+  except BaseException:
+    if os.getpid() != parent:
+      os._exit(2)
+    raise
+  if os.getpid() != parent:
+    os._exit(3)
+  assert [int(str(value)) for value in result] == [42]
+  assert len(children) == 1
+  pid = children[0]
+  deadline = time.monotonic() + 5
+  while True:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+      children.remove(pid)
+      break
+    if time.monotonic() >= deadline:
+      os.kill(pid, signal.SIGKILL)
+      os.waitpid(pid, 0)
+      children.remove(pid)
+      os.set_blocking(read_fd, False)
+      detail = os.read(read_fd, 4096).decode()
+      raise AssertionError('poisoned child hung (killed and reaped): ' + detail)
+    time.sleep(.005)
+  os.close(write_fd)
+  write_fd = None
+  assert os.waitstatus_to_exitcode(status) == 0, status
+  assert os.read(read_fd, 4096) == b'ForkError'
+  assert finalized == [True], 'parent did not collect the orphan'
+finally:
+  release.set()
+  if thread.ident is not None:
+    thread.join(10)
+    assert not thread.is_alive(), 'lock holder did not finish'
+  for pid in children:
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+  if write_fd is not None:
+    os.close(write_fd)
+  os.close(read_fd)
+print(json.dumps(dict(rejected=True, parent_collected=finalized)))
+'''
+    result = self.run_child(code, 1)
+    self.assertEqual(result, dict(rejected=True, parent_collected=[True]))
+    print('poisoned fork:', result)
 
   def test_limit_during_restart_and_resume(self):
     # Every limit includes the enclosing frames of each restart, and the
