@@ -13,6 +13,9 @@
 #ifndef _WIN32
 #include <pthread.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#else
+#include <io.h>
 #endif
 
 namespace curryrt { namespace python
@@ -294,15 +297,14 @@ namespace
   {
     long long pid;
     pybind11::object path, mutex, registry, locks, descriptors, held;
-    pybind11::function close;
     int fd = -1;
+    int close_error = 0, close_signal = 0;
     bool done = false;
     ProductLockExit(long long pid, pybind11::object path,
         pybind11::object mutex, pybind11::object registry,
-        pybind11::object locks, pybind11::object descriptors,
-        pybind11::function close)
+        pybind11::object locks, pybind11::object descriptors)
       : pid(pid), path(path), mutex(mutex), registry(registry),
-        locks(locks), descriptors(descriptors), close(close)
+        locks(locks), descriptors(descriptors)
     {}
     void file(int descriptor, pybind11::object entries)
     { fd = descriptor; held = entries; }
@@ -310,6 +312,7 @@ namespace
     {
       namespace py = pybind11;
       if(done || pid != curryrt::platform::process_id()) return;
+      int close_result = 0, close_errno = 0;
       std::exception_ptr failure;
       auto finish = [&](auto action)
       {
@@ -331,12 +334,30 @@ namespace
           py::int_ descriptor(fd);
           if(PySet_Discard(descriptors.ptr(), descriptor.ptr()) < 0)
             throw py::error_already_set();
-          // os.close is retained at registration. Its C implementation does
-          // not check signals; CallOneArg avoids a GC-tracked argument tuple.
-          PyObject * result = PyObject_CallOneArg(close.ptr(), descriptor.ptr());
-          if(!result) throw py::error_already_set();
-          Py_DECREF(result); // Exact None, never a finalizer.
         });
+        // Match os.close: close once, including after EINTR. Linux retires
+        // the descriptor before a close error; Darwin's fp_close_and_unlock
+        // also frees it on its error path. Retrying could close a reused fd.
+        // Windows owns a CRT descriptor from os.open: _close retires both
+        // that descriptor and its OS handle (and releases its byte lock).
+        // No Python errno handling until the mutexes have been released.
+        {
+          py::gil_scoped_release unlocked;
+#ifdef _WIN32
+          close_result = ::_close(fd);
+#else
+          close_result = ::close(fd);
+#endif
+          close_errno = errno;
+        }
+        // Inject the native result at its consumption point, after closing
+        // the real descriptor. Never call Python from this test seam.
+        if(close_error)
+        {
+          close_result = -1;
+          close_errno = close_error;
+          if(close_signal) std::raise(close_signal);
+        }
       }
       // Keep the removed entry alive until after both releases. Its mutex
       // reference must not be destroyed under the registry mutex.
@@ -366,6 +387,12 @@ namespace
       finish([&] { lock_state(mutex).release(false); });
       finish([&] { lock_state(registry).release(false); });
       if(failure) std::rethrow_exception(failure);
+      if(close_result < 0)
+      {
+        errno = close_errno;
+        PyErr_SetFromErrno(PyExc_OSError);
+        throw py::error_already_set();
+      }
       if(PyErr_CheckSignals() < 0) throw py::error_already_set();
     }
   };
@@ -378,14 +405,15 @@ namespace
     drain_logs = drain.release().ptr();
     py::class_<HostLock>(mod, "_HostLock")
       .def(py::init<bool>());
-    py::function close = py::module_::import("os").attr("close");
     py::class_<ProductLockExit>(mod, "_ProductLockExit")
-      .def(py::init([close](
+      .def(py::init([](
           long long pid, py::object path, py::object mutex,
           py::object registry, py::object locks, py::object descriptors)
         { return new ProductLockExit(pid, path, mutex, registry,
-                                     locks, descriptors, close); }))
+                                     locks, descriptors); }))
       .def("file", &ProductLockExit::file)
+      .def("_close_result", [](ProductLockExit & self, int error, int sig)
+        { self.close_error = error; self.close_signal = sig; })
       .def("__call__", &ProductLockExit::operator());
     py::class_<Holding>(mod, "_Holding")
       .def(py::init<>())
