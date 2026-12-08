@@ -29,6 +29,7 @@ class TestIssue340(cytest.TestCase):
 
   def test_shared_receipt_work_is_independent_of_holders(self):
     with self.inherited_receipt() as (interp, snapshot, first):
+      snapshot = str(pathlib.Path(snapshot).resolve())
       root = pathlib.Path(snapshot).parent.parent
       visits, assignments = [], []
       class Registry(dict):
@@ -71,6 +72,51 @@ class TestIssue340(cytest.TestCase):
       print('shared receipt holder visits/assignments:', counts)
       self.assertEqual(counts[0], counts[1], counts)
       self.assertGreater(counts[0][1], 0)
+
+  def test_retained_name_receipt_work_is_independent_of_holders(self):
+    with self.inherited_receipt() as (interp, snapshot, first):
+      root = pathlib.Path(snapshot).parent.parent
+      path = str(pathlib.Path(snapshot).resolve())
+      generation = getHandle(first).icurry._loaded_generation
+      receipt = tuple(sorted(generation.inputs[path].items()))
+      index = interp._generation_index
+      visits = []
+      class Owners(dict):
+        def items(self):
+          for name, refs in super().items():
+            visits.append(name)
+            yield name, refs
+
+      counts = []
+      module = first
+      for target in (4, 40):
+        for number in range(len([n for n in interp.modules
+            if n.startswith('Receipt340')]), target):
+          name = 'Receipt340_%d' % number
+          (root / (name + '.curry')).write_text(
+              'module %s where\nanswer :: Int\nanswer = 1\n' % name,
+              encoding='ascii')
+          holder = interp.import_(name)
+          self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot,
+              getHandle(holder).icurry._loaded_generation.inputs))
+        owners = index.receipts[path][receipt]
+        self.assertEqual(len(owners), target)
+        order = tuple(owners)
+        index.receipts[path][receipt] = Owners(owners)
+        native_metadata(getHandle(module).unlink)(interp)
+        visits.clear()
+        module = interp.import_('Receipt340')
+        counts.append(len(visits))
+        replacement = getHandle(module).icurry._loaded_generation
+        self.assertIsNot(replacement, generation)
+        self.assertTrue(_findcurry.is_loader_snapshot('Prelude', snapshot,
+            replacement.inputs))
+        owners = index.receipts[path][receipt]
+        self.assertEqual(tuple(owners), order)
+        self.assertIn(id(generation), owners['Receipt340'])
+        self.assertIn(id(replacement), owners['Receipt340'])
+      print('retained name receipt owner visits:', counts)
+      self.assertEqual(counts[0], counts[1], counts)
 
   def test_copied_scope_keeps_inherited_receipt(self):
     with self.inherited_receipt() as (interp, snapshot, module):

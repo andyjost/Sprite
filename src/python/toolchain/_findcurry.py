@@ -77,8 +77,9 @@ class _GenerationIndex:
             self.input_order[path, name] = self.serial
             self.serial += 1
           owners = self.receipts.setdefault(path, {}).setdefault(receipt, {})
+          new_owner = name not in owners
           owners.setdefault(name, {})[identity] = ref
-          if self.input_order[path, name] != self.serial - 1:
+          if new_owner and self.input_order[path, name] != self.serial - 1:
             self.receipts[path][receipt] = dict(sorted(owners.items(),
                 key=lambda item: self.input_order[path, item[0]]))
 
