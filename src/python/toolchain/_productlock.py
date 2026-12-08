@@ -78,8 +78,11 @@ def _locked(filename):
   owner_pid = os.getpid()
   path = os.path.realpath(lockfile(filename))
   with _registry_lock:
-    mutex, users = _locks.get(path, (_SpriteRLock(), 0))
-    _locks[path] = [mutex, users + 1]
+    entry = _locks.get(path)
+    if entry is None:
+      entry = _locks[path] = [_SpriteRLock(), _locking._native._ProductUsers()]
+    mutex, users = entry
+    users.increment()
   waited = not mutex.acquire(blocking=False)
   if waited:
     mutex.acquire()
