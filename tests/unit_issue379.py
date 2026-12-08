@@ -32,7 +32,7 @@ class TestHotCompletion(cytest.TestCase):
       directory = Path(directory)
       (directory / 'icurry-under-test.cpp').write_text(source, encoding='ascii')
       program = directory / 'completion.cpp'
-      program.write_text((root / 'tests/data/cxx/hot_completion.cpp').read_text(
+      program.write_text((root / 'tests/data/cxx_harness/hot_completion.cpp').read_text(
           encoding='ascii'), encoding='ascii')
       executable = str(directory / ('completion.exe' if os.name == 'nt' else 'completion'))
       if os.name == 'nt':

@@ -1,4 +1,6 @@
 // Compile the actual completion code with a one-slot activity allocator.
+// Not a program of its own: tests/unit_issue379.py writes the file it
+// includes (icurry-under-test.cpp) beside a copy of this one.
 #include "curryrt/evaluation.hpp"
 #include <cstdio>
 #include <cstdlib>
