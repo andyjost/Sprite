@@ -1,14 +1,24 @@
+#include "heap.hpp"
 #include "pybind11/pybind11.h"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
+#include "curryrt/object_mapping.hpp"
 
 namespace py = pybind11;
 static auto constexpr reference = py::return_value_policy::reference;
 
 namespace curryrt { namespace python
 {
+  bool is_mapping_refusal(py::handle error)
+  {
+    auto type = py::module_::import("curry.exceptions").attr("LoadError");
+    return reinterpret_cast<PyObject *>(Py_TYPE(error.ptr())) == type.ptr()
+        && mapping_is_refusal(py::str(error).cast<std::string>());
+  }
+
   void register_exceptions(pybind11::module_ mod)
   {
+    mod.def("_is_mapping_refusal", &is_mapping_refusal, curryrt::python::heap_access{});
     auto exceptions = py::module_::import("curry.exceptions");
     mod.attr("EvaluationError") = exceptions.attr("EvaluationError");
     mod.attr("SuspensionError") = exceptions.attr("SuspensionError");
@@ -55,6 +65,13 @@ namespace curryrt { namespace python
       {
         auto type = py::module_::import("curry.exceptions").attr("ReentrancyError");
         PyErr_SetString(type.ptr(), error.what());
+      }
+      catch(MappingRefusal const & error)
+      {
+        auto type = py::module_::import("curry.exceptions").attr("LoadError");
+        auto value = type(error.what());
+        value.attr("_first_mapping_refusal") = py::bool_(true);
+        PyErr_SetObject(type.ptr(), value.ptr());
       }
       catch(DynloadError const & error)
       {

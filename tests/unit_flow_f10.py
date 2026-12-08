@@ -51,8 +51,14 @@ class TestFlowF10(cytest.TestCase):
     work = tempfile.TemporaryDirectory()
     self.addCleanup(work.cleanup)
     self.work = work.name
-    self.source = os.path.join(self.work, 'Peano.curry')
-    shutil.copyfile(os.path.join(FLOW_PATH, '..', 'Peano.curry'), self.source)
+    self.fixture = ('Peano_' + self._testMethodName if self._testMethodName in (
+        'test_import_by_name_and_file', 'test_parse_in_module_scope',
+        'test_reset_and_import_hook') else 'Peano')
+    self.source = os.path.join(self.work, self.fixture + '.curry')
+    with open(os.path.join(FLOW_PATH, '..', 'Peano.curry')) as stream:
+      text = stream.read().replace('module Peano', 'module ' + self.fixture)
+    with open(self.source, 'w') as stream:
+      stream.write(text)
     curry.path.insert(0, self.work)
 
   def edit_source(self):
@@ -66,7 +72,7 @@ class TestFlowF10(cytest.TestCase):
       os.utime(self.source, ns=(stat.st_atime_ns, before + 1))
 
   def test_import_by_name_and_file(self):
-    M = curry.import_('Peano')
+    M = curry.import_(self.fixture)
     self.assertIs(curry.import_(self.source), M)
 
   def test_compile_text(self):
@@ -75,14 +81,14 @@ class TestFlowF10(cytest.TestCase):
     self.assertIs(curry.modules['Same'], N)
 
   def test_parse_in_module_scope(self):
-    M = curry.import_('Peano')
+    M = curry.import_(self.fixture)
     self.assertEqual(str(curry.eval(curry.parse('add (S O) O', imports=[M])).one()), 'S O')
 
   def test_duplicate_module_name(self):
-    N = curry.compile('f :: Int\nf = 1', name='Same')
+    N = curry.compile('f :: Int\nf = 1', name='SameDuplicate')
     with self.assertRaises(curry.ModuleExistsError):
-      curry.compile('f :: Int\nf = 2', name='Same')
-    self.assertIs(curry.modules['Same'], N)
+      curry.compile('f :: Int\nf = 2', name='SameDuplicate')
+    self.assertIs(curry.modules['SameDuplicate'], N)
 
   def test_cached_import_after_edit(self):
     import warnings
@@ -112,17 +118,22 @@ class TestFlowF10(cytest.TestCase):
     self.assertEqual(str(curry.eval(M.main).one()), 'S (S O)')
 
   def test_reset_and_import_hook(self):
-    M = curry.import_('Peano'); self.edit_source()
+    M = curry.import_(self.fixture); self.edit_source()
     saved_path = list(curry.path)
     curry.reset()
     self.assertEqual(curry.path, saved_path)
     self.assertEqual(sorted(curry.modules), ['Prelude'])
     with self.assertRaises(curry.StaleError):
       curry.eval(M.main).one()
-    from curry.lib import Peano as M3
+    import importlib
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module '%s'.*Start a new process" % self.fixture):
+        importlib.import_module('curry.lib.' + self.fixture)
+      return
+    M3 = importlib.import_module('curry.lib.' + self.fixture)
     self.assertIsNot(M3, M)
     self.assertEqual(str(curry.eval(M3.main).one()), 'S O')
-    self.assertIs(curry.import_('Peano'), M3)
+    self.assertIs(curry.import_(self.fixture), M3)
 
   @cytest.skipUnlessObjectsLoad('curry.load opens a compiled object')
   def test_save_and_load(self):

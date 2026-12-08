@@ -15,6 +15,7 @@
 #include <vector>
 
 namespace py = pybind11;
+namespace curryrt { namespace python { bool is_mapping_refusal(py::handle); }}
 static auto constexpr reference = py::return_value_policy::reference;
 
 namespace
@@ -372,6 +373,8 @@ namespace
     catch(py::error_already_set & exc)
     {
       fork_check();
+      if(curryrt::python::is_mapping_refusal(exc.value()))
+        throw;
       if(exc.matches(PyExc_KeyboardInterrupt) || exc.matches(PyExc_SystemExit))
         throw;
       std::string text;

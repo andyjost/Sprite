@@ -160,7 +160,8 @@ def _run(interp, goal, convert, answer=False, session=None, search=None):
     exc.filename = error.filename
     raise exc from None
   except OSError as error:
-    if isinstance(error, CurryIOError):
+    from ..backends.cxx.curryrtbindings import _curryrtbindings
+    if isinstance(error, CurryIOError) or _curryrtbindings._is_mapping_refusal(error):
       raise
     raise CurryIOError('i/o error: %s' % error.strerror) from None
   except RecursionError as error:

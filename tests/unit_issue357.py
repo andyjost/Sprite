@@ -56,11 +56,12 @@ assert next(reader.eval(first.revision)) == 1
 curry.reset(interpret='new', jit='off')
 try:
   current = curry.eval(curry.load(payload).revision).one()
-except curry.LoadError:
+except curry.LoadError as error:
+  assert "module 'Saved357'" in str(error) and 'Start a new process' in str(error), error
   current = 'LoadError'
-assert current in (2, 'LoadError'), current
-if sys.platform.startswith('linux'):
-  assert current == 2, current
+assert current == 'LoadError', current
+assert next(reader.eval(first.revision)) == 1
+fresh((2,))
 print('loaded object still answers 1; second load:', current, flush=True)
 '''
 

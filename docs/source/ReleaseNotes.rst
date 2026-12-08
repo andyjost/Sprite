@@ -5,8 +5,22 @@ Release Notes
 Unreleased
 ==========
 
+A process keeps one compiled object for each module name for its whole life.
+A loaded module stays as it is. If the process has already mapped its
+compiled object, importing different compiled bytes under that name in
+a new session uses the current image with one notice under
+``interpret:new``. Under ``interpret:off``, or at an explicit object
+load, it raises ``LoadError``. A new process can load the changed
+object (#343).
+With a program loaded, the REPL's ``:load`` and ``:reload`` start a new session
+in every mode, reading edited modules and their imports again. Under
+``interpret:off``, a changed object raises ``LoadError``. After a compile or
+load error the prompt is at Prelude, the old program does not answer, and
+the next ``:reload`` tries again (decided 2026-12-06).
+
 An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
-the modules it imports from their images and does not load their compiled objects. A batch on Windows completes in one run (#333).
+the modules it imports from their images and does not load their compiled
+objects. A batch on Windows completes in one run (#332, #333).
 A build that stops at C++ (``--cxx`` without ``--so``) no longer compiles
 the objects of the modules it imports.
 
@@ -44,9 +58,7 @@ that changes those constants now causes the cached object to be linked
 again, so an imported constructor keeps its current tag (#368).
 
 An import of a loaded module no longer warns when its source changed, as
-an import in Python does not. In the REPL, ``:load`` starts a new
-session and reads every source again, as ``:reload`` does; under
-``interpret:off`` it continues the session. ``importlib.reload`` on
+an import in Python does not. ``importlib.reload`` on
 a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
 import again, and a missing-symbol error names them when the source
 changed (decided 2026-12-05 and 2026-12-06).
@@ -54,23 +66,17 @@ changed (decided 2026-12-05 and 2026-12-06).
 ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
 the import lines again. Compiling under a loaded name now asks for
 ``curry.reset()`` and another compile, or omitting ``name=`` and the module
-header for a fresh module. Errors for changed loaded products or sources now
-ask to reset the interpreter and import again (decided 2026-12-05; #330,
-#334, #349, #350, #351, #353, #358, #363).
+header for a fresh module. Errors from checking products or sources against
+the loaded module's records now ask to reset the interpreter and import again
+(decided 2026-12-05; #330, #334, #349, #350, #351, #353, #358, #363).
+Loading a different compiled object under a previously mapped name
+requires a new process.
 
 Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
 bytecode and image literals instead of retaining a new copy of the Prelude
 at every reset. Held objects still raise ``StaleError`` (#364).
 
-The REPL's ``:reload`` starts a new session and loads the program again,
-reading every edited module of the program, including imported modules.
-After a compile error the prompt is at Prelude, the old program does not
-answer, and the next ``:reload`` tries again. A flag change after loading a
-literate file now keeps the program (decided 2026-12-05).
-
-After a compiled module that was loaded from its object is rebuilt,
-an import after a reset now runs the object on disk from compiled code,
-where it previously ran the first object loaded (#343).
+A flag change after loading a literate file now keeps the program.
 
 A compiled module waiting for the loader gate checks its imports again.
 Changed saved dependencies use the source-import fallback when the target
@@ -107,12 +113,6 @@ An import of a nested module that another thread's reset interrupts
 between the creation of its parent packages now raises ``StaleError``,
 which asks the caller to import again, instead of a bare ``KeyError``
 (#324).
-
-After an upgrade, a serial ``sprite-make`` batch no longer rejects its own
-replacement of a library object as having changed since it was loaded.
-On Windows, such a batch can still stop when it tries to load an object
-under a name already mapped in the process, with the message that the
-new object loads in the next process (#332, #333).
 
 A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
 a module that was loaded from compiled code (#308).
