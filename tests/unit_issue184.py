@@ -128,6 +128,7 @@ import unittest
 from curry.interpreter import Interpreter
 interp = Interpreter(flags={'interpret': %r, 'jit': 'off'})
 held = type(interp.prelude.LT)
+old_hash = hash(held)
 interp.reset()
 current = type(interp.prelude.LT)
 assert not (held == current)
@@ -138,9 +139,10 @@ assert not (current == type(interp.prelude.GT))
 assert not (current == object())
 term = interp.eval(interp.prelude.LT).one()
 assert current == term
+assert hash(held) == old_hash
+assert (held == term) is False
 check = unittest.TestCase()
-for use in (lambda: held(), lambda: hash(held),
-            lambda: curry.show(held), lambda: held == term):
+for use in (lambda: held(), lambda: curry.show(held)):
     with check.assertRaises(curry.StaleError):
         use()
 ''' % mode)
