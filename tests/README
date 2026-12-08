@@ -1375,16 +1375,10 @@ mapped name on Windows is refused and leaves the module interpreted. Tests
 cover mapped readers, live/dead generation collection and read-only products. Neither generations nor old private
 .tiered copies may appear in a staged library or Windows wheel.
 
-unit_issue333.py records compiler child launches through subprocess.Popen,
-os.spawn*, os.posix_spawn, os.posix_spawnp, os.exec*, os.system and os.popen
-when the command names the build tool, and the two native handoffs of the
-hot tier. It requires a matching completed probe record for each, including
-jobs, prepare and hot-tier children.
-A native call that is not wrapped, a process started by a tool that is not
-Python, or a shell command the matcher does not recognize can still leave
-no launch record and no probe record.
-Only processes entering the build tool leave role records; a Python front-end
-launcher and unrelated Python commands leave none. Destination tests
+unit_issue333.py records compiler child launches through subprocess.Popen and
+the two native handoffs of the hot tier, and requires a matching completed
+probe record for each, including jobs, prepare and hot-tier children. Only
+processes entering the build tool leave role records; a Python front-end launcher and unrelated Python commands leave none. Destination tests
 pin single-target, output, batch, jobs, rewrite, standalone ICurry, mixed-input,
 prepare and stage forms, including per-module compilation counts and idle runs.
 It covers mixed source and ICurry batches in both orders, private installed imports, standalone body
