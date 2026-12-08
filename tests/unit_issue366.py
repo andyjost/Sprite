@@ -57,10 +57,8 @@ class TestStaleTermReads(cytest.TestCase):
         result = read(value)
         if isinstance(result, curry.Results):
           try:
-            # All goals below are finite identities, constructors or literals.
-            # The runner bounds the file; consume one result, never a whole search.
-            item = next(iter(result), None)
-            text = repr(item)
+            # Consume every answer of these finite goals, including mutations.
+            text = [repr(item) for item in result]
             counts['evaluated'] += 1
           finally:
             result.close()
@@ -73,8 +71,8 @@ class TestStaleTermReads(cytest.TestCase):
       else:
         return ['success', text if isinstance(result, curry.Results) else str(result)]
 
-    for owner in ('main', 'second'):
-      for reset in ('none', 'main', 'second', 'both', 'reverse'):
+    for owner in getattr(self, '_owners', ('main', 'second')):
+      for reset in getattr(self, '_resets', ('none', 'main', 'second', 'both', 'reverse')):
         curry.reset(interpret='all', jit='off')
         main = curry._interpreter_
         other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
@@ -111,6 +109,9 @@ class TestStaleTermReads(cytest.TestCase):
               except CurryTypeError as error:
                 counts['construction_rejections'] += 1
                 self.assertTrue(refused, 'unexpected construction rejection: %s' % error)
+                key = '/'.join((owner, kind, container))
+                self.assertEqual(str(error), golden[key]['construction'],
+                                 key + '/construction')
                 continue
               self.assertFalse(refused, 'expected construction rejection')
               cases.append((kind, container, value))
@@ -123,42 +124,126 @@ class TestStaleTermReads(cytest.TestCase):
           other.reset()
         for kind, container, value in cases:
           key = '/'.join((owner, kind, container))
-          expected = outcome(curry.eval, value)
-          if expected[0] != 'stale':
-            self.assertEqual(expected, golden[key]['eval'], key + '/eval')
-          for name, read in (('show', curry.show), ('str', str), ('typeof', curry.typeof),
+          # Every part retains its owner. Peer-built forms retain the peer too;
+          # read/numeric hold peer literals, and building foreign-call gives the
+          # shared variable a peer Prelude dependency. Reset order does not
+          # restore either owner. The frozen stale column pins the diagnostic.
+          peer_owner = 'second' if owner == 'main' else 'main'
+          dependencies = {owner}
+          if kind in ('read', 'numeric', 'variable') or container in (
+              'term-list', 'term-tuple', 'foreign-call', 'foreign-id'):
+            dependencies.add(peer_owner)
+          reset_owners = ({'main', 'second'} if reset in ('both', 'reverse')
+                          else set() if reset == 'none' else {reset})
+          stale = bool(dependencies & reset_owners)
+          message = golden[key]['stale'][reset]
+          self.assertEqual(stale, message is not None, key + '/liveness')
+          for name, read in (('eval', curry.eval), ('show', curry.show), ('str', str),
+                             ('typeof', curry.typeof),
                              ('defaulted', lambda v: curry.typeof(v, defaulted=True))):
             with self.subTest(owner=owner, reset=reset, kind=kind,
                               container=container, read=name):
               if name == 'str' and type(value) in (list, tuple):
                 # Python containers use diagnostic repr for their elements.
                 counts['diagnostic_str'] += 1
-                self.assertIsInstance(str(value), str)
+                self.assertIsInstance(str(value), type(''))
               else:
-                actual = outcome(read, value)
-                self.assertEqual(actual, expected if expected[0] == 'stale'
-                                 else golden[key][name], key + '/' + name)
+                expected = ['stale', message] if stale else golden[key][name]
+                self.assertEqual(outcome(read, value), expected,
+                                 key + '/' + name + ' reset=' + reset)
 
     print('Liveness table:', counts)
 
-  def test_table_detects_changed_live_read(self):
+  def test_table_detects_mutations(self):
+    import sys
     import unittest
+    from contextlib import ExitStack
     from unittest.mock import patch
-    original = curry.show
-    for failure in ('text', 'rejection'):
-      def changed(value):
-        result = original(value)  # Preserve every stale rejection.
-        import sys
-        if sys._getframe(1).f_code.co_name not in ('outcome', 'stale_message'):
-          return result
-        if failure == 'rejection':
-          raise curry.CurryTypeError('injected live rejection')
-        return result + ' changed'
-      result = unittest.TestResult()
-      with patch.object(curry, 'show', changed):
-        type(self)('test_read_liveness_table').run(result)
-      with self.subTest(failure=failure):
-        self.assertTrue(result.failures, 'the table accepted a changed live read')
+    readers = ('eval', 'show', 'str', 'typeof', 'defaulted')
+    for fault in ('false-stale', 'false-live', 'text', 'type-error',
+                  'evaluation-error', 'later-answer', 'construction-message'):
+      targets = [(name,) for name in readers] + [readers]
+      if fault in ('later-answer', 'construction-message'):
+        targets = [('eval',)]
+      for target in targets:
+        reset = 'main' if fault == 'false-live' else 'none'
+        case = type(self)('test_read_liveness_table')
+        case._owners, case._resets = ('main',), (reset,)
+        originals = dict(eval=curry.eval, show=curry.show, typeof=curry.typeof,
+                         str=str)
+        hits = set()
+
+        def changed(name, original):
+          def read(value, *args, **kw):
+            frame = sys._getframe(1)
+            # Only table reads, never construction or formatting of errors.
+            direct = frame.f_code.co_name == '<lambda>' or frame.f_locals.get('read') is read
+            if frame.f_code.co_name == '<lambda>':
+              frame = frame.f_back
+            if (frame.f_code.co_name != 'outcome' or not direct
+                or value is not frame.f_locals.get('value')):
+              return original(value, *args, **kw)
+            context = frame.f_back.f_locals
+            label = 'defaulted' if kw.get('defaulted') else name
+            if (context.get('kind'), context.get('container')) != ('call', 'root') or label not in target:
+              return original(value, *args, **kw)
+            hits.add(label)
+            if fault == 'false-stale':
+              raise curry.StaleError('injected false staleness')
+            if fault == 'type-error':
+              raise curry.CurryTypeError('injected type error')
+            if fault == 'evaluation-error':
+              raise curry.EvaluationError('injected evaluation error')
+            if fault == 'false-live':
+              return originals['eval'](1) if name == 'eval' else {'show': 'f 1', 'str': 'f 1', 'typeof': 'Int'}[name]
+            if fault == 'later-answer':
+              return originals['eval'](curry.parse('1 ? 2'))
+            if fault == 'text':
+              return originals['eval'](99) if name == 'eval' else 'injected text'
+            return original(value, *args, **kw)
+          return read
+
+        from curry.objects.terms import Term
+        original_call = Term.__call__
+        def construct(symbol, *args, **kw):
+          try:
+            return original_call(symbol, *args, **kw)
+          except curry.CurryTypeError:
+            raise curry.CurryTypeError('injected construction message') from None
+
+        result = unittest.TestResult()
+        with ExitStack() as stack:
+          if fault == 'construction-message':
+            stack.enter_context(patch.object(Term, '__call__', construct))
+          else:
+            for name, original in originals.items():
+              if name == 'str':
+                stack.enter_context(patch.dict(globals(), str=changed(name, original)))
+              else:
+                stack.enter_context(patch.object(curry, name, changed(name, original)))
+          case.run(result)
+        with self.subTest(fault=fault, readers=target):
+          self.assertFalse(result.errors, result.errors)
+          if fault != 'construction-message':
+            self.assertEqual(hits, set(target))
+          expected_labels = (['construction'] if fault == 'construction-message'
+                             else ['main/call/root/' + name for name in target])
+          for label in expected_labels:
+            messages = '\n'.join(message for _, message in result.failures
+                                 if label in message)
+            self.assertIn(label, messages, 'table accepted ' + fault)
+            if fault in ('false-stale', 'type-error', 'evaluation-error', 'text', 'construction-message'):
+              marker = {'false-stale': 'injected false staleness',
+                        'type-error': 'injected type error',
+                        'evaluation-error': 'injected evaluation error',
+                        'text': '99' if label.endswith('/eval') else 'injected text',
+                        'construction-message': 'injected construction message'}[fault]
+              self.assertIn(marker, messages)
+            elif fault == 'false-live':
+              self.assertIn('stale', messages)
+              self.assertIn('the term of module Table366 was built before', messages)
+            else:
+              self.assertIn("['1', '2']", messages)
 
   def test_stale_answer_bindings(self):
     curry.reset(interpret='all', jit='off')
