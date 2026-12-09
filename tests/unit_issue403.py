@@ -182,3 +182,144 @@ class TestRecordMetadata(cytest.TestCase):
           copy.deepcopy(value)
         with self.assertRaises(pickle.PicklingError):
           pickle.dumps(value)
+
+  def test_reference_metadata(self):
+    value = curry.ref('x')
+    self.assertIsNone(value.symbol)
+    replacement = curry.import_('Prelude').Just.symbol
+    for assigned in (True, False):
+      if assigned:
+        value.symbol = replacement
+        self.assertIs(value.symbol, replacement)
+      else:
+        del value.symbol
+        self.assertIsNone(value.symbol)
+      self.assertIsNone(getattr(value, '.symbol'))
+      self.assertEqual(curry.show(value), 'x')
+      self.assertEqual(curry.eval(curry.let(value, x=7)).one(), 7)
+
+  def test_fallback_data_metadata(self):
+    from curry.objects.terms import Data
+    module = curry.compile('data T = A Int\ndata U = B Int\n',
+                           name='Fallback409')
+    original = module.A(7)
+    # Force the conversion's fallback when no generated class is available.
+    with patch.dict(curry.info(module)._classes, {'A': None}):
+      value = curry.eval(original).one()
+    self.assertIs(type(value), Data)
+    self.assertIs(value.symbol, module.A.symbol)
+    for assigned in (True, False):
+      if assigned:
+        value.symbol = module.B.symbol
+        self.assertIs(value.symbol, module.B.symbol)
+      else:
+        del value.symbol
+        self.assertIs(value.symbol, module.A.symbol)
+      self.assertEqual(curry.show(value), 'A 7')
+      self.assertEqual(curry.typeof(value), 'T')
+      self.assertIs(curry.term(value), value)
+
+  def test_subclass_metadata(self):
+    module = curry.compile('data T = A Int\ndata U = B Int\n',
+                           name='Subclass409')
+    class Derived(module.A):
+      symbol = module.B.symbol
+    # Avoid the constructor metaclass: it deliberately reads the class symbol.
+    value = object.__new__(Derived)
+    value.__dict__.update(module.A(7).__dict__)
+    self.assertIs(value.symbol, module.B.symbol)
+    value.symbol = module.A.symbol
+    self.assertIs(value.symbol, module.A.symbol)
+    self.assertEqual(curry.show(value), 'A 7')
+    del value.symbol
+    self.assertIs(value.symbol, module.B.symbol)
+    self.assertEqual(curry.show(value), 'A 7')
+    self.assertEqual(curry.typeof(value), 'T')
+    self.assertIs(curry.term(value), value)
+
+  def test_missing_protected_metadata(self):
+    from curry.objects.terms import Term
+    value = object.__new__(Term)
+    sentinel = object()
+    self.assertFalse(hasattr(value, 'symbol'))
+    self.assertIs(getattr(value, 'symbol', sentinel), sentinel)
+    value.symbol = sentinel
+    self.assertIs(value.symbol, sentinel)
+    del value.symbol
+    self.assertFalse(hasattr(value, 'symbol'))
+    self.assertIs(getattr(value, 'symbol', sentinel), sentinel)
+
+  def test_metadata_patterns(self):
+    from curry.objects.terms import Term
+    module = curry.compile('data T = A Int Int\n'
+                           'data R = R { symbol :: Int }\n',
+                           name='Patterns409')
+    value = module.A(1)
+    original = value.symbol
+    for assigned in (False, True, False):
+      if assigned:
+        value.symbol = module.R.symbol
+      elif 'symbol' in vars(value):
+        del value.symbol
+      match value:
+        case Term(symbol, args):
+          self.assertIs(symbol, module.R.symbol if assigned else original)
+          self.assertEqual(tuple(map(curry.show, args)), ('1',))
+        case _:
+          self.fail('plain term did not match')
+      self.assertEqual(curry.show(value(2)), 'A 1 2')
+    record = module.R(7)
+    self.assertEqual(record.symbol, 7)
+    with self.assertRaises(AttributeError):
+      record.symbol = 9
+    with self.assertRaises(AttributeError):
+      del record.symbol
+    match record:
+      case module.R(payload):
+        self.assertEqual(payload, 7)
+      case _:
+        self.fail('record did not match')
+    self.assertEqual(curry.show(record), 'R 7')
+
+  def test_copy_metadata_record(self):
+    import copy
+    module = curry.compile('data R = R { symbol :: Int }\n', name='Copy409')
+    value = module.R(7)
+    copied = copy.copy(value)
+    self.assertIsNot(copied, value)
+    self.assertIs(type(copied), type(value))
+    self.assertIs(getattr(copied, '.symbol'), module.R.symbol)
+    self.assertEqual(copied.symbol, 7)
+    with self.assertRaises(AttributeError):
+      copied.symbol = 9
+    with self.assertRaises(AttributeError):
+      del copied.symbol
+    self.assertEqual(curry.show(copied), 'R 7')
+    self.assertEqual(curry.typeof(copied), 'R')
+    curry.reset()
+    for read in (curry.show, curry.typeof, curry.term):
+      with self.assertRaises(curry.StaleError):
+        read(copied)
+
+  def test_two_interpreters_metadata(self):
+    from curry.interpreter import Interpreter
+    first, second = Interpreter(), Interpreter()
+    self.addCleanup(first.reset)
+    self.addCleanup(second.reset)
+    left = first.import_('Prelude').Just(7)
+    right = second.import_('Prelude').Just(8)
+    left_symbol, right_symbol = left.symbol, right.symbol
+    self.assertIsNot(left_symbol, right_symbol)
+    left.symbol = right_symbol
+    self.assertIs(left.symbol, right_symbol)
+    self.assertIs(right.symbol, right_symbol)
+    self.assertIs(getattr(left, '.symbol'), left_symbol)
+    self.assertEqual(str(left), 'Just 7')
+    self.assertEqual(str(right), 'Just 8')
+    del left.symbol
+    self.assertIs(left.symbol, left_symbol)
+    self.assertIs(right.symbol, right_symbol)
+    first.reset()
+    with self.assertRaises(curry.StaleError):
+      str(left)
+    self.assertEqual(str(right), 'Just 8')
