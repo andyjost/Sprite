@@ -469,7 +469,7 @@ class TestSurplusArguments(cytest.TestCase):
         twice :: (a -> a) -> a -> a
         twice f = f . f
         '''
-      , name='PointFree63'
+      , name='PointFree63_' + self._testMethodName
       )
 
   def values(self, *args):

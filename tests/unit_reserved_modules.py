@@ -560,6 +560,9 @@ else:
     curry.path[:] = original
 
   def test_plain_library(self):
+    self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule forbids mapping both replacement and installed libraries.
+    curry.reset(interpret='all', jit='off')
     original = list(curry.path)
     with tempfile.TemporaryDirectory() as work:
       for name in ('Data.List', 'Test.Prop', 'Numeric'):

@@ -124,6 +124,9 @@ class TestFrontendWarnings(cytest.TestCase):
     nothing. A fresh import without products runs the front end again when
     warnings are requested, even if a cache entry exists.
     '''
+    self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule forbids mapping the rebuilt object under this name.
+    curry.reset(interpret='all', jit='off')
     self.with_cache(os.path.join(self.tmpdir, 'cache.db'))
     self.write('OverlapImport')
     with self.assertWarns(curry.CurryWarning):
