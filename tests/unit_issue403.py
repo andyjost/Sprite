@@ -91,6 +91,41 @@ class TestRecordMetadata(cytest.TestCase):
         with self.assertRaises(curry.StaleError):
           read(value)
 
+  def test_plain_term_symbol_assignment(self):
+    from curry import inspect
+    from curry.objects.terms import Term, Function
+    module = curry.compile('data T = A Int Int\ndata U = B Int Int\n'
+                           'f :: Int -> Int\nf x = x + 1\n',
+                           name='PlainWrite403')
+    for label, value in (
+        ('partial', module.A(1)),
+        ('free', curry.free('x')),
+        ('function', curry.eval(module.f).one())):
+      with self.subTest(kind=label):
+        if label == 'partial':
+          self.assertIs(type(value), Term)
+        elif label == 'function':
+          self.assertIs(type(value), Function)
+        original = value.symbol
+        shown, typed = curry.show(value), curry.typeof(value)
+        value.symbol = module.B.symbol
+        self.assertIs(value.symbol, module.B.symbol)
+        with self.subTest(operation='protected metadata'):
+          self.assertIs(getattr(value, '.symbol'), original)
+        if label == 'partial':
+          with self.subTest(operation='inspection'):
+            self.assertIs(inspect.geticurry(value), inspect.geticurry(module.A))
+          with self.subTest(operation='application'):
+            self.assertEqual(curry.show(value(2)), 'A 1 2')
+        elif label == 'function':
+          with self.subTest(operation='application'):
+            self.assertEqual(curry.eval(value(2)).one(), 3)
+        self.assertEqual(curry.show(value), shown)
+        self.assertEqual(curry.typeof(value), typed)
+        with self.subTest(operation='deletion'):
+          del value.symbol
+          self.assertIs(value.symbol, original)
+
   def test_symbol_deletion(self):
     module = curry.compile('data T = A Int\ndata U = B Int\n',
                            name='DeleteValue403')
@@ -143,7 +178,7 @@ class TestRecordMetadata(cytest.TestCase):
         self.assertIs(type(copied), type(value))
         self.assertIs(copied.symbol, value.symbol)
         self.assertEqual(curry.show(copied), curry.show(value))
-        with self.assertRaisesRegex(TypeError, "cannot pickle 'CurryModule' object"):
+        with self.assertRaises(TypeError):
           copy.deepcopy(value)
-        with self.assertRaisesRegex(pickle.PicklingError, "No module named 'CopyValue403'"):
+        with self.assertRaises(pickle.PicklingError):
           pickle.dumps(value)

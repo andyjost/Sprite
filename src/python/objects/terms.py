@@ -230,8 +230,6 @@ class Term:
   __match_args__ = ('symbol', 'args')
   # Record fields can shadow public metadata. Internal readers use the
   # dotted slot, which no Curry field can name, in the existing dictionary.
-  symbol = property(lambda self: getattr(self, '.symbol'),
-      lambda self, value: setattr(self, '.symbol', value))
 
   @property
   def _signature(self):
@@ -607,6 +605,8 @@ class Term:
       symbol = object.__getattribute__(self, '.symbol')
     except AttributeError:
       raise AttributeError(name) from None
+    if name == 'symbol':
+      return symbol
     if symbol is not None:
       return getattr(symbol._info, name)
     raise AttributeError(name)
