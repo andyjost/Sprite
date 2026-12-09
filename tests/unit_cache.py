@@ -453,6 +453,190 @@ class TestSlot(cytest.TestCase):
     _interfaces.write(slot.file_out, slot.key_args[1])
     slot.update()
 
+  def test_long_line_without_position(self):
+    import subprocess
+    import sys
+    # A regression to retrying the whole suffix must not hang the runner.
+    result = subprocess.run([sys.executable, '-c',
+        "from curry import cache; "
+        "assert list(cache.positioned_paths('x' * 100000)) == []"],
+        capture_output=True, text=True, timeout=30)
+    self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_positioned_path_probe_budget(self):
+    # Count filesystem questions, never elapsed time. Two positions share
+    # one budget; the next line receives a new budget.
+    line = 'word ' * 1000 + 'Other/Interactive_3 data/Dependency.curry:4:1'
+    line += ' and Other/Second.curry:5:2'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      spans = list(cache.positioned_paths(line + '\n' + line))
+    self.assertEqual(probe.call_count, 128)
+    self.assertEqual([ (line + '\n' + line)[a:b] for a, b in spans],
+        ['data/Dependency.curry', 'Other/Second.curry'] * 2)
+
+  def test_compile_notes_shorten_spaced_positioned_paths(self):
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
+      with self.subTest(separator=separator):
+        filename = write(os.path.join(self.tmpdir, 'Other',
+            'Interactive_3 data', 'Dependency.curry'), '-- dependency\n')
+        path = filename.replace(os.sep, separator)
+        for quote in ('', "'", '"'):
+          report = ('M.curry:1:1 Error: dependency\n'
+              '    defined at ' + quote + path + quote + ':4:1\n')
+          error = curry.CompileError(report)
+          self.assertEqual(error.__notes__,
+              ['    defined at ' + quote + 'Dependency.curry' + quote + ':4:1'])
+
+  def test_program_error_requires_diagnostic_header(self):
+    for text in [
+        'Internal error: while processing M.curry:1:1 Error: temporary resource failure',
+        'M.curry:1:1 Warning: example M.curry:2:3 Error: quoted',
+        'see "M.curry:1:1 Error: example"',
+        'see (M.curry:1:1 Error: example)',
+        'see https://example.org/M.curry:1:1 Error: example']:
+      with self.subTest(text=text):
+        self.assertFalse(cache.is_program_error(text))
+        slot = self.slot('M', text='f = 1\n-- ' + text)
+        error = curry.CompileError(text)
+        error.stderr = text
+        slot.update_error(error)
+        self.assertEqual(rows(self.cachefile), [])
+
+  def test_compile_notes_keep_prose_between_paths(self):
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
+      prefix = self.tmpdir.replace(os.sep, separator)
+      relative = 'Other' + separator + 'Dep.curry:4:1'
+      outside = separator + 'outside' + separator + 'Dep.curry:4:1'
+      for second, shortened in [
+          (relative, relative), (outside, outside),
+          (prefix + separator + 'Dep.curry:4:1', 'Dep.curry:4:1')]:
+        with self.subTest(separator=separator, second=second):
+          body = '    ' + prefix + separator + 'log refers to ' + second
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, ['    log refers to ' + shortened])
+      body = ('    ' + prefix + separator + 'One.curry:2:3 and '
+          + prefix + separator + 'Two.curry:4:1')
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+      self.assertEqual(error.__notes__, ['    One.curry:2:3 and Two.curry:4:1'])
+
+  def test_compile_notes_missing_spaced_path_keeps_legacy_text(self):
+    filename = write(os.path.join(self.tmpdir, 'Other',
+        'Interactive_3 data', 'Dependency.curry'), '-- dependency\n')
+    os.unlink(filename)
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
+      path = filename.replace(os.sep, separator)
+      for quote in ('', "'", '"'):
+        with self.subTest(separator=separator, quote=quote):
+          body = '    defined at ' + quote + path + quote + ':4:1'
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, ['    defined at ' + quote
+              + 'Interactive_3 data' + separator + 'Dependency.curry' + quote + ':4:1'])
+
+  def test_compile_notes_use_replay_probe_budget(self):
+    path = write(os.path.join(self.tmpdir, 'Other', 'My data',
+        'Dependency.curry'), '-- dependency\n')
+    line = '    ' + 'word ' * 1000 + path + ':4:1'
+    # Both note lines exhaust the shared helper's budget before this file.
+    with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n'
+          + line + '\n' + line)
+    # The basename-only header also asks about M.curry once.
+    self.assertEqual(probe.call_count, 129)
+    expected = '    ' + 'word ' * 1000 + 'My data' + os.sep + 'Dependency.curry:4:1'
+    self.assertEqual(error.__notes__, [expected + '\n' + expected])
+
+  def test_compile_notes_keep_non_native_prefix(self):
+    if os.name == 'nt':
+      self.skipTest('POSIX separator spelling')
+    with mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
+      for body in [r'    see \tmp\file.txt', r'    see \tmp\Dep.curry:4:1']:
+        with self.subTest(body=body):
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, [body])
+
+  def test_tab_only_path_keeps_legacy_diagnostic_behavior(self):
+    path = '/tmp/Other/My\tdata/Dependency.curry'
+    with self.subTest(consumer='recognition'):
+      self.assertFalse(cache.is_program_error(path + ':4:1 Error: dependency'))
+    with self.subTest(consumer='notes'), \
+        mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n    ' + path + ':4:1')
+      self.assertEqual(error.__notes__, ['    My\tdata/Dependency.curry:4:1'])
+
+  def test_positioned_path_budget_exhausted_before_existing_path(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    path = 'Other/Interactive_3 data/Dependency.curry'
+    write(path, '-- dependency\n')
+    line = 'word ' * 63 + 'A.curry:1:1 then ' + path + ':4:1'
+    with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
+      spans = list(cache.positioned_paths(line))
+    self.assertEqual(probe.call_count, 64)
+    self.assertEqual([line[a:b] for a, b in spans],
+        ['A.curry', 'data/Dependency.curry'])
+    self.assertEqual(cache.rename_in_message(line, 'Interactive_3', 'Interactive_4'),
+        line.replace('Interactive_3 data', 'Interactive_4 data'))
+
+  def test_positioned_path_budget_unsaturated(self):
+    line = 'at Missing/One.curry:1:1 and Missing/Two.curry:2:3'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      spans = list(cache.positioned_paths(line))
+    self.assertEqual(probe.call_count, 5)
+    self.assertEqual([line[a:b] for a, b in spans],
+        ['Missing/One.curry', 'Missing/Two.curry'])
+
+  def test_spaced_only_error_is_cached(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    write('Other/My data/Dependency.curry', '-- dependency\n')
+    stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'
+    stats = dict(cache.Curry2ICurryCache.stats)
+    slot = self.slot('M')
+    err = curry.CompileError(stderr)
+    err.stderr = stderr
+    slot.update_error(err)
+    self.assertEqual(len(rows(self.cachefile)), 1)
+    self.assertEqual(self.slot('M').error, stderr)
+    self.assertEqual(cache.Curry2ICurryCache.stats,
+        {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
+
+  def test_missing_spaced_only_error_is_not_cached(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'
+    slot = self.slot('M')
+    err = curry.CompileError(stderr)
+    err.stderr = stderr
+    slot.update_error(err)
+    self.assertEqual(rows(self.cachefile), [])
+    self.assertIsNone(self.slot('M').error)
+
+  def test_spaced_header_uses_existing_file(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    path = 'see M.curry'
+    write(os.path.join(self.tmpdir, path), '-- dependency\n')
+    for exists in (True, False):
+      if not exists:
+        os.unlink(path)
+      with self.subTest(exists=exists):
+        for indent in ('', '    ', '\t'):
+          with self.subTest(indent=indent):
+            self.assertEqual(cache.is_program_error(
+                indent + path + ':4:1 Error: dependency'), exists)
+
+  def test_spaced_header_uses_working_directory(self):
+    write(os.path.join(self.tmpdir, 'source', 'My data', 'M.curry'),
+        '-- dependency\n')
+    stderr = 'My data/M.curry:4:1 Error: dependency'
+    with contextlib.chdir(os.path.join(self.tmpdir, 'source')):
+      self.assertTrue(cache.is_program_error(stderr))
+    with contextlib.chdir(self.tmpdir):
+      self.assertFalse(cache.is_program_error(stderr))
+
+  def test_spaced_header_uses_replay_probe_budget(self):
+    line = 'word ' * 1000 + 'Other/My data/Dependency.curry:4:1 Error: dependency'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      recognized = cache.is_program_error(line + '\n' + line)
+    self.assertEqual(probe.call_count, 128)
+    self.assertFalse(recognized)
+
   def test_miss_update_hit(self):
     stats = dict(cache.Curry2ICurryCache.stats)
     slot = self.slot('M')
@@ -759,19 +943,115 @@ class TestSlot(cytest.TestCase):
     self.assertIsNone(self.slot('T', text='f=x\n', subdir='third').error)
 
   def test_anonymous_error_keeps_foreign_paths(self):
+    stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first')
+    self.assertIsNone(first.error)
+    self.assertEqual(cache.Curry2ICurryCache.stats['miss'], stats['miss'] + 1)
     foreign = ('Other/Interactive_3.curry', 'Other\\Interactive_3.curry',
-        'Other/Interactive_3/Dependency.curry')
+        'Other/Interactive_3/Dependency.curry',
+        'Other/Interactive_3 data/Dependency.curry',
+        'Other\\Interactive_3 data\\Dependency.curry',
+        'Interactive_3 data/Other/Dependency.curry',
+        'Other/Interactive_3 data.curry')
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    for path in foreign:
+      write(path.replace('\\', '/'), '-- dependency\n')
     report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n' +
         ''.join(path + ':4:1 Error: dependency\n    previous at ' + path +
             ':3:1\n' for path in foreign))
     error = curry.CompileError(report)
     error.stderr = report
     first.update_error(error)
+    # A miss stores the diagnostic unchanged, including the foreign paths.
+    stored = first.db.execute(
+        'SELECT error FROM [%s] WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+        (first.key,)).fetchone()[0]
+    self.assertEqual(json.loads(stored)['stderr'], report)
     second = self.slot('Interactive_4', text='f=x\n', subdir='second')
+    self.assertEqual(cache.Curry2ICurryCache.stats['hit'], stats['hit'] + 1)
     expected = report.replace(first.file_in, second.file_in).replace(
         'undefined in Interactive_3', 'undefined in Interactive_4')
     self.assertEqual(second.error, expected)
+
+  def test_module_word_before_positioned_path(self):
+    for separator in ['/', '\\']:
+      with self.subTest(separator=separator):
+        first = self.slot('Interactive_3', text='f=x\n' + separator)
+        path = 'Other' + separator + 'Dependency.curry'
+        report = 'M.curry:2:3 Error: undefined in Interactive_3 at ' + path + ':4:1'
+        error = curry.CompileError(report)
+        error.stderr = report
+        first.update_error(error)
+        second = self.slot('Interactive_4', text='f=x\n' + separator)
+        self.assertEqual(second.error, report.replace(
+            'undefined in Interactive_3', 'undefined in Interactive_4'))
+
+  def test_spaced_path_replay_uses_current_files(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    for separator in ['/', '\\']:
+      for state in ['exists', 'missing', 'removed', 'other-cwd']:
+        for quote in ['', "'", '"']:
+          with self.subTest(separator=separator, state=state, quote=quote):
+            native = os.path.join('Other', 'Interactive_3 data', 'Dependency.curry')
+            if state != 'missing':
+              write(native, '-- dependency\n')
+            path = native.replace(os.sep, separator)
+            source = 'f=x\n-- ' + repr((separator, state, quote))
+            first = self.slot('Interactive_3', text=source)
+            report = ('M.curry:2:3 Error: undefined in Interactive_3 at ' +
+                quote + path + quote + ':4:1-4:2\n')
+            error = curry.CompileError(report)
+            error.stderr = report
+            first.update_error(error)
+            if state == 'removed':
+              os.unlink(native)
+            elsewhere = os.path.join(self.tmpdir, 'elsewhere')
+            os.makedirs(elsewhere, exist_ok=True)
+            with contextlib.chdir(elsewhere if state == 'other-cwd' else self.tmpdir):
+              second = self.slot('Interactive_4', text=source)
+            expected = report.replace('undefined in Interactive_3',
+                'undefined in Interactive_4')
+            if state != 'exists':
+              # Without a file the last whitespace-free run is protected;
+              # the earlier component remains ambiguous prose and renames.
+              expected = expected.replace('Interactive_3 data', 'Interactive_4 data')
+            self.assertEqual(second.error, expected)
+            if os.path.exists(native):
+              os.unlink(native)
+
+  def test_leading_space_paths_in_cached_error(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    paths = [' Other/Interactive_3 data/Dependency.curry',
+        ' Next/Interactive_3 data/Second.curry']
+    for path in paths:
+      write(path, '-- dependency\n')
+      self.assertFalse(os.path.isfile(path.lstrip()))
+    for separator in ['/', '\\']:
+      first_path, second_path = [p.replace('/', separator) for p in paths]
+      for case, references in [
+          ('quoted', "at '" + first_path + "':4:1"),
+          ('line-start', '\n' + first_path + ':4:1'),
+          ('after-space', 'at ' + first_path + ':4:1'),
+          ('two-paths', "at '" + first_path + "':4:1 and \"" +
+              second_path + '\":5:2')]:
+        with self.subTest(separator=separator, case=case):
+          source = 'f=x\n-- ' + repr((separator, case))
+          stats = dict(cache.Curry2ICurryCache.stats)
+          first = self.slot('Interactive_3', text=source)
+          self.assertIsNone(first.error)
+          self.assertEqual(cache.Curry2ICurryCache.stats['miss'], stats['miss'] + 1)
+          report = 'M.curry:2:3 Error: undefined in Interactive_3 ' + references
+          error = curry.CompileError(report)
+          error.stderr = report
+          first.update_error(error)
+          stored = first.db.execute(
+              'SELECT error FROM [%s] WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+              (first.key,)).fetchone()[0]
+          self.assertEqual(json.loads(stored)['stderr'], report)
+          second = self.slot('Interactive_4', text=source)
+          self.assertEqual(cache.Curry2ICurryCache.stats['hit'], stats['hit'] + 1)
+          self.assertEqual(second.error, report.replace(
+              'undefined in Interactive_3', 'undefined in Interactive_4'))
 
   def test_program_error(self):
     '''A positioned error of the front end is stored; another failure is not.'''
