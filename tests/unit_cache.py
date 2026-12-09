@@ -477,8 +477,9 @@ class TestSlot(cytest.TestCase):
   def test_compile_notes_shorten_spaced_positioned_paths(self):
     for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
       with self.subTest(separator=separator):
-        path = os.path.join(self.tmpdir, 'Other', 'Interactive_3 data',
-            'Dependency.curry').replace(os.sep, separator)
+        filename = write(os.path.join(self.tmpdir, 'Other',
+            'Interactive_3 data', 'Dependency.curry'), '-- dependency\n')
+        path = filename.replace(os.sep, separator)
         for quote in ('', "'", '"'):
           report = ('M.curry:1:1 Error: dependency\n'
               '    defined at ' + quote + path + quote + ':4:1\n')
@@ -502,20 +503,47 @@ class TestSlot(cytest.TestCase):
         self.assertEqual(rows(self.cachefile), [])
 
   def test_compile_notes_keep_prose_between_paths(self):
-    # A positioned reference outside a known directory must stay intact.
-    with mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
-      for body, expected in [
-          ('    /tmp/log refers to /outside/Dep.curry:4:1',
-           '    log refers to /outside/Dep.curry:4:1'),
-          ('    /tmp/log refers to /tmp/Dep.curry:4:1',
-           '    log refers to Dep.curry:4:1'),
-          ('    /tmp/One.curry:2:3 and /tmp/Two.curry:4:1',
-           '    One.curry:2:3 and Two.curry:4:1'),
-          ('    /tmp/Other/Interactive_3 data/Dependency.curry:4:1',
-           '    Dependency.curry:4:1')]:
-        with self.subTest(body=body):
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
+      prefix = self.tmpdir.replace(os.sep, separator)
+      relative = 'Other' + separator + 'Dep.curry:4:1'
+      outside = separator + 'outside' + separator + 'Dep.curry:4:1'
+      for second, shortened in [
+          (relative, relative), (outside, outside),
+          (prefix + separator + 'Dep.curry:4:1', 'Dep.curry:4:1')]:
+        with self.subTest(separator=separator, second=second):
+          body = '    ' + prefix + separator + 'log refers to ' + second
           error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
-          self.assertEqual(error.__notes__, [expected])
+          self.assertEqual(error.__notes__, ['    log refers to ' + shortened])
+      body = ('    ' + prefix + separator + 'One.curry:2:3 and '
+          + prefix + separator + 'Two.curry:4:1')
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+      self.assertEqual(error.__notes__, ['    One.curry:2:3 and Two.curry:4:1'])
+
+  def test_compile_notes_missing_spaced_path_keeps_legacy_text(self):
+    filename = write(os.path.join(self.tmpdir, 'Other',
+        'Interactive_3 data', 'Dependency.curry'), '-- dependency\n')
+    os.unlink(filename)
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
+      path = filename.replace(os.sep, separator)
+      for quote in ('', "'", '"'):
+        with self.subTest(separator=separator, quote=quote):
+          body = '    defined at ' + quote + path + quote + ':4:1'
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, ['    defined at ' + quote
+              + 'Interactive_3 data' + separator + 'Dependency.curry' + quote + ':4:1'])
+
+  def test_compile_notes_use_replay_probe_budget(self):
+    path = write(os.path.join(self.tmpdir, 'Other', 'My data',
+        'Dependency.curry'), '-- dependency\n')
+    line = '    ' + 'word ' * 1000 + path + ':4:1'
+    # Both note lines exhaust the shared helper's budget before this file.
+    with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n'
+          + line + '\n' + line)
+    # The basename-only header also asks about M.curry once.
+    self.assertEqual(probe.call_count, 129)
+    expected = '    ' + 'word ' * 1000 + 'My data' + os.sep + 'Dependency.curry:4:1'
+    self.assertEqual(error.__notes__, [expected + '\n' + expected])
 
   def test_compile_notes_keep_non_native_prefix(self):
     if os.name == 'nt':
