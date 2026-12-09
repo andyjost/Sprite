@@ -535,8 +535,8 @@ class ExpressionBuilder(object):
     if isinstance(arg, Reference):
       return self(ref(arg.name), *args, **kwds)
     if isinstance(arg, Term):
-      if args and arg.symbol is not None:
-        return self(arg.symbol._info, *arg._args, *args, **kwds)
+      if args and getattr(arg, '.symbol') is not None:
+        return self(getattr(arg, '.symbol')._info, *arg._args, *args, **kwds)
       return self(arg._node, **kwds)
     if hasattr(arg, 'rvalue'): # handle Variable
       return self(arg.rvalue, *args, **kwds)
@@ -562,10 +562,10 @@ class ExpressionBuilder(object):
     from .objects.classes import constructor_term
     if lst:
       lst = [constructor_term(lst[0]), *lst[1:]]
-    if lst and isinstance(lst[0], Term) and lst[0].symbol is not None:
+    if lst and isinstance(lst[0], Term) and getattr(lst[0], '.symbol') is not None:
       from .objects.terms import check_term
       check_term(lst[0])
-      return self(lst[0].symbol._info, *lst[0]._args, *lst[1:])
+      return self(getattr(lst[0], '.symbol')._info, *lst[0]._args, *lst[1:])
     if len(lst) and isinstance(lst[0], (objects.CurryNodeInfo, backends.InfoTable)):
       return self(*lst)
     else:

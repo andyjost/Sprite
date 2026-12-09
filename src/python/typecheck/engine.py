@@ -102,9 +102,9 @@ class App(Spec):
   def __init__(self, symbol, *args):
     if not isinstance(symbol, (CurryNodeInfo, str, Scheme)):
       from ..objects.terms import Term
-      if isinstance(symbol, Term) and symbol.symbol is not None:
+      if isinstance(symbol, Term) and getattr(symbol, '.symbol') is not None:
         args = (*symbol._args, *args)
-        symbol = symbol.symbol._info
+        symbol = getattr(symbol, '.symbol')._info
     Spec.__init__(self)
     self.symbol = symbol
     self.args = [spec_of(arg) for arg in args]
@@ -204,8 +204,8 @@ def spec_of(*args):
     args = (constructor_term(args[0]), *args[1:])
   if args and isinstance(args[0], Term):
     head = args[0]
-    if len(args) > 1 and head.symbol is not None:
-      return App(head.symbol._info, *head._args, *args[1:])
+    if len(args) > 1 and getattr(head, '.symbol') is not None:
+      return App(getattr(head, '.symbol')._info, *head._args, *args[1:])
     if len(args) == 1:
       return spec_of(head._form)
   if len(args) != 1:
@@ -225,8 +225,8 @@ def spec_of(*args):
     return List(arg)
   if isinstance(arg, list):
     head = constructor_term(arg[0]) if arg else None
-    if isinstance(head, Term) and head.symbol is not None:
-      return App(head.symbol._info, *head._args, *arg[1:])
+    if isinstance(head, Term) and getattr(head, '.symbol') is not None:
+      return App(getattr(head, '.symbol')._info, *head._args, *arg[1:])
     if arg and isinstance(arg[0], CurryNodeInfo):
       return App(arg[0], *arg[1:])
     return List(arg)

@@ -24,7 +24,10 @@ class _ConstructorMeta(type):
     return getattr(cls.symbol._info, name)
 
   def __call__(cls, *args):
-    term = constructor_term(cls)
+    # A stale owner must fail before the term cache's reentrant-entry check.
+    module = cls.symbol._module
+    check_module(module)
+    term = Term.from_symbol(cls.symbol._info, module)
     if args:
       term = term(*args)
     elif cls.symbol.arity:
@@ -172,15 +175,11 @@ def build_classes(interp, module):
       # Keep it now so hashing never reads a stale symbol after reset.
       attrs['.comparison_key'] = _unapplied_key(symbol._info.info)
       for index, name in enumerate(names):
-        field = property(lambda self, index=index: self.args[index])
-        if name == 'symbol':
-          # Value conversion writes the term metadata before its fields.
-          field = field.setter(lambda self, value: self.__dict__.__setitem__('symbol', value))
+        field = property(lambda self, index=index: self._value_args[index])
         if name in attrs:
-          # Only a colliding field needs a descriptor for class reads.
-          # Ordinary class metadata keeps Python's direct attribute lookup.
+          # Keep class metadata separate from the value's field.
           field = _MetadataField(field.fget, field.fset)
-          field.class_value = attrs[name]
+          field.class_value = symbol if name == 'symbol' else attrs[name]
         attrs[name] = field
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
       metadata._classes[symbol.name] = cls

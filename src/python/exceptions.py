@@ -49,7 +49,19 @@ def _diagnostic_blocks(report):
   prefixes = '|'.join(re.escape(path) for path in sorted(directories, key=len, reverse=True) if path)
   paths = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\][^\s'\"<>:;,()]+")
   def message_text(text):
-    return paths.sub(lambda match: ntpath.basename(match[0]), text)
+    from .cache import positioned_paths
+    prefix = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\]")
+    parts = []
+    previous = 0
+    for start, end in positioned_paths(text):
+      # A selected path containing a space names an existing file. Missing
+      # files and exhausted probe budgets select a whitespace-free suffix.
+      if ' ' in text[start:end] and prefix.match(text, start):
+        parts.extend((paths.sub(lambda match: ntpath.basename(match[0]),
+            text[previous:start]), ntpath.basename(text[start:end])))
+        previous = end
+    parts.append(paths.sub(lambda match: ntpath.basename(match[0]), text[previous:]))
+    return ''.join(parts)
   for index, match in enumerate(matches):
     if 'Error:' not in match[4]:
       continue

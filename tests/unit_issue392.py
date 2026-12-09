@@ -57,6 +57,9 @@ class TestKeptConstructorClass(cytest.TestCase):
     self.assertFalse(index)
 
   def test_comparison(self):
+    self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule forbids recompiling this name across the reset.
+    curry.reset(interpret='all', jit='off')
     source = 'data Box = Box Int\n'
     constructor = curry.compile(source, name='EqualityGap').Box
     term = curry.term(constructor)
@@ -90,7 +93,7 @@ class TestKeptConstructorClass(cytest.TestCase):
         label = 'payload' if field.startswith('_') else field
         with patch('curry.objects.classes._record_fields', return_value={'Box': (field,)}):
           module = curry.compile('data Box = Box { %s :: Int }\n' % label,
-                                 name='RecordKeyGap')
+                                 name='RecordKeyGap_' + field)
         constructor = module.Box
         self.assertIs(constructor.symbol, curry.info(module).symbols['Box'])
         self.assertIs(constructor.datatype, curry.info(module).types['Box'])
