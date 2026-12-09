@@ -38,6 +38,12 @@ if route == 'compile':
     shutil.rmtree(root / 'cache')
 own_object = pathlib.Path(_filenames.replacesuffix(str(source), config.module_object_suffix()))
 own_bytes = own_object.read_bytes()
+own_cpp = own_object.with_suffix('.cpp')
+own_cpp_bytes = own_cpp.read_bytes()
+if globals().get('different_cpp', False):
+    own_cpp.unlink()
+    own_cpp.write_bytes(own_cpp_bytes + b'\n// stale generated C++\n')
+    assert own_cpp.read_bytes() != own_cpp_bytes
 if globals().get('different_bytes', False):
     # A stale native object may differ even with identical current inputs.
     own_object.unlink()
@@ -84,9 +90,12 @@ if replacement or adoption_gap:
     code = ("import os, shutil, sys; from curry.toolchain import _productlock\n"
             "assert sys.stdin.readline() == 'publish\\n'\n"
             "with _productlock.locked(%r):\n" % str(own_object))
-    for src, dst in ((foreign_object.with_suffix('.cpp'), own_object.with_suffix('.cpp')),
-                     (foreign_object, own_object),
-                     (pathlib.Path(str(foreign_object) + '.abi'), stamp)):
+    replacements = [(foreign_object.with_suffix('.cpp'), own_cpp)]
+    cpp_only = globals().get('replacement_cpp', False)
+    if not cpp_only:
+        replacements += [(foreign_object, own_object),
+                         (pathlib.Path(str(foreign_object) + '.abi'), stamp)]
+    for src, dst in replacements:
         code += '    shutil.copyfile(%r, %r)\n    os.replace(%r, %r)\n' % (
             str(src), str(dst) + '.replacement', str(dst) + '.replacement', str(dst))
     writer = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.PIPE,
@@ -100,7 +109,11 @@ if replacement or adoption_gap:
             raise
         assert writer.returncode == 0, (out, err)
         assert receipt() != stale_receipt
-        assert own_object.read_bytes() == foreign_object.read_bytes()
+        assert own_cpp.read_bytes() == foreign_object.with_suffix('.cpp').read_bytes()
+        if cpp_only:
+            assert receipt()[:2] == stale_receipt[:2]
+        else:
+            assert own_object.read_bytes() == foreign_object.read_bytes()
     if replacement:
         replace()
         replaced = receipt()
@@ -165,6 +178,8 @@ else:
     finally:
         print('route:', route, 'cache:', _productcache.counts, flush=True)
     assert value == 42
+    if globals().get('different_cpp', False):
+        assert own_cpp.read_bytes() == own_cpp_bytes
     count = len(sources)
     assert _productcache.counts == dict(restored=count if route == 'cache' else 0,
                                         stored=count if route == 'compile' else 0), _productcache.counts
@@ -204,6 +219,16 @@ class TestIssue396(cytest.TestCase):
 
   def test_cache_replaces_different_bytes(self):
     self.scenario(FIRST_USE, route='cache', different_bytes=True)
+
+  def test_406_cache_replaces_different_cpp(self):
+    """#406: the restored C++ must not be checked against its stale receipt."""
+    self.scenario(FIRST_USE, route='cache', different_cpp=True)
+
+  def test_406_foreign_cpp_compile(self):
+    self.scenario(FIRST_USE, route='compile', replacement=True, replacement_cpp=True)
+
+  def test_406_foreign_cpp_cache(self):
+    self.scenario(FIRST_USE, route='cache', replacement=True, replacement_cpp=True)
 
   @unittest.expectedFailure # #361: native evidence is not an admission constraint.
   def test_publication_adoption_gap(self):

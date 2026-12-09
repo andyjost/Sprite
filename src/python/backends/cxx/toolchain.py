@@ -1783,6 +1783,7 @@ class Cpp2So(object):
       return None
     with _makecurry.compile_clock, _productlock.locked(file_in):
       self.verify_first_use()
+      imports = input_receipt = None
       try:
         if self.first_use is None:
           placed = _productcache.restore(digest, key, directory, names)
@@ -1792,6 +1793,10 @@ class Cpp2So(object):
           with tempfile.TemporaryDirectory(prefix='.restore-', dir=directory) as staging:
             placed = _productcache.restore(digest, key, staging, names)
             if placed is not None:
+              # Read validated replacement provenance before publication;
+              # the destination still has the loaded generation's receipt.
+              imports = source_interfaces(placed[names[0]])
+              input_receipt = source_record(placed[names[0]])
               self.remove_stamp(sofile)
               for name in names:
                 _productcache._place(placed[name], os.path.join(directory, name),
@@ -1804,7 +1809,7 @@ class Cpp2So(object):
         return None
       if placed is None:
         return None
-      self.write_stamp(sofile)
+      self.write_stamp(sofile, imports=imports, input_receipt=input_receipt)
     _productlock.log(logger, logging.INFO, 'Restored %r from the product cache', sofile)
     if logger.isEnabledFor(logging.INFO):
       _productlock.log(logger, logging.INFO, 'module %s: product cache hit (%s)',
