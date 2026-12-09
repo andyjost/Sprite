@@ -4,6 +4,7 @@ import json
 import os
 import statistics
 import sysconfig
+import time
 import unittest
 from unittest import mock
 
@@ -21,9 +22,11 @@ RETENTION_LIMITS.update(blocks=5120, objects=16)
 # Keep sampling every 80 resets, extending free-threaded runs to 1340.
 # The median of all pairwise slopes after reset 380 limits the influence
 # of isolated allocator spikes. This finite-horizon guard cannot prove
-# bounded memory or detect every leak smaller than 0.5 per reset.
+# bounded memory or detect every leak smaller than 0.75 per reset.
+# The strict limit is 60 counts per 80-reset window, above CI drift of 33; a
+# leak of one per reset still exceeds the limit by 0.25.
 ALLOCATOR_STEP = 80
-ALLOCATOR_RATE = 0.5
+ALLOCATOR_RATE = 0.75
 CI_ALLOCATOR_SERIES = (
     ([142236, 142114, 142459, 142063, 142286],
      [48697, 48604, 48793, 48559, 48701]),
@@ -38,7 +41,9 @@ CI_ALLOCATOR_SERIES = (
 
 def allocator_rate(values, resets):
   # Thirteen late readings give 78 slopes; up to three arbitrary bad
-  # readings contaminate only 33, leaving a majority of clean pairs.
+  # readings contaminate only 33, leaving 45 clean pairs. If the other
+  # ten readings lie on one line, outliers cannot move the median. With
+  # varying clean slopes they can move it within the clean slope range.
   x = resets[-13:]
   y = values[-13:]
   return statistics.median((y[j] - y[i]) / (x[j] - x[i])
@@ -170,10 +175,16 @@ class TestIssue364(cytest.TestCase):
       self.assertLess(after[name] - before[name], limit, (name, sizes))
 
   def measure(self, source, mode, jit):
+    # Long free-threaded children get six minutes, allowing twice local
+    # runtime plus headroom for LLVM hot compilation. Other limits stay.
+    long_child = (source == RETAINED_MEMORY and
+                  bool(sysconfig.get_config_var('Py_GIL_DISABLED')))
+    started = time.monotonic()
     child = cytest.run_in_subprocess(
-        'mode = %r\njit = %r\n' % (mode, jit) + source, timeout=300)
+        'mode = %r\njit = %r\n' % (mode, jit) + source, timeout=360 if long_child else 300)
     self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
     sizes = json.loads(child.stdout)
+    sizes['elapsed_seconds'] = round(time.monotonic() - started, 3)
     print('issue364', mode, jit, sizes)
     return sizes
 
@@ -223,7 +234,7 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
   def test_post_warmup_objects(self):
     retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
     retained[-1]['objects'] += 16
-    with self.assertRaisesRegex(AssertionError, 'objects'):
+    with self.assertRaisesRegex(AssertionError, r": \('objects',"):
       self.check_samples([100] * 5, False, retained)
     for sample in retained[1:]:
       sample['objects'] = 1100
@@ -281,7 +292,7 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
             # +320 in the original run and +1280 in the extended run.
             for t, row in zip(resets, retained):
               row[name] += t - resets[0]
-            with self.assertRaisesRegex(AssertionError, name):
+            with self.assertRaisesRegex(AssertionError, r": \('%s'," % name):
               self.check_samples([100] * 5, True, retained, resets)
 
   def test_allocator_isolated_spikes(self):
@@ -293,20 +304,71 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
       self.check_samples([100] * 5, True, retained, resets)
       for t, row in zip(resets, retained):
         row[name] += t - resets[0]
-      with self.assertRaisesRegex(AssertionError, name):
+      with self.assertRaisesRegex(AssertionError, r": \('%s'," % name):
         self.check_samples([100] * 5, True, retained, resets)
 
+  def test_allocator_continuing_ci_drift(self):
+    resets = [60 + 80 * i for i in range(17)]
+    # Only reading 4 of each CI prefix enters the late window. Thus the
+    # hand slopes are 33/80 = .4125, 19/80 = .2375, 44/80 = .55;
+    # objects continuing by one per window have slope 1/80 = .0125.
+    for series, increment, expected in ((2, 33, .4125), (1, 19, .2375),
+                                        (2, 44, .55), (1, 44, .55)):
+      for name, values, step, slope in (
+          ('blocks', CI_ALLOCATOR_SERIES[series][0], increment, expected),
+          ('objects', CI_ALLOCATOR_SERIES[series][1], 1, .0125)):
+        for leak in (0, 80):
+          with self.subTest(series=series, metric=name, step=step, leak=leak):
+            readings = values + [values[-1] + step * i for i in range(1, 13)]
+            readings = [v + leak * i for i, v in enumerate(readings)]
+            self.assertEqual(allocator_rate(readings, resets), slope + leak / 80)
+            retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in resets]
+            for row, value in zip(retained, readings):
+              row[name] = value
+            if leak:
+              with self.assertRaisesRegex(AssertionError, r": \('%s'," % name):
+                self.check_samples([100] * 5, True, retained, resets)
+            else:
+              self.check_samples([100] * 5, True, retained, resets)
+
   def test_allocator_rate_boundary(self):
+    resets = [60 + 80 * i for i in range(17)]
+    # Independent indices: resets 380 through 1340, inclusive. Pin the
+    # actual 78 inputs as well as the median, since many subsets of a line
+    # have the same slope. Early readings deliberately lie off that line.
+    late = (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
     for name in ('blocks', 'objects'):
-      for rate in (0.499, 0.5, 1):
-        retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
-        for i, row in enumerate(retained):
-          row[name] += rate * i * ALLOCATOR_STEP
-        if rate < 0.5:
-          self.check_samples([100] * 5, True, retained)
+      for step in (59, 60):
+        readings = [9000, 3000, 8000, 2000] + [100 + step * i for i in range(13)]
+        expected = [(readings[j] - readings[i]) / (resets[j] - resets[i])
+                    for i in late for j in late if j > i]
+        captured = []
+        median = statistics.median
+        def capture(slopes):
+          captured.extend(slopes)
+          return median(captured)
+        with mock.patch.object(statistics, 'median', side_effect=capture):
+          self.assertEqual(allocator_rate(readings, resets), step / 80)
+        self.assertEqual(captured, expected)
+        retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in resets]
+        for row, value in zip(retained, readings):
+          row[name] = value
+        if step == 59:  # 59/80 = .7375 passes; 60/80 = .75 fails equality.
+          self.check_samples([100] * 5, True, retained, resets)
         else:
-          with self.assertRaisesRegex(AssertionError, name):
-            self.check_samples([100] * 5, True, retained)
+          with self.assertRaisesRegex(AssertionError, r": \('%s'," % name):
+            self.check_samples([100] * 5, True, retained, resets)
+
+  def test_measure_timeouts(self):
+    child = mock.Mock(returncode=0, stdout='{}', stderr='')
+    for free_threaded in (False, True):
+      for source in (MEMORY, WINDOW_MEMORY, RETAINED_MEMORY):
+        with mock.patch.object(cytest, 'run_in_subprocess', return_value=child) as run, \
+             mock.patch.object(sysconfig, 'get_config_var', return_value=free_threaded), \
+             mock.patch('builtins.print'):
+          self.measure(source, 'all', 'hot')
+        expected = 360 if free_threaded and source == RETAINED_MEMORY else 300
+        self.assertEqual(run.call_args.kwargs['timeout'], expected)
 
   def test_early_growth_rejected(self):
     base = 100 * 1024 * 1024
@@ -343,7 +405,7 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
           retained[-1][name] += limit - 1
           self.check_samples([100 * 1024 * 1024] * 5, free_threaded, retained)
           retained[-1][name] += 1
-          with self.assertRaisesRegex(AssertionError, name):
+          with self.assertRaisesRegex(AssertionError, r": \('%s'," % name):
             self.check_samples([100 * 1024 * 1024] * 5, free_threaded, retained)
 
   def test_interpreted_without_jit(self):
