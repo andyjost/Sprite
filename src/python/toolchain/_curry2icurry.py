@@ -445,25 +445,43 @@ def icurry_is_stale(filename, currypath=None):
   search path ``currypath`` selects the imported interfaces recorded in
   ``M.icy.imports``; a missing record or a changed interface is stale too.
   '''
+  return icurry_stale_reason(filename, currypath) is not None
+
+
+def icurry_stale_reason(filename, currypath=None):
+  """The stale condition and its input file, or None for usable ICurry."""
   if _findcurry.generation_for_source(filename) is not None:
-    return False
+    return None
   if not filename.endswith('.icy'):
-    return False
+    return None
   try:
     curryfile = _filenames.curryfilename(filename)
   except ValueError:
-    return not _interfaces.is_current(filename, currypath)
-  if not os.path.isfile(curryfile):
-    return not _interfaces.is_current(filename, currypath)
-  if source_changed(curryfile, filename):
-    return True
-  if not all(os.path.isfile(cache.interface_filename(filename, suffix))
-             for suffix in cache.INTERFACE_SUFFIXES):
-    return True
-  if translated_before_rewrite(curryfile, filename):
-    stale_pairs.add(os.path.abspath(filename))
-    return True
-  return not _interfaces.is_current(filename, currypath)
+    curryfile = None
+  if curryfile is not None and os.path.isfile(curryfile):
+    changed = source_changed(curryfile, filename)
+    missing = next((cache.interface_filename(filename, suffix)
+        for suffix in cache.INTERFACE_SUFFIXES
+        if not os.path.isfile(cache.interface_filename(filename, suffix))), None)
+    if missing is not None:
+      return 'missing interface: %s' % missing
+    if changed:
+      return 'source or product receipt mismatch: %s (receipt %s.source)' % (
+          curryfile, filename)
+    if translated_before_rewrite(curryfile, filename):
+      stale_pairs.add(os.path.abspath(filename))
+      return 'translated before rewrite: %s (FlatCurry %s)' % (
+          filename, _frontend.flatcurryfile(curryfile))
+  if not _interfaces.is_current(filename, currypath):
+    recorded = _interfaces.read(filename + '.imports')
+    detail = 'missing or invalid record'
+    if recorded is not None:
+      current = _interfaces.snapshot(recorded,
+          _interfaces.search_path(filename, currypath))
+      changed = sorted(name for name in recorded if recorded[name] != current[name])
+      detail = 'changed: ' + ', '.join(changed) if changed else 'import list mismatch'
+    return 'import interfaces: %s.imports (%s)' % (filename, detail)
+  return None
 
 # The plan asks the step that made an .icy file whether the file is usable;
 # see ``plans.Plan.is_stale``.
