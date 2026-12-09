@@ -218,7 +218,32 @@ class TestStaleReads(cytest.TestCase):
         with self.assertRaises(curry.StaleError):
           read(value)
 
-  def test_term_symbol_replacement(self):
+  def test_term_public_symbol_assignment_is_ignored(self):
+    def outcome(read, value):
+      result = read(value)
+      if isinstance(result, curry.Results):
+        try:
+          return list(result)
+        finally:
+          result.close()
+      return result
+
+    reads = (curry.eval, curry.show, curry.typeof, str)
+    for kind in ('call', 'nested', 'literal'):
+      curry.reset(interpret='all', jit='off')
+      other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+      replacement = other.import_('Prelude').id.symbol
+      p = curry.import_('Prelude')
+      child = curry.term(1) if kind == 'literal' else p.id(1)
+      value = p.id(child) if kind == 'nested' else child
+      before = [outcome(read, value) for read in reads]
+      child.symbol = replacement
+      other.reset()
+      for read, expected in zip(reads, before):
+        with self.subTest(kind=kind, read=read.__name__):
+          self.assertEqual(outcome(read, value), expected)
+
+  def test_term_stored_symbol_replacement(self):
     for kind in ('call', 'nested', 'literal'):
       curry.reset(interpret='all', jit='off')
       other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
@@ -228,7 +253,7 @@ class TestStaleReads(cytest.TestCase):
       value = p.id(child) if kind == 'nested' else child
       curry.show(value)
       curry.typeof(value)
-      child.symbol = replacement
+      setattr(child, '.symbol', replacement)
       other.reset()
       for read in (curry.eval, curry.show, curry.typeof, str):
         with self.subTest(kind=kind, read=read.__name__):
