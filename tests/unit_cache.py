@@ -533,8 +533,11 @@ class TestSlot(cytest.TestCase):
               + 'Interactive_3 data' + separator + 'Dependency.curry' + quote + ':4:1'])
 
   def test_compile_notes_use_replay_probe_budget(self):
-    path = write(os.path.join(self.tmpdir, 'Other', 'My data',
-        'Dependency.curry'), '-- dependency\n')
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    # A drive colon discards preceding prose candidates. Keep this relative
+    # so both platforms must spend the budget before reaching the real file.
+    path = write(os.path.join('Other', 'My data', 'Dependency.curry'),
+        '-- dependency\n')
     line = '    ' + 'word ' * 1000 + path + ':4:1'
     # Both note lines exhaust the shared helper's budget before this file.
     with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
@@ -542,8 +545,40 @@ class TestSlot(cytest.TestCase):
           + line + '\n' + line)
     # The basename-only header also asks about M.curry once.
     self.assertEqual(probe.call_count, 129)
-    expected = '    ' + 'word ' * 1000 + 'My data' + os.sep + 'Dependency.curry:4:1'
+    expected = line
     self.assertEqual(error.__notes__, [expected + '\n' + expected])
+
+  def test_compile_notes_drive_colon_resets_probe_candidates(self):
+    import ntpath
+    # Simulate Windows string handling without asking the local filesystem.
+    root = r'C:\Temp'
+    filename = root + r'\Other\Interactive_3 data\Dependency.curry'
+    with mock.patch.object(os, 'path', ntpath), \
+        mock.patch.object(os, 'sep', '\\'), \
+        mock.patch.object(os, 'name', 'nt'), \
+        mock.patch.object(os, 'getcwd', return_value=root), \
+        mock.patch.object(tempfile, 'gettempdir', return_value=root), \
+        mock.patch.object(config, 'installed_path', return_value=root), \
+        mock.patch.object(ntpath, 'realpath', side_effect=lambda path: path), \
+        mock.patch.object(ntpath, 'isfile',
+            side_effect=lambda path: path == filename) as probe:
+      for separator in ('/', '\\'):
+        with self.subTest(separator=separator):
+          path = filename.replace('\\', separator)
+          line = '    ' + 'word ' * 1000 + path + ':4:1'
+          probe.reset_mock()
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n'
+              + line + '\n' + line)
+          self.assertEqual(probe.call_count, 3)
+          self.assertEqual(probe.call_args_list,
+              [mock.call('M.curry'), mock.call(filename), mock.call(filename)])
+          expected = '    ' + 'word ' * 1000 + 'Dependency.curry:4:1'
+          self.assertEqual(error.__notes__, [expected + '\n' + expected])
+          self.assertEqual([line[a:b] for a, b in cache.positioned_paths(line)],
+              [path])
+          self.assertEqual(cache.rename_in_message(line,
+              'Interactive_3', 'Interactive_4'), line)
+          self.assertTrue(cache.is_program_error(path + ':4:1 Error: dependency'))
 
   def test_compile_notes_keep_non_native_prefix(self):
     if os.name == 'nt':
