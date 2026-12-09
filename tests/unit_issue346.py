@@ -34,6 +34,7 @@ def caller_value(interp):
 boundaries, resumed, active = [], set(), set()
 with fixture(literate=True) as (interp, caller, source, path):
   with caller_value(interp) as (function, variable, previous_value):
+    # Discovery assumes successful single-yield contexts.
     # Keep an entered frame active across its yield; its next call resumes it.
     def record(frame, event, arg):
       if frame.f_code is function.__code__:
@@ -54,6 +55,8 @@ with fixture(literate=True) as (interp, caller, source, path):
       curry.import_(path)
     finally:
       sys.settrace(previous)
+      active.clear()
+      resumed.clear()
 assert boundaries, ('no context cleanup boundaries', kind)
 
 for target in boundaries:

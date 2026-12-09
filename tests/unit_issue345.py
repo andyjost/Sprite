@@ -50,6 +50,7 @@ def parents(frame):
 @contextlib.contextmanager
 def inject(function, target, when=lambda frame: True, outer=False):
   error = KeyboardInterrupt('injected context exit')
+  # Traced context generators yield once and succeed before injection.
   fired, active, resumed = [], set(), set()
   def trace(frame, event, arg):
     if frame.f_code is function.__code__:
@@ -78,6 +79,8 @@ def inject(function, target, when=lambda frame: True, outer=False):
       raise AssertionError('interrupt did not propagate')
   finally:
     sys.settrace(previous)
+    active.clear()
+    resumed.clear()
   assert len(fired) == 1, fired
 
 def public_recovery(path):
@@ -121,6 +124,7 @@ def action(path):
 # This covers conditions and registry bookkeeping as well as release calls,
 # without tying the regression to the spelling of the implementation.
 boundaries, entered, resumed = [], set(), set()
+# Discovery assumes a successful single-yield context.
 # A second call for the same frame resumes this single-yield context manager.
 # Keep frames themselves so a later invocation cannot reuse a recorded id.
 def record(frame, event, arg):
@@ -144,6 +148,8 @@ with fixture() as (interp, caller, source, path):
     run()
   finally:
     sys.settrace(previous)
+    entered.clear()
+    resumed.clear()
 assert boundaries, 'no product-lock cleanup boundaries found'
 
 if signal_step:
