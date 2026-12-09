@@ -223,7 +223,9 @@ def diagnostic_mapping(filename, mapper):
 @contextmanager
 def effective_imports():
   token = _effective_imports.set(True)
-  # A second guard covers an interrupt at the first reset.
+  # This pattern in #346's four exits and #401's five exits guarantees
+  # restoration after one interrupt during an exit; a second interrupt during
+  # the retry can leave the temporary value selected or fields unrestored.
   try:
     try:
       yield

@@ -5,7 +5,7 @@ import tempfile, unittest
 
 FIXTURE = r'''
 import concurrent.futures, contextlib, errno, os, pathlib, signal, sys
-import tempfile, threading
+import itertools, tempfile, threading
 from unittest import mock
 import curry
 from curry.tools.repl import commands
@@ -13,10 +13,10 @@ from curry.tools.repl.repl import REPL
 from curry.toolchain import _productlock, _frontend, _findcurry
 
 @contextlib.contextmanager
-def fixture(literate=False):
+def fixture(case, literate=False):
   requested = dict(item.split(':', 1) for item in
       os.environ.get('SPRITE_INTERPRETER_FLAGS', '').split(',') if ':' in item)
-  interpret = requested.get('interpret', 'all')
+  interpret = requested.get('interpret', 'new')
   # The current REPL explicitly rejects reload under interpret:off.
   if globals().get('mode') == 'reload':
     interpret = 'all'
@@ -29,13 +29,16 @@ def fixture(literate=False):
     caller, source = root / 'caller', root / 'source'
     caller.mkdir()
     source.mkdir()
-    for name in ('LaterLocal', 'LaterThread', 'ResetLocal', 'ResetThread'):
+    # A process retains compiled objects across resets: each case owns names.
+    probe = 'Probe' + case
+    for role in ('LaterLocal', 'LaterThread', 'ResetLocal', 'ResetThread'):
+      name = role + probe
       for folder, value in ((caller, 11), (source, 22)):
         (folder / (name + '.curry')).write_text(
             'module %s where\nvalue :: Int\nvalue = %d\n' % (name, value),
             encoding='ascii')
-    path = source / ('Probe.lcurry' if literate else 'Probe.curry')
-    text = 'module Probe where\nvalue :: Int\nvalue = 1\n'
+    path = source / (probe + ('.lcurry' if literate else '.curry'))
+    text = 'module %s where\nvalue :: Int\nvalue = 1\n' % probe
     path.write_text(''.join('> ' + line + '\n' for line in text.splitlines())
         if literate else text, encoding='ascii')
     curry.path.insert(0, str(caller))
@@ -50,6 +53,7 @@ def parents(frame):
 @contextlib.contextmanager
 def inject(function, target, when=lambda frame: True, outer=False):
   error = KeyboardInterrupt('injected context exit')
+  # Traced context generators yield once and succeed before injection.
   fired, active, resumed = [], set(), set()
   def trace(frame, event, arg):
     if frame.f_code is function.__code__:
@@ -78,12 +82,24 @@ def inject(function, target, when=lambda frame: True, outer=False):
       raise AssertionError('interrupt did not propagate')
   finally:
     sys.settrace(previous)
+    active.clear()
+    resumed.clear()
   assert len(fired) == 1, fired
+
+recoveries = itertools.count()
 
 def public_recovery(path):
   assert curry.eval(curry.term(True)).one() is True
   curry.reset(interpret=curry.flags['interpret'], jit='off')
-  assert curry.import_(path).__name__ == 'Probe'
+  if path.suffix == '.lcurry':
+    # Literate imports compile in fresh temporary directories on every call.
+    # Each recovery probe therefore needs its own name, even within one case.
+    original = path
+    path = path.with_name('Recovery%d%s.lcurry' % (next(recoveries), path.stem))
+    path.write_text(original.read_text(encoding='ascii').replace(
+        'module %s where' % original.stem, 'module %s where' % path.stem),
+        encoding='ascii')
+  assert curry.import_(path).__name__ == path.stem
 '''
 
 
@@ -104,7 +120,7 @@ if windows and _productlock.fcntl is not None:
 function = _productlock._locked.__wrapped__
 
 def relevant(frame):
-  return (str(frame.f_locals['filename']).endswith('Probe.img') and
+  return (pathlib.Path(frame.f_locals['filename']).name == path.stem + '.img' and
       (mode == 'import' or any(parent.f_code is commands.cmdReload.__code__
           for parent in parents(frame))))
 
@@ -121,6 +137,7 @@ def action(path):
 # This covers conditions and registry bookkeeping as well as release calls,
 # without tying the regression to the spelling of the implementation.
 boundaries, entered, resumed = [], set(), set()
+# Discovery assumes a successful single-yield context.
 # A second call for the same frame resumes this single-yield context manager.
 # Keep frames themselves so a later invocation cannot reuse a recorded id.
 def record(frame, event, arg):
@@ -136,7 +153,7 @@ def record(frame, event, arg):
       resumed.remove(frame)
       entered.remove(frame)
   return record
-with fixture() as (interp, caller, source, path):
+with fixture('Discovery') as (interp, caller, source, path):
   run = action(path)
   previous = sys.gettrace()
   try:
@@ -144,12 +161,14 @@ with fixture() as (interp, caller, source, path):
     run()
   finally:
     sys.settrace(previous)
+    entered.clear()
+    resumed.clear()
 assert boundaries, 'no product-lock cleanup boundaries found'
 
 if signal_step:
   boundaries = boundaries[:1]
 for target in boundaries:
-  with fixture() as (interp, caller, source, path):
+  with fixture('Exit%d' % target) as (interp, caller, source, path):
     run = action(path)
     descriptors = set(_productlock._descriptors)
     if signal_step:
@@ -216,7 +235,7 @@ print('all product cleanup boundaries passed', len(boundaries))
 
 
 HANDLER_WORKER = r'''
-with fixture() as (interp, caller, source, path):
+with fixture('Handler') as (interp, caller, source, path):
   ready, proceed, done = (threading.Event() for _ in range(3))
   def worker():
     ready.set()

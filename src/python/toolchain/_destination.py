@@ -47,10 +47,17 @@ _staging = ContextVar('stage_library', default=False)
 def stage_library(enabled=True):
   """Authorize installation publication for one explicit stage operation."""
   token = _staging.set(enabled)
+  # As in effective_imports, retry restoration if its first attempt is interrupted.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _staging.reset(token)
   finally:
-    _staging.reset(token)
+    try:
+      _staging.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 @contextmanager
@@ -58,10 +65,17 @@ def publication(importing):
   # The stage builds the installation, including dependencies imported by
   # its compiler. Runtime importers retain their private destinations.
   token = _importing.set(importing and not staging())
+  # As in effective_imports, retry restoration if its first attempt is interrupted.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _importing.reset(token)
   finally:
-    _importing.reset(token)
+    try:
+      _importing.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 def staging():

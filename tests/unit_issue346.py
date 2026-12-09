@@ -1,4 +1,4 @@
-'''Issue #346: temporary import contexts restore the caller after an interrupt.'''
+'''Issue #346: temporary import contexts restore the caller after one exit interrupt.'''
 import cytest # from ./lib; must be first
 import unittest
 from unit_issue345 import run_child
@@ -32,8 +32,9 @@ def caller_value(interp):
       variable.reset(token)
 
 boundaries, resumed, active = [], set(), set()
-with fixture(literate=True) as (interp, caller, source, path):
+with fixture('Discovery', literate=True) as (interp, caller, source, path):
   with caller_value(interp) as (function, variable, previous_value):
+    # Discovery assumes successful single-yield contexts.
     # Keep an entered frame active across its yield; its next call resumes it.
     def record(frame, event, arg):
       if frame.f_code is function.__code__:
@@ -54,10 +55,12 @@ with fixture(literate=True) as (interp, caller, source, path):
       curry.import_(path)
     finally:
       sys.settrace(previous)
+      active.clear()
+      resumed.clear()
 assert boundaries, ('no context cleanup boundaries', kind)
 
 for target in boundaries:
-  with fixture(literate=True) as (interp, caller, source, path):
+  with fixture('Exit%d' % target, literate=True) as (interp, caller, source, path):
     with caller_value(interp) as (function, variable, previous_value):
       direct = _frontend.searchdirs(str(path), [str(caller)])
       with inject(function, target, outer=True):
@@ -65,7 +68,7 @@ for target in boundaries:
       assert variable.get() is previous_value, ('context leaked', kind, target)
       assert _frontend.searchdirs(str(path), [str(caller)]) == direct
       def later(name):
-        return curry.eval(curry.import_(name).value).one()
+        return curry.eval(curry.import_(name + path.stem).value).one()
       for local, remote in (('LaterLocal', 'LaterThread'), ('ResetLocal', 'ResetThread')):
         assert later(local) == 11, ('caller path changed', kind, local)
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:

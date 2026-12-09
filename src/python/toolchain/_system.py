@@ -21,10 +21,17 @@ def bindCurryPath(currypath):
   '''
   value = os.pathsep.join(curryname.makeCurryPath(currypath))
   token = _child_currypath.set(value)
+  # As in effective_imports, retry restoration if its first attempt is interrupted.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _child_currypath.reset(token)
   finally:
-    _child_currypath.reset(token)
+    try:
+      _child_currypath.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 def makeOutputDir(file_out):
   dirname, _ = os.path.split(file_out)
