@@ -232,7 +232,9 @@ class TestStaleReads(cytest.TestCase):
     for kind in ('call', 'nested', 'literal'):
       curry.reset(interpret='all', jit='off')
       other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
-      replacement = other.import_('Prelude').id.symbol
+      # Another constructor, not the same function of another interpreter:
+      # a read that followed the assigned symbol would give another result.
+      replacement = other.import_('Prelude').Just.symbol
       p = curry.import_('Prelude')
       child = curry.term(1) if kind == 'literal' else p.id(1)
       value = p.id(child) if kind == 'nested' else child
