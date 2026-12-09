@@ -367,12 +367,17 @@ namespace
       auto stamp = static_cast<std::time_t>(seconds);
       if(static_cast<long long>(stamp) != seconds)
         throw std::runtime_error("Data.Time.toCalendarTime: clock time is out of range");
-      // Runtime steps hold the heap gate. Copy the C library's shared buffer
-      // immediately; its local fields include the DST rule for this instant.
-      auto local = std::localtime(&stamp);
-      if(!local)
+      // Refresh TZ for each call and keep the result out of libc's shared
+      // storage, which native callers can use outside Sprite's heap gate.
+      std::tm value{};
+#if defined(_WIN32)
+      _tzset();
+      if(localtime_s(&value, &stamp) != 0)
+#else
+      tzset();
+      if(!localtime_r(&stamp, &value))
+#endif
         throw std::runtime_error("Data.Time.toCalendarTime: clock time is out of range");
-      auto value = *local;
       auto ctor = package_constructor(rts, "Data.Time", "CalendarTime");
       if(!ctor) throw std::runtime_error("Data.Time.CalendarTime is not loaded");
       GcClamp clamp;

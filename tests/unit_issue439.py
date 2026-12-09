@@ -47,11 +47,14 @@ comparisons = map show
                        (CalendarTime 1970 1 1 0 0 0 0)]
 '''
 
-CHILD = '''
+CHILD_SETUP = '''
 import curry, hashlib, json, sys
 source, path, requests = json.loads(sys.argv[1])
 curry.path.insert(0, path)
 module = curry.compile(source, name='Time439_' + hashlib.sha256(source.encode()).hexdigest()[:16])
+'''
+
+CHILD = CHILD_SETUP + '''
 result = {}
 for label, name, args in requests:
   try:
@@ -68,10 +71,10 @@ print(json.dumps(result))
 class TestIssue439(cytest.TestCase):
   maxDiff = None
 
-  def run_zone(self, zone, requests):
+  def run_zone(self, zone, requests, child=CHILD):
     path = Path(__file__).resolve().parent / 'data/curry/libprims2'
     result = subprocess.run(
-        [sys.executable, '-c', CHILD, json.dumps([SOURCE, str(path), requests])],
+        [sys.executable, '-c', child, json.dumps([SOURCE, str(path), requests])],
         env=dict(os.environ, TZ=zone), capture_output=True, text=True, timeout=180)
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
     return json.loads(result.stdout)
@@ -108,6 +111,40 @@ class TestIssue439(cytest.TestCase):
   def test_get_local_time(self):
     self.assertEqual(self.run_zone('UTC0', [('getLocalTime', 'localZone', [])]),
                      {'getLocalTime': 0})
+
+  @cytest.posix_only('POSIX libc shares the non-reentrant localtime buffer')
+  def test_local_preserves_libc_buffer(self):
+    result = self.run_zone('UTC0', [], CHILD_SETUP + '''
+import ctypes
+libc = ctypes.CDLL(None)
+# The first nine fields of POSIX struct tm are ints; omit host extensions.
+libc.localtime.argtypes = [ctypes.POINTER(ctypes.c_long)]
+libc.localtime.restype = ctypes.POINTER(ctypes.c_int * 9)
+# Finish module initialization before retaining libc's buffer.
+curry.eval(module.local(1709251199)).one()
+stamp = ctypes.c_long(0)
+buffer = libc.localtime(ctypes.byref(stamp))
+assert buffer
+before = list(buffer.contents)
+value = curry.eval(module.local(1709251199)).one()
+print(json.dumps([before, list(buffer.contents), value]))
+''')
+    before, after, value = result
+    self.assertEqual(value, [2024, 2, 29, 23, 59, 59, 0, 1709251199])
+    self.assertEqual(after, before, 'conversion overwrote libc shared storage')
+
+  def test_local_zone_change(self):
+    result = self.run_zone('UTC0', [], CHILD_SETUP + '''
+import os
+result = []
+for zone in ('UTC0', 'IST-5:30', 'UTC0'):
+  os.environ['TZ'] = zone
+  result.append(curry.eval(module.local(1709251199)).one())
+print(json.dumps(result))
+''')
+    utc = [2024, 2, 29, 23, 59, 59, 0, 1709251199]
+    local = [2024, 3, 1, 5, 29, 59, 19800, 1709251199]
+    self.assertEqual(result, [utc, local, utc])
 
   def test_local_dst(self):
     # The Windows CRT uses US DST rules and does not parse POSIX rule suffixes.
