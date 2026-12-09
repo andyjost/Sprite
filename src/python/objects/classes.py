@@ -6,7 +6,7 @@ from ..utility import locking
 
 from .terms import (
     ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module
+  , check_module, _graph_key, _unapplied_key, variable_nodes
   )
 
 
@@ -58,7 +58,7 @@ class _ConstructorMeta(type):
       return repr(constructor_term(cls))
     except StaleError:
       return '<Constructor %s (stale)>' % cls.__name__
-  def __hash__(cls): return hash(constructor_term(cls))
+  def __hash__(cls): return hash(getattr(cls, '.comparison_key'))
   def __eq__(cls, other):
     # Type comparisons, the ABC caches among them, never read a held class
     # as a Curry term: with the Prelude's tables owned by the process, a
@@ -67,7 +67,9 @@ class _ConstructorMeta(type):
       return cls is other
     if not isinstance(other, Term):
       return False
-    return constructor_term(cls) == constructor_term(other)
+    if other._session is not getattr(cls.symbol._module, '.session'):
+      return False
+    return getattr(cls, '.comparison_key') == _graph_key(other._node, variable_nodes(other))
   def __bool__(cls): return bool(constructor_term(cls))
 
 
@@ -137,6 +139,14 @@ def _record_fields(module):
   return result
 
 
+class _MetadataField(property):
+  '''A record field that also keeps metadata for reads through its class.'''
+  def __get__(self, instance, owner=None):
+    if instance is None:
+      return self.class_value
+    return super().__get__(instance, owner)
+
+
 def build_classes(interp, module):
   '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
@@ -158,8 +168,20 @@ def build_classes(interp, module):
           '__module__': module.__name__, '__match_args__': names
         , 'symbol': symbol, 'datatype': datatype
         }
+      # Share the term graph's key calculation, without allocating a node.
+      # Keep it now so hashing never reads a stale symbol after reset.
+      attrs['.comparison_key'] = _unapplied_key(symbol._info.info)
       for index, name in enumerate(names):
-        attrs[name] = property(lambda self, index=index: self.args[index])
+        field = property(lambda self, index=index: self.args[index])
+        if name == 'symbol':
+          # Value conversion writes the term metadata before its fields.
+          field = field.setter(lambda self, value: self.__dict__.__setitem__('symbol', value))
+        if name in attrs:
+          # Only a colliding field needs a descriptor for class reads.
+          # Ordinary class metadata keeps Python's direct attribute lookup.
+          field = _MetadataField(field.fget, field.fset)
+          field.class_value = attrs[name]
+        attrs[name] = field
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
       metadata._classes[symbol.name] = cls
 

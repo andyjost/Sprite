@@ -489,7 +489,8 @@ def compile_pending(entry):
   # is_translation below can otherwise create an image after that snapshot.
   image._import_images(interp, imodule.imports, currypath)
   text = interp._save(moduleobj, None, module_main=False)
-  cpp2so = toolchain.Cpp2So(interp)
+  generation = getattr(imodule, '_loaded_generation', None)
+  cpp2so = toolchain.Cpp2So(interp, first_use=generation)
   # The products go beside the source when the optimizer flags are the
   # environment's and the object in hand is the translation on disk: a
   # budget of the process alone shapes code the ABI stamp does not tell
@@ -510,7 +511,10 @@ def compile_pending(entry):
     # Cpp2So prepares its dependencies through the interpreter. It owns the
     # production lock for compilation/publication and accepts another winner.
     with _productlock.locked(cppfile):
+      cpp2so.verify_first_use()
       cache.write_file(cppfile, text)
+      if generation is not None:
+        generation.digests[os.path.realpath(cppfile)] = image.digest(cppfile)
     sofile = cpp2so(cppfile, currypath, is_sourcefile=True)
   steps = []
   for ifun in imodule.functions.values():
