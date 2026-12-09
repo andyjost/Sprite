@@ -222,7 +222,7 @@ print('fork closes descriptors and preserves parent ownership', callback)
 
 
 BOUNDARIES = r'''
-import errno, os, select, signal, sys, tempfile, threading
+import errno, fcntl, os, select, signal, sys, tempfile, threading
 from unittest import mock
 from curry.toolchain import _productlock
 from curry.utility import locking
@@ -266,19 +266,37 @@ with tempfile.TemporaryDirectory() as root:
   filename = os.path.join(root, 'Boundaries.img')
   child_filename = os.path.join(root, 'Child.img')
   boundaries = []
+  phase = 'entry'
   def discover(frame, event, arg):
     if frame.f_code in codes and event == 'line':
-      boundaries.append((frame.f_code.co_name, frame.f_lineno))
+      boundaries.append((phase, frame.f_code.co_name, frame.f_lineno))
     return discover
   sys.settrace(discover)
   try:
     with _productlock.locked(filename):
-      pass
+      phase = 'exit'
   finally:
     sys.settrace(None)
+  def lock_state():
+    # A separate open description contends with the parent's flock even
+    # in this process. A successful probe releases its lock immediately.
+    fd = os.open(_productlock.lockfile(filename), os.O_RDWR)
+    try:
+      try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        return 'blocked'
+      else:
+        return 'acquired'
+    finally:
+      os.close(fd)
+  # Trace only the line events of one successful, uncontended POSIX entry
+  # and exit. This does not cover other branches or native instructions.
+  preserved = 0
   for target in range(len(boundaries)):
-    paused, resume = threading.Event(), threading.Event()
+    paused, resume, held, release = (threading.Event() for _ in range(4))
     tickets, errors, visited = [], [], []
+    phase = 'entry'
     original = locking._native._ProductLockExit
     def ticket(*args):
       value = original(*args)
@@ -286,16 +304,19 @@ with tempfile.TemporaryDirectory() as root:
       return value
     def trace(frame, event, arg):
       if frame.f_code in codes and event == 'line':
-        visited.append((frame.f_code.co_name, frame.f_lineno))
+        visited.append((phase, frame.f_code.co_name, frame.f_lineno))
         if len(visited) == target + 1:
           paused.set()
           assert resume.wait(10), 'parent did not resume'
       return trace
     def worker():
+      global phase
       sys.settrace(trace)
       try:
         with _productlock.locked(filename):
-          pass
+          phase = 'exit'
+          held.set()
+          assert release.wait(10), 'parent exit was not allowed'
       except BaseException as error:
         errors.append(repr(error))
       finally:
@@ -304,6 +325,10 @@ with tempfile.TemporaryDirectory() as root:
     with mock.patch.object(locking._native, '_ProductLockExit', side_effect=ticket):
       thread.start()
       try:
+        if boundaries[target][0] == 'exit':
+          assert held.wait(10), (target, errors)
+          assert lock_state() == 'blocked', 'parent did not acquire its lock'
+          release.set()
         assert paused.wait(10), (target, errors)
         descriptors = []
         for value in tickets:
@@ -315,12 +340,25 @@ with tempfile.TemporaryDirectory() as root:
               assert error.errno == errno.EBADF
             else:
               descriptors.append(fd)
+        before = lock_state()
+        print('fork boundary', target, boundaries[target], before, flush=True)
         fork_check(descriptors, child_filename)
+        # Before acquisition and after cleanup there is no parent flock.
+        # At every boundary that holds it, the fork must leave it held.
+        assert lock_state() == before, ('fork changed parent ownership', target)
+        preserved += before == 'blocked'
+        resume.set()
+        if boundaries[target][0] == 'entry':
+          assert held.wait(10), (target, errors)
+          assert lock_state() == 'blocked', 'fork lost the parent lock'
+          release.set()
       finally:
         resume.set()
+        release.set()
         thread.join(10)
       assert not thread.is_alive() and not errors, (target, errors)
       assert visited == boundaries, (target, visited, boundaries)
+      assert lock_state() == 'acquired', ('parent exit retained lock', target)
   # Unlink a middle node, then the tail, then the head of the native list.
   contexts, descriptors = [], []
   try:
@@ -340,8 +378,85 @@ with tempfile.TemporaryDirectory() as root:
     for context in contexts:
       if context is not None:
         context.__exit__(None, None, None)
-print('fork at every product entry/exit statement:', len(boundaries))
+print('fork at traced lines of one uncontended POSIX entry/exit:', len(boundaries))
+print('parent lock preserved at held boundaries:', preserved)
 print('multiple descriptor unlink orders and child reuse passed')
+'''
+
+
+REUSED_DESCRIPTOR = r'''
+import gc, os, select, signal, tempfile, traceback
+from unittest import mock
+from curry.toolchain import _productlock
+from curry.utility import locking
+
+with tempfile.TemporaryDirectory() as root:
+  payload = b'child-owned file survives inherited ticket destruction'
+  data = os.path.join(root, 'Readable')
+  with open(data, 'wb') as stream:
+    stream.write(payload)
+  read, write = os.pipe()
+  contexts, tickets = [], []
+  original = locking._native._ProductLockExit
+  def ticket(*args):
+    value = original(*args)
+    tickets.append(value)
+    return value
+  child = None
+  try:
+    with mock.patch.object(locking._native, '_ProductLockExit', side_effect=ticket):
+      for name in ('First', 'Middle', 'Last'):
+        context = _productlock._locked(os.path.join(root, name + '.img'))
+        context.__enter__()
+        contexts.append(context)
+      del context
+    target = tickets[1]._descriptor
+    child = os.fork()
+    if child == 0:
+      try:
+        os.close(read)
+        opened = []
+        # Fill the lowest available numbers until one reuses the inherited
+        # middle ticket's number. Bound the loop without relying on a sleep.
+        for attempt in range(target + 1):
+          fd = os.open(data, os.O_RDONLY)
+          opened.append(fd)
+          assert fd <= target, 'inherited lock descriptor was not closed'
+          if fd == target:
+            break
+        assert fd == target, 'did not reuse the inherited descriptor number'
+        assert os.read(target, len(payload)) == payload
+        # Finalize the inherited generators (and their exit callbacks), then
+        # drop the last retained tickets and run their native destructors.
+        contexts.clear()
+        tickets.clear()
+        gc.collect()
+        os.fstat(target)
+        os.lseek(target, 0, os.SEEK_SET)
+        assert os.read(target, len(payload)) == payload
+        for fd in opened:
+          os.close(fd)
+        os.write(write, b'ok')
+        os._exit(0)
+      except BaseException:
+        traceback.print_exc()
+        os._exit(1)
+    os.close(write)
+    write = None
+    assert select.select([read], [], [], 10)[0], 'child cleanup timed out'
+    assert os.read(read, 100) == b'ok', 'child closed or damaged the reused file'
+    assert os.waitpid(child, 0)[1] == 0
+    child = None
+  finally:
+    if child:
+      os.kill(child, signal.SIGKILL)
+      os.waitpid(child, 0)
+    os.close(read)
+    if write is not None:
+      os.close(write)
+    for context in reversed(contexts):
+      context.__exit__(None, None, None)
+print('reused child descriptor remains open and readable after ticket collection')
 '''
 
 
@@ -367,8 +482,17 @@ class TestIssue425(cytest.TestCase):
 
   @cytest.posix_only('fork and POSIX advisory locks are unavailable on Windows')
   def test_entry_exit_boundaries(self):
+    '''Fork at traced statements of one uncontended POSIX entry and exit.'''
     result = cytest.run_in_subprocess('import cytest\n' + BOUNDARIES,
         timeout=120, address_space=2 << 30)
+    print(result.stdout, end='')
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+  @cytest.posix_only('fork and POSIX advisory locks are unavailable on Windows')
+  def test_inherited_ticket_descriptor_reuse(self):
+    '''Collect inherited tickets after the child reuses a lock's fd number.'''
+    result = cytest.run_in_subprocess('import cytest\n' + REUSED_DESCRIPTOR,
+        timeout=60, address_space=2 << 30)
     print(result.stdout, end='')
     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
