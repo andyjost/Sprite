@@ -29,11 +29,20 @@ class CompileClock(object):
     return self
 
   def __exit__(self, *exc_info):
-    self._local.depth -= 1
-    if self._local.depth == 0:
-      elapsed = time.perf_counter() - self._local.start
-      with self._lock:
-        self.seconds += elapsed
+    try:
+      depth = self._local.depth - 1
+      self._local.depth = depth
+      if depth == 0:
+        elapsed = time.perf_counter() - self._local.start
+        with self._lock:
+          self.seconds += elapsed
+    finally:
+      # Capture can itself be interrupted before the decrement. Repeat only
+      # restoration, never accumulation: an interrupted sample may be lost,
+      # but cannot be counted twice or hide later compilations as nested.
+      if 'depth' not in locals():
+        depth = self._local.depth - 1
+      self._local.depth = depth
 
 compile_clock = CompileClock()
 

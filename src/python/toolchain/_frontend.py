@@ -203,21 +203,30 @@ def diagnostic_mapping(filename, mapper):
   """Scope a text compiler's diagnostic transform to this compilation."""
   scope = _DiagnosticScope(filename, mapper)
   token = _diagnostic_mapper.set(scope)
+  # As in effective_imports, repeat an interrupted restoration once.
   try:
-    yield
-  except CompileError as error:
-    report = scope.transform(error.report)
-    if report == error.report:
-      raise
-    result = CompileError(report)
-    # Preserve the raw report and process details; only presentation changes.
-    result.__dict__.update((name, value) for name, value in vars(error).items()
-        if name not in ('line', 'column', '__notes__'))
-    raise result from None
+    try:
+      yield
+    except CompileError as error:
+      report = scope.transform(error.report)
+      if report == error.report:
+        raise
+      result = CompileError(report)
+      # Preserve the raw report and process details; only presentation changes.
+      result.__dict__.update((name, value) for name, value in vars(error).items()
+          if name not in ('line', 'column', '__notes__'))
+      raise result from None
+    finally:
+      scope.active = False
+      scope.mapper = None
+      _diagnostic_mapper.reset(token)
   finally:
     scope.active = False
     scope.mapper = None
-    _diagnostic_mapper.reset(token)
+    try:
+      _diagnostic_mapper.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 @contextmanager
