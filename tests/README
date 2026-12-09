@@ -1070,7 +1070,7 @@ command and the nightly set.
 10. THE TEST RUNNER
 -------------------
 
-On Windows, use ``python tests/run_tests.py --fast -j 2`` with a staged
+On Windows, use ``python tests/run_tests.py --windows-unit -j 2`` with a staged
 installation in ``SPRITE_HOME`` and its Python package on ``PYTHONPATH``.
 The runner starts process groups and uses ``taskkill /T /F`` for cleanup.
 There is no Job Object hard memory cap; one notice explains this, and
@@ -1100,6 +1100,7 @@ status is 1 when a file failed, crashed, or was killed, 2 when a pattern
 matches no test file, and 130 after Ctrl-C.
 
         ./run_tests [-j N|auto] [--mem GB] [--backend cxx] [--fast [S]]
+                    [--windows-unit]
                     [--changed [REV]] [--prepare] [--prepare-only]
                     [--update-manifest] [--timeout S] [--list] [-v]
                     [PATTERN ...]
@@ -1155,6 +1156,9 @@ unittest verdict, and the largest peak seen in any run.  The durations
 and the peaks of the committed manifest are warm-tree numbers: the
 products of every module were current when they were measured, except
 the peaks that a cold calibration raised.
+The summary names selected files missing an entry for a backend of the
+run on one line: "manifest: missing entries: cxx/unit_example.py".
+The line is absent when every selected file has an entry.
 
 The budget.  A watchdog thread polls every half second.  It walks /proc
 once (on macOS, one run of ps; a session is the process group of its
@@ -1198,9 +1202,13 @@ files that did not run, and the status is 130.
 
 Selection.  --fast keeps the files whose manifest duration is below S
 seconds (5 by default) on every backend of the run; a backend without an
-entry counts as fast.  The functional tests and the other files that
-compile a corpus of their own never enter the fast tier: the files that
-CORPUS in lib/testrunner/prepare.py names, today unit_benchmarks.py and
+entry counts as fast.  --windows-unit selects the fast tier plus the files
+in WINDOWS_UNIT_REQUIRED in lib/testrunner/selection.py, whatever their
+duration.  The Windows unit job uses this selection; file patterns still
+restrict it, and --fast S can override its fast threshold.  Platform skip
+marks still apply within each file.  The functional tests and the other
+files that compile a corpus of their own never enter the fast tier: the
+files that CORPUS in lib/testrunner/prepare.py names, today unit_benchmarks.py and
 unit_cxx_variable.py (selection.compiles_corpus).  The manifest measures a
 warm tree.  On a cold tree, after a fresh checkout or a rebuild of the
 runtime, such a file first compiles its corpus: the math corpus (218
@@ -1340,11 +1348,14 @@ per backend with --update-manifest at width 1:
 
         ./run_tests -j 1 --backend cxx --update-manifest
 
-Review the diff of tests/manifest.json and commit it.  The durations and
-the peaks belong to the machine size recorded in the entries.  A smaller
-machine inherits the caps and, with them, a smaller width under its own
-budget.  A file that the run killed for memory keeps the peak it reached,
-so its cap is larger on the next run: run those files again with
+Review the diff of tests/manifest.json and commit it.  Entries for files
+outside the calibration must not change.  When calibration moves a file
+out of the fast tier, add it to WINDOWS_UNIT_REQUIRED if it tests behaviour
+that differs on Windows; otherwise report that it left.
+The durations and peaks belong to the machine size recorded in the entries.
+A smaller machine inherits the caps and, with them, a smaller width under
+its own budget.  A file that the run killed for memory keeps the peak it
+reached, so its cap is larger on the next run: run those files again with
 --update-manifest.  A test whose child grows to its address-space cap by
 design (unit_cxx_gc.py, unit_cxx_runtime.py) needs a cap above that sum.
 Repeat the run after a change that moves the peaks, such as a new runtime,

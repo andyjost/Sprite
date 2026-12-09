@@ -1,5 +1,25 @@
 {
   "files": {
+    "func_benchmarks_community.py": {
+      "cxx": {
+        "duration_s": 13.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 227,
+        "tests": 16
+      }
+    },
+    "func_bigint.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 121,
+        "tests": 1
+      }
+    },
     "func_community.py": {
       "cxx": {
         "duration_s": 28.8,
@@ -20,6 +40,16 @@
         "tests": 4
       }
     },
+    "func_cpm_containers.py": {
+      "cxx": {
+        "duration_s": 0.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 51,
+        "tests": 1
+      }
+    },
     "func_docs.py": {
       "cxx": {
         "duration_s": 2.5,
@@ -28,6 +58,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 282,
         "tests": 2
+      }
+    },
+    "func_encapsulation_probes.py": {
+      "cxx": {
+        "duration_s": 41.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 301,
+        "tests": 48
       }
     },
     "func_eqconstr.py": {
@@ -200,6 +240,16 @@
         "tests": 7
       }
     },
+    "func_search_setfunctions.py": {
+      "cxx": {
+        "duration_s": 43.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 314,
+        "tests": 42
+      }
+    },
     "func_setfunctions.py": {
       "cxx": {
         "duration_s": 2.5,
@@ -250,6 +300,36 @@
         "tests": 73
       }
     },
+    "unit_benchmarks_record.py": {
+      "cxx": {
+        "duration_s": 8.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 95,
+        "tests": 32
+      }
+    },
+    "unit_bigint.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 308,
+        "tests": 12
+      }
+    },
+    "unit_bindings.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 119,
+        "tests": 8
+      }
+    },
     "unit_boundary.py": {
       "cxx": {
         "duration_s": 9.5,
@@ -258,6 +338,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 216,
         "tests": 33
+      }
+    },
+    "unit_boundary_perf.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 134,
+        "tests": 19
       }
     },
     "unit_boundmerge.py": {
@@ -300,6 +390,36 @@
         "tests": 10
       }
     },
+    "unit_ci_apt_install.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 80,
+        "tests": 9
+      }
+    },
+    "unit_ci_apt_limit.py": {
+      "cxx": {
+        "duration_s": 5.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 74,
+        "tests": 2
+      }
+    },
+    "unit_ci_cpm_fallback.py": {
+      "cxx": {
+        "duration_s": 0.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 54,
+        "tests": 4
+      }
+    },
     "unit_community.py": {
       "cxx": {
         "duration_s": 11.0,
@@ -308,6 +428,26 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 148,
         "tests": 11
+      }
+    },
+    "unit_community_compile.py": {
+      "cxx": {
+        "duration_s": 50.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 174,
+        "tests": 77
+      }
+    },
+    "unit_compatibility.py": {
+      "cxx": {
+        "duration_s": 0.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 53,
+        "tests": 2
       }
     },
     "unit_compile.py": {
@@ -370,6 +510,46 @@
         "tests": 14
       }
     },
+    "unit_cpm_index.py": {
+      "cxx": {
+        "duration_s": 5.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 107,
+        "tests": 19
+      }
+    },
+    "unit_cpm_launchers.py": {
+      "cxx": {
+        "duration_s": 12.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 177,
+        "tests": 16
+      }
+    },
+    "unit_cpm_path.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 176,
+        "tests": 13
+      }
+    },
+    "unit_cpm_primitives.py": {
+      "cxx": {
+        "duration_s": 9.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 228,
+        "tests": 46
+      }
+    },
     "unit_cpm_repl.py": {
       "cxx": {
         "duration_s": 5.5,
@@ -378,6 +558,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 434,
         "tests": 1
+      }
+    },
+    "unit_cpm_search.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 176,
+        "tests": 5
       }
     },
     "unit_curry2icurry.py": {
@@ -408,6 +598,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 434,
         "tests": 13
+      }
+    },
+    "unit_cursor_failure.py": {
+      "cxx": {
+        "duration_s": 42.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 188,
+        "tests": 4
       }
     },
     "unit_cxx_bom.py": {
@@ -540,6 +740,16 @@
         "tests": 18
       }
     },
+    "unit_cxx_perfrt.py": {
+      "cxx": {
+        "duration_s": 4.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 234,
+        "tests": 10
+      }
+    },
     "unit_cxx_rewrite.py": {
       "cxx": {
         "duration_s": 1.5,
@@ -630,6 +840,16 @@
         "tests": 5
       }
     },
+    "unit_cytest_limits.py": {
+      "cxx": {
+        "duration_s": 7.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 63,
+        "tests": 9
+      }
+    },
     "unit_dissect.py": {
       "cxx": {
         "duration_s": 0.5,
@@ -638,6 +858,26 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 51,
         "tests": 4
+      }
+    },
+    "unit_edit_notices.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 76,
+        "tests": 14
+      }
+    },
+    "unit_encapsulation_probes.py": {
+      "cxx": {
+        "duration_s": 17.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 165,
+        "tests": 48
       }
     },
     "unit_equality.py": {
@@ -708,6 +948,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 67,
         "tests": 3
+      }
+    },
+    "unit_first_mapping.py": {
+      "cxx": {
+        "duration_s": 33.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 339,
+        "tests": 33
       }
     },
     "unit_flat2icurry.py": {
@@ -890,6 +1140,26 @@
         "tests": 11
       }
     },
+    "unit_frontend_fetch.py": {
+      "cxx": {
+        "duration_s": 0.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 39,
+        "tests": 3
+      }
+    },
+    "unit_frontend_locale.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 144,
+        "tests": 3
+      }
+    },
     "unit_frontend_package.py": {
       "cxx": {
         "duration_s": 0.5,
@@ -930,6 +1200,16 @@
         "tests": 2
       }
     },
+    "unit_functional_patterns.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 250,
+        "tests": 2
+      }
+    },
     "unit_funpat_free_argument.py": {
       "cxx": {
         "duration_s": 1.0,
@@ -960,6 +1240,36 @@
         "tests": 41
       }
     },
+    "unit_heap_edges.py": {
+      "cxx": {
+        "duration_s": 5.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 248,
+        "tests": 14
+      }
+    },
+    "unit_heap_finalization.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 246,
+        "tests": 7
+      }
+    },
+    "unit_heap_fork_drain.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 54,
+        "tests": 5
+      }
+    },
     "unit_icurry.py": {
       "cxx": {
         "duration_s": 1.0,
@@ -968,6 +1278,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 150,
         "tests": 17
+      }
+    },
+    "unit_image.py": {
+      "cxx": {
+        "duration_s": 24.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 235,
+        "tests": 31
       }
     },
     "unit_importer.py": {
@@ -1260,6 +1580,626 @@
         "tests": 3
       }
     },
+    "unit_issue166.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 104,
+        "tests": 2
+      }
+    },
+    "unit_issue168.py": {
+      "cxx": {
+        "duration_s": 4.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 197,
+        "tests": 3
+      }
+    },
+    "unit_issue174.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 94,
+        "tests": 3
+      }
+    },
+    "unit_issue184.py": {
+      "cxx": {
+        "duration_s": 81.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 319,
+        "tests": 24
+      }
+    },
+    "unit_issue213.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 106,
+        "tests": 1
+      }
+    },
+    "unit_issue215.py": {
+      "cxx": {
+        "duration_s": 10.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 191,
+        "tests": 13
+      }
+    },
+    "unit_issue241.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 130,
+        "tests": 7
+      }
+    },
+    "unit_issue252.py": {
+      "cxx": {
+        "duration_s": 9.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 132,
+        "tests": 24
+      }
+    },
+    "unit_issue266.py": {
+      "cxx": {
+        "duration_s": 24.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 273,
+        "tests": 13
+      }
+    },
+    "unit_issue272.py": {
+      "cxx": {
+        "duration_s": 4.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 114,
+        "tests": 8
+      }
+    },
+    "unit_issue285.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 61,
+        "tests": 11
+      }
+    },
+    "unit_issue294.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 110,
+        "tests": 4
+      }
+    },
+    "unit_issue298.py": {
+      "cxx": {
+        "duration_s": 10.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 255,
+        "tests": 8
+      }
+    },
+    "unit_issue299.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 108,
+        "tests": 2
+      }
+    },
+    "unit_issue305.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 107,
+        "tests": 3
+      }
+    },
+    "unit_issue306.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 117,
+        "tests": 3
+      }
+    },
+    "unit_issue307.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 127,
+        "tests": 3
+      }
+    },
+    "unit_issue308.py": {
+      "cxx": {
+        "duration_s": 5.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 257,
+        "tests": 3
+      }
+    },
+    "unit_issue316.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 116,
+        "tests": 3
+      }
+    },
+    "unit_issue317.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 116,
+        "tests": 1
+      }
+    },
+    "unit_issue318.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 120,
+        "tests": 2
+      }
+    },
+    "unit_issue319.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 109,
+        "tests": 2
+      }
+    },
+    "unit_issue320.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 140,
+        "tests": 3
+      }
+    },
+    "unit_issue322.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 132,
+        "tests": 4
+      }
+    },
+    "unit_issue323.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 116,
+        "tests": 3
+      }
+    },
+    "unit_issue324.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 139,
+        "tests": 3
+      }
+    },
+    "unit_issue325.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 122,
+        "tests": 3
+      }
+    },
+    "unit_issue326.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 95,
+        "tests": 3
+      }
+    },
+    "unit_issue327.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 261,
+        "tests": 2
+      }
+    },
+    "unit_issue328.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 125,
+        "tests": 7
+      }
+    },
+    "unit_issue329.py": {
+      "cxx": {
+        "duration_s": 11.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 153,
+        "tests": 12
+      }
+    },
+    "unit_issue330.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 144,
+        "tests": 5
+      }
+    },
+    "unit_issue331.py": {
+      "cxx": {
+        "duration_s": 6.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 245,
+        "tests": 7
+      }
+    },
+    "unit_issue332.py": {
+      "cxx": {
+        "duration_s": 60.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 605,
+        "tests": 3
+      }
+    },
+    "unit_issue333.py": {
+      "cxx": {
+        "duration_s": 83.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 528,
+        "tests": 49
+      }
+    },
+    "unit_issue335.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 131,
+        "tests": 10
+      }
+    },
+    "unit_issue336.py": {
+      "cxx": {
+        "duration_s": 19.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 268,
+        "tests": 8
+      }
+    },
+    "unit_issue337.py": {
+      "cxx": {
+        "duration_s": 5.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 111,
+        "tests": 15
+      }
+    },
+    "unit_issue338.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 81,
+        "tests": 2
+      }
+    },
+    "unit_issue339.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 269,
+        "tests": 1
+      }
+    },
+    "unit_issue340.py": {
+      "cxx": {
+        "duration_s": 7.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 114,
+        "tests": 10
+      }
+    },
+    "unit_issue341.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 230,
+        "tests": 4
+      }
+    },
+    "unit_issue343.py": {
+      "cxx": {
+        "duration_s": 24.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 301,
+        "tests": 12
+      }
+    },
+    "unit_issue347.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 107,
+        "tests": 2
+      }
+    },
+    "unit_issue348.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 74,
+        "tests": 2
+      }
+    },
+    "unit_issue352.py": {
+      "cxx": {
+        "duration_s": 3.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 142,
+        "tests": 20
+      }
+    },
+    "unit_issue354.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 111,
+        "tests": 4
+      }
+    },
+    "unit_issue356.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 96,
+        "tests": 6
+      }
+    },
+    "unit_issue357.py": {
+      "cxx": {
+        "duration_s": 23.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 246,
+        "tests": 23
+      }
+    },
+    "unit_issue364.py": {
+      "cxx": {
+        "duration_s": 40.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 224,
+        "tests": 4
+      }
+    },
+    "unit_issue365.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 113,
+        "tests": 3
+      }
+    },
+    "unit_issue366.py": {
+      "cxx": {
+        "duration_s": 22.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 254,
+        "tests": 9
+      }
+    },
+    "unit_issue367.py": {
+      "cxx": {
+        "duration_s": 6.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 294,
+        "tests": 31
+      }
+    },
+    "unit_issue368.py": {
+      "cxx": {
+        "duration_s": 12.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 329,
+        "tests": 8
+      }
+    },
+    "unit_issue372.py": {
+      "cxx": {
+        "duration_s": 14.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 301,
+        "tests": 17
+      }
+    },
+    "unit_issue376.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 108,
+        "tests": 4
+      }
+    },
+    "unit_issue377.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 97,
+        "tests": 5
+      }
+    },
+    "unit_issue379.py": {
+      "cxx": {
+        "duration_s": 5.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 294,
+        "tests": 4
+      }
+    },
+    "unit_issue385.py": {
+      "cxx": {
+        "duration_s": 6.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 321,
+        "tests": 3
+      }
+    },
+    "unit_issue387.py": {
+      "cxx": {
+        "duration_s": 7.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 323,
+        "tests": 3
+      }
+    },
+    "unit_issue388.py": {
+      "cxx": {
+        "duration_s": 17.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 358,
+        "tests": 11
+      }
+    },
+    "unit_issue393.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 122,
+        "tests": 1
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
@@ -1267,6 +2207,26 @@
         "measured_on_cores": 12,
         "measured_on_mem_gb": 23,
         "peak_rss_mb": 800,
+        "tests": 4
+      }
+    },
+    "unit_jit_cache.py": {
+      "cxx": {
+        "duration_s": 87.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 398,
+        "tests": 54
+      }
+    },
+    "unit_library_externals.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 245,
         "tests": 4
       }
     },
@@ -1278,6 +2238,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 251,
         "tests": 12
+      }
+    },
+    "unit_logging.py": {
+      "cxx": {
+        "duration_s": 4.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 258,
+        "tests": 10
       }
     },
     "unit_long_lists.py": {
@@ -1310,6 +2280,26 @@
         "tests": 27
       }
     },
+    "unit_modules_review.py": {
+      "cxx": {
+        "duration_s": 65.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 1131,
+        "tests": 40
+      }
+    },
+    "unit_msvc.py": {
+      "cxx": {
+        "duration_s": 0.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 43,
+        "tests": 24
+      }
+    },
     "unit_n1_cursor.py": {
       "cxx": {
         "duration_s": 1.0,
@@ -1318,6 +2308,26 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 115,
         "tests": 4
+      }
+    },
+    "unit_native_conversion.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 128,
+        "tests": 12
+      }
+    },
+    "unit_no_reload.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 122,
+        "tests": 6
       }
     },
     "unit_occurs.py": {
@@ -1338,6 +2348,16 @@
         "measured_on_mem_gb": 23,
         "peak_rss_mb": 232,
         "tests": 13
+      }
+    },
+    "unit_one_object.py": {
+      "cxx": {
+        "duration_s": 58.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 326,
+        "tests": 25
       }
     },
     "unit_optimize.py": {
@@ -1368,6 +2388,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 180,
         "tests": 31
+      }
+    },
+    "unit_optimize_perfcomp.py": {
+      "cxx": {
+        "duration_s": 16.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 529,
+        "tests": 6
       }
     },
     "unit_pairing.py": {
@@ -1430,6 +2460,46 @@
         "tests": 22
       }
     },
+    "unit_primitives.py": {
+      "cxx": {
+        "duration_s": 15.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 361,
+        "tests": 17
+      }
+    },
+    "unit_primitives_io.py": {
+      "cxx": {
+        "duration_s": 91.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 797,
+        "tests": 22
+      }
+    },
+    "unit_primitives_unsafe.py": {
+      "cxx": {
+        "duration_s": 45.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 614,
+        "tests": 9
+      }
+    },
+    "unit_process_fork.py": {
+      "cxx": {
+        "duration_s": 32.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 1055,
+        "tests": 39
+      }
+    },
     "unit_product_cache.py": {
       "cxx": {
         "duration_s": 4.5,
@@ -1438,6 +2508,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 175,
         "tests": 28
+      }
+    },
+    "unit_product_publication.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 68,
+        "tests": 12
       }
     },
     "unit_proptree.py": {
@@ -1450,6 +2530,36 @@
         "tests": 1
       }
     },
+    "unit_readshowterm.py": {
+      "cxx": {
+        "duration_s": 34.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 752,
+        "tests": 9
+      }
+    },
+    "unit_reentrancy.py": {
+      "cxx": {
+        "duration_s": 9.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 129,
+        "tests": 16
+      }
+    },
+    "unit_refusals.py": {
+      "cxx": {
+        "duration_s": 2.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 191,
+        "tests": 3
+      }
+    },
     "unit_reload.py": {
       "cxx": {
         "duration_s": 2.0,
@@ -1458,6 +2568,36 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 206,
         "tests": 9
+      }
+    },
+    "unit_repl.py": {
+      "cxx": {
+        "duration_s": 22.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 285,
+        "tests": 20
+      }
+    },
+    "unit_repl_reload.py": {
+      "cxx": {
+        "duration_s": 54.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 280,
+        "tests": 71
+      }
+    },
+    "unit_reserved_modules.py": {
+      "cxx": {
+        "duration_s": 61.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 436,
+        "tests": 25
       }
     },
     "unit_results.py": {
@@ -1478,6 +2618,36 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 264,
         "tests": 71
+      }
+    },
+    "unit_search.py": {
+      "cxx": {
+        "duration_s": 23.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 282,
+        "tests": 19
+      }
+    },
+    "unit_search_library.py": {
+      "cxx": {
+        "duration_s": 8.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 263,
+        "tests": 15
+      }
+    },
+    "unit_search_rewrite.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 250,
+        "tests": 2
       }
     },
     "unit_setfunctions_bindings.py": {
@@ -1578,6 +2748,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 186,
         "tests": 4
+      }
+    },
+    "unit_stale_reads.py": {
+      "cxx": {
+        "duration_s": 15.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 259,
+        "tests": 14
       }
     },
     "unit_stream.py": {
@@ -1690,6 +2870,16 @@
         "tests": 38
       }
     },
+    "unit_testrunner_windows.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 82,
+        "tests": 25
+      }
+    },
     "unit_tools_status.py": {
       "cxx": {
         "duration_s": 11.0,
@@ -1738,6 +2928,26 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 57,
         "tests": 15
+      }
+    },
+    "unit_weakref_callbacks.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 76,
+        "tests": 9
+      }
+    },
+    "unit_windows_aot.py": {
+      "cxx": {
+        "duration_s": 6.5,
+        "failures": 0,
+        "measured_on_cores": 4,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 246,
+        "tests": 23
       }
     }
   },
