@@ -60,14 +60,14 @@ def lockfile(filename):
   '''
   return _filenames.replacesuffix(filename, SUFFIX)
 
-def _open(path):
+def _open(path, cleanup, held):
   '''
   Opens the lock file, making the product directory when it is missing.
   None when neither can be done: the directory cannot be written.
   '''
   try:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    return os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    return cleanup.open(path, held)
   except OSError as exc:
     log(logger, logging.DEBUG, 'No lock for %r (%s)', path, exc)
     return None
@@ -77,19 +77,12 @@ def _locked(filename):
   """Hold the file-production lock. Yield whether acquiring it waited."""
   owner_pid = os.getpid()
   path = os.path.realpath(lockfile(filename))
-  with _registry_lock:
-    entry = _locks.get(path)
-    if entry is None:
-      entry = _locks[path] = [_SpriteRLock(), _locking._native._ProductUsers()]
-    mutex, users = entry
-    users.increment()
-  waited = not mutex.acquire(blocking=False)
-  if waited:
-    mutex.acquire()
   cleanup = _locking._native._ProductLockExit(
-      owner_pid, path, mutex, _registry_lock, _locks, _descriptors)
+      owner_pid, path, _SpriteRLock(), _registry_lock, _locks, _descriptors)
   try:
     try:
+      waited = cleanup.__enter__()
+      mutex = cleanup.mutex
       held = getattr(_local, 'held', None)
       if held is None:
         held = _local.held = {}
@@ -98,10 +91,9 @@ def _locked(filename):
       elif fcntl is None:
         if msvcrt is None:
           raise OSError('process locking is unavailable')
-        fd = _open(path)
+        fd = _open(path, cleanup, held)
         if fd is None:
           raise OSError('cannot open product lock')
-        cleanup.file(fd, held)
         # One byte at offset zero identifies the process lock. Closing the
         # descriptor releases it, including when the process exits early.
         while True:
@@ -120,10 +112,9 @@ def _locked(filename):
         held[path] = fd
         yield waited
       else:
-        fd = _open(path)
+        fd = _open(path, cleanup, held)
         if fd is None:
           raise OSError('cannot open product lock')
-        cleanup.file(fd, held)
         with _registry_lock:
           _descriptors.add(fd)
         try:

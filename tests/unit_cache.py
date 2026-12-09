@@ -5,7 +5,7 @@ import curry
 from curry import cache, config, toolchain
 from curry.toolchain import _curry2icurry, _filenames, _frontend, _interfaces, _productcache, _system
 from curry.utility.binding import binding
-from unittest import mock
+from unittest import expectedFailure, mock
 import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
@@ -649,6 +649,133 @@ class TestSlot(cytest.TestCase):
     slot.update_error(err)
     self.assertEqual(rows(self.cachefile), [])
     self.assertIsNone(self.slot('M').error)
+
+  def test_issue417_quoted_spaced_header_two_misses(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    for separator in ('/', '\\'):
+      for quote in ("'", '"'):
+        with self.subTest(separator=separator, quote=quote):
+          native = write(os.path.join('Other', 'Interactive_3 data',
+              'Dependency.curry'), '-- dependency\n')
+          path = native.replace(os.sep, separator)
+          source = 'f=x\n-- quoted header ' + repr((separator, quote))
+          stats = dict(cache.Curry2ICurryCache.stats)
+          first = self.slot('Interactive_3', text=source)
+          report = quote + path + quote + ':4:1-4:2 Error: Interactive_3\n'
+          self.assertEqual([report[a:b] for a, b in cache.positioned_paths(report)],
+              [path])
+          self.assertFalse(cache.is_program_error(report))
+          err = curry.CompileError(report)
+          err.stderr = report
+          first.update_error(err)
+          stored = first.db.execute('SELECT error FROM [%s] WHERE key=?' %
+              cache.Curry2ICurryCache.TABLE, (first.key,)).fetchone()
+          self.assertIsNone(stored)
+          second = self.slot('Interactive_4', text=source)
+          self.assertIsNone(second.error)
+          self.assertEqual(cache.Curry2ICurryCache.stats,
+              dict(stats, miss=stats['miss'] + 2))
+
+  @expectedFailure # #422
+  def test_issue417_quoted_input_path_relocation(self):
+    # The base rebinds the unquoted header but leaves the old directory and
+    # module filename in the unpositioned quoted input path on another line.
+    stats = dict(cache.Curry2ICurryCache.stats)
+    first = self.slot('Interactive_3', text='f=x\n', subdir='first data')
+    report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n'
+        'Error:\n    Missing file "' + first.file_in + '"\n')
+    self.assertTrue(cache.is_program_error(report))
+    err = curry.CompileError(report)
+    err.stderr = report
+    first.update_error(err)
+    stored = first.db.execute('SELECT error FROM [%s] WHERE key=?' %
+        cache.Curry2ICurryCache.TABLE, (first.key,)).fetchone()
+    self.assertEqual(json.loads(stored[0])['stderr'], report)
+    second = self.slot('Interactive_4', text='f=x\n', subdir='second data')
+    self.assertEqual(cache.Curry2ICurryCache.stats,
+        {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
+    expected = report.replace(first.file_in, second.file_in).replace(
+        'undefined in Interactive_3', 'undefined in Interactive_4')
+    self.assertEqual(second.error, expected)
+
+  def test_issue417_quoted_header_boundaries_windows(self):
+    import ntpath
+    for separator in ('/', '\\'):
+      for root in ('Other', 'C:/Temp', '//server/share'):
+        path = (root + '/My data/Dependency.curry').replace('/', separator)
+        for quote in ("'", '"'):
+          header = quote + path + quote + ':4:1 Error: dependency'
+          for exists in (False, True):
+            with self.subTest(path=path, quote=quote, exists=exists), \
+                mock.patch.object(os, 'path', ntpath), \
+                mock.patch.object(os, 'sep', '\\'), \
+                mock.patch.object(ntpath, 'isfile', side_effect=lambda p:
+                    exists and p == path.replace('/', '\\')):
+              self.assertFalse(cache.is_program_error(header))
+              self.assertFalse(cache.is_program_error('  ' + header))
+              for bad in ('see ' + header, '(' + header + ')',
+                  header.replace(quote + ':4', ':4'),
+                  header.replace(quote + ':4', ('"' if quote == "'" else "'") + ':4'),
+                  header.replace(' Error:', ' Warning:'),
+                  header + '\n    Interface for module Absent not found',
+                  'Error:\n    Missing file ' + quote + path + quote,
+                  header.replace('My data', 'Mydata')):
+                self.assertFalse(cache.is_program_error(bad), bad)
+
+  def test_issue417_unresolved_rows_windows(self):
+    import ntpath
+    path = r'Other\Interactive_3 data\Dependency.curry'
+    # Missing, removed and relative-to-another-cwd all give the same probe
+    # answers; test_spaced_path_replay_uses_current_files exercises them natively.
+    with mock.patch.object(os, 'path', ntpath), \
+        mock.patch.object(os, 'sep', '\\'), \
+        mock.patch.object(ntpath, 'isfile', return_value=False) as probe:
+      for prefix in ('', 'word ' * 65):
+        report = prefix + path + ':4:1 Error: dependency'
+        self.assertEqual([report[a:b] for a, b in cache.positioned_paths(report)],
+            [r'data\Dependency.curry'])
+        self.assertEqual(cache.rename_in_message(report, 'Interactive_3',
+            'Interactive_4'), report.replace('Interactive_3', 'Interactive_4'))
+        self.assertFalse(cache.is_program_error(report))
+      probe.side_effect = lambda p: p == path
+      report = 'word ' * 64 + 'A.curry:1:1 then ' + path + ':4:1'
+      self.assertEqual(cache.rename_in_message(report, 'Interactive_3',
+          'Interactive_4'), report.replace('Interactive_3', 'Interactive_4'))
+
+  def test_issue417_quoted_environment_errors_are_not_cached(self):
+    path = write(os.path.join(self.tmpdir, 'My data', 'Dependency.curry'), '')
+    # These are the front end's quoted forms (CurryBuilder), without a
+    # source position. Even an existing file cannot make them cacheable.
+    for message in ('Missing file', 'Unrecognized input',
+                    'Could not inspect modification time of file'):
+      with self.subTest(message=message):
+        source = 'f=x\n-- ' + message
+        report = '\nError:\n    ' + message + ' "' + path + '"\n'
+        first = self.slot('Interactive_3', text=source)
+        err = curry.CompileError(report)
+        err.stderr = report
+        first.update_error(err)
+        self.assertEqual(rows(self.cachefile), [])
+        self.assertIsNone(self.slot('Interactive_4', text=source).error)
+
+  def test_issue398_missing_notes_windows(self):
+    import ntpath
+    root = r'C:\Temp'
+    with mock.patch.object(os, 'path', ntpath), \
+        mock.patch.object(os, 'sep', '\\'), \
+        mock.patch.object(os, 'name', 'nt'), \
+        mock.patch.object(os, 'getcwd', return_value=root), \
+        mock.patch.object(tempfile, 'gettempdir', return_value=root), \
+        mock.patch.object(config, 'installed_path', return_value=root), \
+        mock.patch.object(ntpath, 'realpath', side_effect=lambda p: p), \
+        mock.patch.object(ntpath, 'isfile', return_value=False):
+      for separator in ('/', '\\'):
+        for quote in ('', "'", '"'):
+          path = (root + r'\Other\Interactive_3 data\Dependency.curry'
+              ).replace('\\', separator)
+          report = 'M.curry:1:1 Error: dependency\n    ' + quote + path + quote + ':4:1'
+          self.assertEqual(curry.CompileError(report).__notes__, ['    ' + quote
+              + 'Interactive_3 data' + separator + 'Dependency.curry' + quote + ':4:1'])
 
   def test_spaced_header_uses_existing_file(self):
     self.stack.enter_context(contextlib.chdir(self.tmpdir))
@@ -1636,7 +1763,7 @@ class TestNotesDifferential(cytest.TestCase):
   def test_lexical_boundaries_with_windows_paths(self):
     from curry import exceptions
     import ntpath
-    for path in ('M.curry', 'My\tdata/M.curry', 'My  data/M.curry',
+    for path in ('M.curry', 'My\tdata/M.curry', 'My\u00a0data/M.curry', 'My  data/M.curry',
                  ' M.curry', 'M.curry ', 'relative/My data/M.curry',
                  r'C:\Temp\My data\M.curry',
                  r'\\server\share\My data\M.curry'):

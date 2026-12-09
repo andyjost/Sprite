@@ -11,6 +11,17 @@ from curry.utility import filesys
 
 class PathCase(cytest.TestCase):
   def setUp(self):
+    self.name = {
+        'test_native_file_selection': 'PathNative',
+        'test_absolute_import': 'PathAbsolute',
+        'test_direct_then_link': 'PathDirect',
+        'test_literate': 'PathLiterate',
+        'test_relative_import': 'PathRelative',
+        'test_same_module_after_edit': 'PathSame',
+        'test_save_and_load': 'PathSaved',
+        'test_suffixless': 'PathSuffixless',
+        'test_repl_load_reload': 'PathRepl',
+    }.get(self._testMethodName, 'Program')
     self.directory = tempfile.TemporaryDirectory()
     self.addCleanup(self.directory.cleanup)
     self.root = pathlib.Path(self.directory.name)
@@ -29,15 +40,16 @@ class PathCase(cytest.TestCase):
       self.skipTest('directory symlinks unavailable: %s' % error)
 
   def write(self, suffix='.curry', value=7, dependency=False):
-    text = 'module Program where\n'
+    text = 'module %s where\n' % self.name
     if dependency:
-      text += 'import Helper\n'
-      (self.root / 'target' / 'Helper.curry').write_text(
-          'module Helper where\nvalue :: Int\nvalue = 7\n', encoding='ascii')
+      helper = self.name + 'Helper'
+      text += 'import %s\n' % helper
+      (self.root / 'target' / (helper + '.curry')).write_text(
+          'module %s where\nvalue :: Int\nvalue = 7\n' % helper, encoding='ascii')
     text += 'answer :: Int\nanswer = %s\n' % ('value' if dependency else value)
     if suffix == '.lcurry':
       text = ''.join('> ' + line + '\n' for line in text.splitlines())
-    source = self.root / 'target' / ('Program' + suffix)
+    source = self.root / 'target' / (self.name + suffix)
     source.write_text(text, encoding='ascii')
     # Fixed past times make edit notices independent of clock resolution.
     stamp = 1000000000 + value * 2
@@ -45,7 +57,7 @@ class PathCase(cytest.TestCase):
     return source
 
   def argument(self, suffix='.curry'):
-    return os.path.join('link', '..', 'Program' + suffix)
+    return os.path.join('link', '..', self.name + suffix)
 
   def cli(self, entry, *args):
     # Use the installed console entry point with the same Python on Windows.
@@ -299,8 +311,8 @@ class TestAbsolutePath(PathCase):
   def test_native_file_selection(self):
     self.link()
     target = self.write()
-    beside_link = self.root / 'work' / 'Program.curry'
-    beside_link.write_text('module Program where\nanswer :: Int\nanswer = 9\n',
+    beside_link = self.root / 'work' / (self.name + '.curry')
+    beside_link.write_text('module %s where\nanswer :: Int\nanswer = 9\n' % self.name,
         encoding='ascii')
     expected = beside_link if os.name == 'nt' else target
     self.assertEqual(pathlib.Path(self.argument()).read_bytes(), expected.read_bytes())
