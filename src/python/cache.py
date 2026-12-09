@@ -496,9 +496,10 @@ def is_program_error(stderr):
 # Position.ppCompactLine omits a zero column. Body references use
 # Position.ppPosition/ppLine: ", line L.C", also omitting a zero column.
 _POSITION_END = r'''(?=$|[\s'"<>;,()])'''
-_SOURCE_POSITION = (r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|, line \d+(?:\.\d+)?)'
+_SOURCE_POSITION = (r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?:?|, line \d+(?:\.\d+)?)'
     + _POSITION_END)
 # A position must end at a delimiter, never inside a filename or number.
+# Colon positions may have a final colon, itself followed by a delimiter.
 # Span.ppSpanPreview prints the literal source after a padded line number.
 _SOURCE_PREVIEW = re.compile(r'^[ \t]*\d+ \| ')
 
@@ -547,7 +548,7 @@ def _positioned_segments(text):
   """
   # One scan finds position ends, whitespace and delimiters. In particular,
   # a position-free line is never retried from each successive character.
-  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+(?:-\d+(?::\d+)?)?"""
+  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+(?:-\d+(?::\d+)?)?:?"""
       + _POSITION_END + '|' + _SOURCE_POSITION
       + r""")|[\s'"<>:;,()]""")
   begin = 0

@@ -6,7 +6,7 @@ from curry import cache, config, toolchain
 from curry.toolchain import _curry2icurry, _filenames, _frontend, _interfaces, _productcache, _system
 from curry.utility.binding import binding
 from unittest import mock
-import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading
+import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading, unittest
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
 
@@ -1190,6 +1190,42 @@ class TestSlot(cytest.TestCase):
         second = self.slot('Interactive_4294', text='f=x\n', subdir='two')
         self.assertEqual(second.error, report.replace(first.file_in, second.file_in))
 
+  def test_issue429_complete_position_delimiters(self):
+    # The five rows of the position inventory; exercise all range endpoints.
+    # Comma positions retain this branch's delimiter rule.
+    rows = [
+        ((':2',), True), ((':2:3',), True)
+      , ((':2-4', ':2:3-4', ':2-4:5', ':2:3-4:5'), True)
+      , ((', line 2',), False), ((', line 2.3',), False)
+      ]
+    endings = ('', ' message', ': Error:', ': Warning:', "'", '"', ')', ',')
+    continuations = ('/Dep.curry', '\\Dep.curry', '.backup', 'x')
+    for positions, colon_end in rows:
+      for position in positions:
+        # One more component than this spelling permits, with no digit
+        # backtracking to a shorter position.
+        extra = ':6:7' if position in (':2', ':2-4', ':2:3-4') else ':6'
+        for ending in endings + continuations + (extra,):
+          recognized = ending in endings and (not ending.startswith(':') or colon_end)
+          with self.subTest(position=position, ending=ending):
+            first = self.slot('M', text='f=x\n', subdir='one')
+            reference = first.file_in + position + ending
+            with self.subTest(operation='scan'):
+              self.assertEqual(
+                  [reference[a:b] for a, b in cache.positioned_paths(reference)],
+                  [first.file_in] if recognized else [])
+            header = first.file_in + ':1:1 Error: duplicate\n'
+            report = header + reference + '\n'
+            error = curry.CompileError(report)
+            error.stderr = report
+            first.update_error(error)
+            second = self.slot('M', text='f=x\n', subdir='two')
+            expected = header.replace(first.file_in, second.file_in)
+            expected += (reference.replace(first.file_in, second.file_in)
+                if recognized else reference) + '\n'
+            with self.subTest(operation='rebind'):
+              self.assertEqual(second.error, expected)
+
   def test_issue429_notes_shorten_comma_positions(self):
     for position in (', line 2.1', ', line 2'):
       with self.subTest(position=position):
@@ -1541,6 +1577,8 @@ class TestCompile(cytest.TestCase):
         self.assertIn(', line ', reports[0])
         self.assertEqual(reports[1], reports[2])
 
+  @unittest.skipIf(config.frontend_version() == '2.0.0',
+      'front end 2.0.0 stops at the arity error before warning on the dependency')
   def test_issue429_shadowing_warning_beside_error(self):
     dependency = ('{-# OPTIONS_FRONTEND -Wname-shadowing #-}\n'
         'module Shadow429 where\nf x = let x = True in x\n')
@@ -1554,12 +1592,15 @@ class TestCompile(cytest.TestCase):
     self.assertIn('Shadowing symbol', reports[0])
     self.assertEqual(reports[1], reports[2])
 
+  @unittest.skipIf(config.frontend_version() == '2.0.0',
+      'front end 2.0.0 stops at the arity error before warning on the dependency')
   def test_issue429_position_like_dependency_directories(self):
     for suffix in (', line 23', ', line 23.45'):
       with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as root, cache_file():
         first = os.path.join(root, 'one', 'M.curry')
         depdir = first + suffix
-        dependency = ('module Shadow429 where\n'
+        dependency = ('{-# OPTIONS_FRONTEND -Wname-shadowing #-}\n'
+            'module Shadow429 where\n'
             'f x = let x = True in x\n')
         foreign = write(os.path.join(depdir, 'Shadow429.curry'), dependency)
         reports = []
