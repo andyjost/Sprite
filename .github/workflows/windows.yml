@@ -32,7 +32,7 @@ jobs:
   build:
     name: runtime (clang-cl)
     runs-on: windows-2025
-    timeout-minutes: ${{ inputs.tier == 'full' && 120 || 80 }}
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -175,9 +175,15 @@ jobs:
           python -c "import os; from pathlib import Path; from curry.backends.cxx import msvc; c, e = msvc.discover(); print('Selected compiler:', c); root = os.environ.get('VSINSTALLDIR') or msvc._lookup_cached()[1]; candidate = Path(root) / 'VC/Tools/Llvm/x64/bin/clang-cl.exe' if root else None; assert candidate is None or not candidate.is_file() or Path(c).resolve() == candidate.resolve(), (c, candidate); assert c and e.get('INCLUDE') and e.get('LIB'), (c, sorted(e))"
           python -m unittest -v unit_windows_aot unit_make.TestMake.test_sprite_make_so
       - name: Unit tier
-        # The fast tier took 1255 s to 2107 s on the same code in November
-        # 2026; allow 1.5 times the slowest recent run, rounded up to 55 minutes.
-        timeout-minutes: ${{ inputs.tier == 'full' && 90 || 55 }}
+        # The fast tier took 1764 s to 3096 s in the runs of 2026-12-08 that
+        # finished (210 to 215 files), and two runs of 216 files were cut at
+        # 3300 s with seven short files left; allow 1.5 times the slowest
+        # recent run, rounded up to the next quarter of an hour: 90 minutes.
+        # The tier grows with the unit files that have no manifest entry:
+        # such a file counts as fast unless it compiles a corpus of its own
+        # (#384).  The job's limit of 120 minutes leaves room for the steps
+        # before this one (about 11 minutes) and after it.
+        timeout-minutes: 90
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           UNIT_TIER: ${{ inputs.tier || 'fast' }}
