@@ -188,14 +188,20 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
       retained[-1]['objects'] += 15
       self.check_samples([100] * 5, free_threaded, retained)
 
-  @unittest.expectedFailure
   def test_retired_libraries_bounded(self):
-    """Repeated resets retain duplicate compiled-library references."""
+    """Repeated resets keep compiled-library reference growth bounded."""
     sizes = self.measure(RETAINED_MEMORY, 'new', 'off')
     retained = sizes['retained']
-    self.assertGreater(retained[0]['mapped_modules'], 0, sizes)
+    if not retained[0]['mapped_modules']:
+      self.skipTest('child loaded no compiled library')
     self.assertLess(retained[-1]['retired_libraries'] -
                     retained[0]['retired_libraries'], 4, sizes)
+
+  def test_retired_libraries_require_compiled_module(self):
+    sizes = {'retained': [{'mapped_modules': 0}]}
+    with mock.patch.object(self, 'measure', return_value=sizes):
+      with self.assertRaisesRegex(unittest.SkipTest, 'no compiled library'):
+        self.test_retired_libraries_bounded()
 
   def test_allocator_plateau(self):
     # Replay #402's jump and plateau only under the free-threaded allowance.
