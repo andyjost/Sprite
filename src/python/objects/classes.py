@@ -24,8 +24,10 @@ class _ConstructorMeta(type):
     return getattr(cls.symbol._info, name)
 
   def __call__(cls, *args):
-    # The term cache checks the owner; public metadata reads repeat that work.
-    term = Term.from_symbol(cls.symbol._info, cls.symbol._module)
+    # A stale owner must fail before the term cache's reentrant-entry check.
+    module = cls.symbol._module
+    check_module(module)
+    term = Term.from_symbol(cls.symbol._info, module)
     if args:
       term = term(*args)
     elif cls.symbol.arity:
