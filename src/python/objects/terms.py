@@ -228,6 +228,8 @@ class IteratorSource:
 class Term:
   '''A typed Curry expression held by Python.'''
   __match_args__ = ('symbol', 'args')
+  # Record fields can shadow public metadata. Internal readers use the
+  # dotted slot, which no Curry field can name, in the existing dictionary.
 
   @property
   def _signature(self):
@@ -257,7 +259,7 @@ class Term:
     self._interp = interp
     self._session = interp._session
     self._form = form
-    self.symbol = symbol
+    setattr(self, '.symbol', symbol)
     self._args = tuple(args)
     self._annotation = annotation
     self._operator_modules = operator_modules(form)
@@ -370,7 +372,8 @@ class Term:
     '''
     if getattr(child, '_typeexpr', None) is None or getattr(child, '_scheme', None) is None:
       return False
-    info = self.symbol._info
+    symbol = getattr(self, '.symbol')
+    info = symbol._info
     scheme = info._get_scheme()
     if info.info.tag < T_CTOR or info.info.arity != 1 or scheme is None or scheme.context:
       return False
@@ -397,7 +400,7 @@ class Term:
     self._defaulted = lambda typeexpr=self._typeexpr: unqualify(builder.show_type(typeexpr))
     self._reused_nodes = True
     builder.record_of(self._interp).put(self._node, self._scheme, self._typeexpr)
-    self.__doc__ = '%s :: %s' % (self.symbol.fullname, self.symbol.signature)
+    self.__doc__ = '%s :: %s' % (symbol.fullname, symbol.signature)
     return True
 
   free_vars = property(lambda self: dict(self._free_vars))
@@ -406,7 +409,7 @@ class Term:
   @entry
   def args(self):
     check_term(self)
-    if self.symbol is not None:
+    if getattr(self, '.symbol') is not None:
       return tuple(a if isinstance(a, Term) else Term(self._interp, a) for a in self._args)
     from .. import inspect
     if inspect.isa_cons(self._node):
@@ -423,7 +426,7 @@ class Term:
     result._iterator_sessions = getattr(self, '_iterator_sessions', ())
     result._node = node
     result._form = node
-    result.symbol = None
+    setattr(result, '.symbol', None)
     result._args = ()
     result._free_vars = {}
     result._annotation = None
@@ -439,7 +442,7 @@ class Term:
     with metadata._cache_lock:
       check_module(module)
       held = metadata._terms.get(name)
-      if held is None or held.symbol._info is not info:
+      if held is None or getattr(held, '.symbol')._info is not info:
         sym = metadata._symbols.get(name)
         if sym is None or sym._info is not info:
           sym = metadata._symbols[name] = Symbol(info, module)
@@ -452,7 +455,7 @@ class Term:
       with metadata._cache_lock:
         check_module(module)
         held = metadata._terms.get(name)
-        if held is None or held.symbol._info is not info:
+        if held is None or getattr(held, '.symbol')._info is not info:
           held = metadata._terms[name] = candidate
     # Native construction and copies can wait for the heap. Only cache
     # inspection/publication above holds the metadata lock.
@@ -469,25 +472,26 @@ class Term:
     check_live(self)
     if not args:
       raise TypeError('a call needs at least one argument; %s alone is the term %s' % (self, self))
+    symbol = getattr(self, '.symbol')
     values = []
     for index, arg in enumerate(args, len(self._args) + 1):
       try:
         values.append(_convert(self._interp, arg))
       except ConversionError as error:
-        if self.symbol is None:
+        if symbol is None:
           raise
         where = 'argument %d of %s :: %s' % (
-            index, self.symbol.fullname, self.symbol.signature)
+            index, symbol.fullname, symbol.signature)
         raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
-            where=where, symbol=self.symbol.fullname, value=arg) from None
+            where=where, symbol=symbol.fullname, value=arg) from None
     values = tuple(values)
-    if self.symbol is not None:
+    if symbol is not None:
       values = self._args + values
-      form = [self.symbol._info, *values]
+      form = [symbol._info, *values]
       try:
-        return Term(self._interp, form, self.symbol, values)
+        return Term(self._interp, form, symbol, values)
       except (ConversionError, MismatchError) as error:
-        pattern = r'argument (\d+) of ' + re.escape(self.symbol.fullname) + r' :: '
+        pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
         match = re.match(pattern, error.where or '')
         if match:
           index = int(match[1]) - 1
@@ -548,7 +552,8 @@ class Term:
     modules = [self._interp._prelude]
     for value in walk_forms((self, other)):
       if isinstance(value, Term):
-        held = ([value.symbol.module] if value.symbol is not None else [])
+        symbol = getattr(value, '.symbol')
+        held = ([symbol.module] if symbol is not None else [])
         held.extend(getattr(value, '_operator_modules', ()))
         for module in held:
           if module not in modules:
@@ -596,8 +601,14 @@ class Term:
     if name in ('successor', 'successors'):
       locking.check_entry()
       return getattr(self._node, name)
-    if self.symbol is not None:
-      return getattr(self.symbol._info, name)
+    try:
+      symbol = object.__getattribute__(self, '.symbol')
+    except AttributeError:
+      raise AttributeError(name) from None
+    if name == 'symbol':
+      return symbol
+    if symbol is not None:
+      return getattr(symbol._info, name)
     raise AttributeError(name)
 
 
@@ -623,7 +634,7 @@ class Data(Term):
       result = self._interp._eval(self._interp._prelude.compare(self, other)).one()
     except CurryTypeError:
       raise TypeError('ordering Data requires an Ord instance for its type') from None
-    return result.symbol.name in accepted
+    return getattr(result, '.symbol').name in accepted
 
   def __lt__(self, other): return self._compare(other, ('LT',))
   def __le__(self, other): return self._compare(other, ('LT', 'EQ'))
@@ -890,7 +901,7 @@ class Var(Term):
     self._session = interp._session
     self._form = self._marker
     self._args = ()
-    self.symbol = None
+    setattr(self, '.symbol', None)
     self._annotation = None
     self._free_vars = {} if name is None else {name: self}
     self._signature = 'Data a => a' if type is None else type
@@ -926,7 +937,7 @@ class Reference(Term):
     self.name = name
     self._form = self
     self._node = None
-    self.symbol = None
+    setattr(self, '.symbol', None)
     self._args = ()
     self._annotation = None
     self._free_vars = {}
@@ -946,7 +957,7 @@ def walk_forms(root):
         continue
       seen.add(id(value))
       if hasattr(value, '_text'):
-        stack.extend(reversed(list(value.free_vars.values())))
+        stack.extend(reversed(list(value._free_vars.values())))
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
@@ -988,13 +999,14 @@ def check_module(module, seen=None):
 
 
 def check_term(value, modules=None):
+  symbol = getattr(value, '.symbol')
   if value._session is not value._interp._session:
-    name = value.symbol._module.__name__ if value.symbol is not None else None
+    name = symbol._module.__name__ if symbol is not None else None
     rebuild = 'build it again' if name is None else 'build it again from %s' % name
     raise StaleError('the term%s was built before curry.reset(); %s'
         % ('' if name is None else ' of module %s' % name, rebuild))
-  if value.symbol is not None:
-    check_module(value.symbol._module, modules)
+  if symbol is not None:
+    check_module(symbol._module, modules)
   for module in getattr(value, '_operator_modules', ()):
     check_module(module, modules)
 
@@ -1023,8 +1035,9 @@ def operator_modules(root):
   for value in walk_forms(root):
     if isinstance(value, Term):
       modules = list(getattr(value, '_operator_modules', ()))
-      if value.symbol is not None:
-        modules.append(value.symbol.module)
+      symbol = getattr(value, '.symbol')
+      if symbol is not None:
+        modules.append(symbol.module)
     elif isinstance(value, CurryNodeInfo) and value.module is not None:
       modules = [value.module]
     else:

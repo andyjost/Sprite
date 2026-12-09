@@ -35,7 +35,7 @@ def _walk(root):
         continue
       seen.add(id(value))
       if hasattr(value, '_text'):
-        stack.extend(reversed(list(value.free_vars.values())))
+        stack.extend(reversed(list(value._free_vars.values())))
       else:
         stack.append(value._form)
     elif isinstance(value, LetForm):
@@ -53,8 +53,8 @@ def _is_reducible(value):
     return False
   if hasattr(value, '_text'):
     return True
-  if value.symbol is not None:
-    return value.symbol.kind == 'function'
+  if getattr(value, '.symbol') is not None:
+    return getattr(value, '.symbol').kind == 'function'
   form = value._form
   # Applications of function results have an apply head and no symbol.
   return (isinstance(form, list) and not isinstance(form, ValueList)
@@ -191,7 +191,7 @@ def _format(value):
   if isinstance(value, Term):
     if hasattr(value, '_text'):
       return value._text, APP
-    if isinstance(value, Data) and value.symbol.name == ':':
+    if isinstance(value, Data) and getattr(value, '.symbol').name == ':':
       # A converted open list uses PAKCS's value syntax. Cons is built in;
       # its fixity need not be declared in the Prelude interface.
       fixity = 'infixr', 5

@@ -4,7 +4,8 @@ Which files run.
 Patterns select by file name, as the drivers always did (shell-style, through
 fnmatch).  --fast keeps the files whose manifest duration is below a
 threshold, with the files that have no entry, minus the files that compile
-a corpus of their own (compiles_corpus).  --changed maps the paths that
+a corpus of their own (compiles_corpus).  --windows-unit adds the required
+Windows files to that tier.  --changed maps the paths that
 changed since a revision to test files through RULES.  The selection always
 prints why a file is in it when the user asked for --changed or --list.
 '''
@@ -15,9 +16,71 @@ from . import prepare
 
 __all__ = [
     'EXCLUSIVE', 'IGNORED', 'NAMED', 'POOL', 'POOL_CHECKS', 'RULES', 'Selected'
+  , 'WINDOWS_UNIT_REQUIRED'
   , 'changed_paths', 'compiles_corpus', 'fast_tier', 'files_naming'
   , 'match_patterns', 'pool_importers', 'select_changed', 'test_files'
   ]
+
+# Keep these files in the Windows unit tier even above the fast threshold.
+# Seeded by the files leaving --fast in the #384 calibration.  A later
+# calibration adds a departing file here when it tests behaviour that
+# differs on Windows; see tests/README.  Platform skip marks still apply.
+WINDOWS_UNIT_REQUIRED = (
+    'unit_benchmarks_record.py',
+    'unit_ci_apt_limit.py',
+    'unit_community_compile.py',
+    'unit_cpm_index.py',
+    'unit_cpm_launchers.py',
+    'unit_cpm_primitives.py',
+    'unit_cursor_failure.py',
+    'unit_cytest_limits.py',
+    'unit_encapsulation_probes.py',
+    'unit_first_mapping.py',
+    'unit_heap_edges.py',
+    'unit_image.py',
+    'unit_issue184.py',
+    'unit_issue215.py',
+    'unit_issue252.py',
+    'unit_issue266.py',
+    'unit_issue298.py',
+    'unit_issue308.py',
+    'unit_issue329.py',
+    'unit_issue331.py',
+    'unit_issue332.py',
+    'unit_issue333.py',
+    'unit_issue336.py',
+    'unit_issue337.py',
+    'unit_issue340.py',
+    'unit_issue343.py',
+    'unit_issue357.py',
+    'unit_issue364.py',
+    'unit_issue366.py',
+    'unit_issue367.py',
+    'unit_issue368.py',
+    'unit_issue372.py',
+    'unit_issue379.py',
+    'unit_issue385.py',
+    'unit_issue387.py',
+    'unit_issue388.py',
+    'unit_issue404.py',
+    'unit_jit_cache.py',
+    'unit_modules_review.py',
+    'unit_one_object.py',
+    'unit_optimize_perfcomp.py',
+    'unit_primitives.py',
+    'unit_primitives_io.py',
+    'unit_primitives_unsafe.py',
+    'unit_process_fork.py',
+    'unit_readshowterm.py',
+    'unit_reentrancy.py',
+    'unit_repl.py',
+    'unit_repl_reload.py',
+    'unit_reserved_modules.py',
+    'unit_search.py',
+    'unit_search_library.py',
+    'unit_stale_reads.py',
+    'unit_windows_aot.py',
+)
 
 # Files that must run alone: nothing else runs while one of them runs.
 EXCLUSIVE = {
