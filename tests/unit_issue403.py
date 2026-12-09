@@ -54,31 +54,63 @@ class TestRecordMetadata(cytest.TestCase):
     self.assertEqual(value.__match_args__, ('payload',))
     self.assertEqual(value.__module__, module.__name__)
 
+  def test_class_symbol_reflection(self):
+    import inspect
+    module = curry.compile('data T = A Int\ndata U = B Int\n',
+                           name='Reflection403')
+    for constructor in (module.A, module.B):
+      symbol = curry.info(module).symbols[constructor.__name__]
+      for label, read in (
+          ('direct', lambda: constructor.symbol),
+          ('vars', lambda: vars(constructor)['symbol']),
+          ('static', lambda: inspect.getattr_static(constructor, 'symbol'))):
+        with self.subTest(constructor=constructor.__name__, lookup=label):
+          self.assertIs(read(), symbol)
+
   def test_symbol_assignment(self):
     from curry import inspect
-    module = curry.compile('data T = A Int | B Int\n'
+    module = curry.compile('data T = A Int\ndata U = B Int\n'
                            'f :: T -> T\nf x = x\n', name='WriteValue403')
     value = module.A(7)
     value.symbol = module.B.symbol
     self.assertIs(value.symbol, module.B.symbol)
-    self.assertIs(inspect.geticurry(value), inspect.geticurry(module.B))
-    # Assignment changes metadata, not the already constructed graph.
+    self.assertIs(inspect.geticurry(value), inspect.geticurry(module.A))
     self.assertEqual(curry.show(value), 'A 7')
     self.assertEqual(curry.typeof(value), 'T')
+    self.assertEqual(curry.typeof(module.B(7)), 'U')
+    self.assertIs(curry.term(value), value)
     self.assertEqual(curry.show(module.f(value)), 'f (A 7)')
     self.assertEqual(curry.show(curry.eval(module.f(value)).one()), 'A 7')
-    self.assertNotIn('symbol', vars(value))
+    del value.symbol
+    self.assertIs(value.symbol, module.A.symbol)
+    curry.reset()
+    current = curry.compile('data U = B Int\n', name='CurrentWrite403')
+    value.symbol = current.B.symbol
+    for read in (curry.show, curry.typeof, curry.term):
+      with self.subTest(stale=read.__name__):
+        with self.assertRaises(curry.StaleError):
+          read(value)
+
+  def test_symbol_deletion(self):
+    module = curry.compile('data T = A Int\ndata U = B Int\n',
+                           name='DeleteValue403')
+    value = module.A(7)
+    value.symbol = module.B.symbol
+    del value.symbol
+    self.assertIs(value.symbol, module.A.symbol)
 
   def test_symbol_field_assignment(self):
+    from curry import inspect
     module = curry.compile('data R = R { symbol :: Int }\n',
                            name='WriteRecord403')
     value = module.R(7)
-    value.symbol = 19
+    with self.assertRaises(AttributeError):
+      value.symbol = 19
     self.assertEqual(value.symbol, 7)
-    self.assertEqual(getattr(value, '.symbol'), 19)
-    value.symbol = module.R.symbol
-    self.assertEqual(value.symbol, 7)
+    self.assertIs(getattr(value, '.symbol'), module.R.symbol)
+    self.assertIs(inspect.geticurry(value), inspect.geticurry(module.R))
     self.assertEqual(curry.show(value), 'R 7')
+    self.assertEqual(curry.typeof(value), 'R')
     self.assertNotIn('symbol', vars(value))
 
   def test_attribute_miss_does_not_read_dictionary(self):
