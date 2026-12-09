@@ -172,10 +172,7 @@ def build_classes(interp, module):
       # Keep it now so hashing never reads a stale symbol after reset.
       attrs['.comparison_key'] = _unapplied_key(symbol._info.info)
       for index, name in enumerate(names):
-        field = property(lambda self, index=index: self.args[index])
-        if name == 'symbol':
-          # Value conversion writes the term metadata before its fields.
-          field = field.setter(lambda self, value: self.__dict__.__setitem__('symbol', value))
+        field = property(lambda self, index=index: self._value_args[index])
         if name in attrs:
           # Only a colliding field needs a descriptor for class reads.
           # Ordinary class metadata keeps Python's direct attribute lookup.

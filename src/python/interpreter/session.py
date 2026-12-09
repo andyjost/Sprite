@@ -172,7 +172,7 @@ def save(interp, module, path, *, main=None, program_arguments=False):
   goal = main
   if isinstance(main, Term):
     check_live(main)
-    goal = main.symbol.name
+    goal = getattr(main, '.symbol').name
   scheme = None
   if main is not None:
     from .loadsave import goal_scheme_text
