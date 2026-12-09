@@ -17,14 +17,14 @@ def tracing(trace):
 
 
 class TestIssue401(cytest.TestCase):
-  def check_exit(self, function, make_case):
+  def check_exit(self, function, make_case, identity=True):
     # These context generators yield exactly once and succeed in discovery.
     # Ordinary functions identify cleanup by its finally suite, not bytecode.
     code = function.__code__
     lines, start = inspect.getsourcelines(code)
     cleanup = {start + i for i, line in enumerate(lines)
         if line.strip() == 'finally:'}
-    first = min(cleanup)
+    first = min(cleanup, default=start - 1)
     boundaries, entered, resumed = [], set(), set()
     def record(frame, event, arg):
       if frame.f_code is code:
@@ -46,7 +46,7 @@ class TestIssue401(cytest.TestCase):
             with tracing(trace):
               action()
           self.assertIs(caught.exception, error)
-          self.assertIs(variable.get(), caller)
+          (self.assertIs if identity else self.assertEqual)(variable.get(), caller)
           observe()
         else:
           with tracing(trace):

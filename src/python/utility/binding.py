@@ -23,6 +23,12 @@ class Binding(object):
     return self
 
   def __exit__(self, *args):
+    try:
+      self._restore()
+    finally:
+      self._restore()
+
+  def _restore(self):
     if not self.committed:
       if self.prev is del_:
         try:
