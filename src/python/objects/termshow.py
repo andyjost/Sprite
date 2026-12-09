@@ -240,28 +240,40 @@ def show(term, context=None):
     lets, defining = ctx.lets, ctx.defining
     ctx.lets, ctx.defining = {}, set()
   token = _CONTEXT.set(ctx)
+  restored = False
   try:
-    shared = _shared_reducible(term)
-    if shared:
-      used, i = _used_names(term), 1
-      for value in shared:
-        while 'x%d' % i in used:
+    try:
+      shared = _shared_reducible(term)
+      if shared:
+        used, i = _used_names(term), 1
+        for value in shared:
+          while 'x%d' % i in used:
+            i += 1
+          ctx.lets[id(value)] = 'x%d' % i
           i += 1
-        ctx.lets[id(value)] = 'x%d' % i
-        i += 1
-    text, kind = format_(term)
-    if shared:
-      declarations = []
-      for value in shared:
-        ctx.defining.add(id(value))
-        declarations.append('%s = %s' % (ctx.lets[id(value)], format_(value)[0]))
-        ctx.defining.remove(id(value))
-      return 'let %s in %s' % ('; '.join(declarations), text)
-    return '(%s)' % text if kind == NEG else text
+      text, kind = format_(term)
+      if shared:
+        declarations = []
+        for value in shared:
+          ctx.defining.add(id(value))
+          declarations.append('%s = %s' % (ctx.lets[id(value)], format_(value)[0]))
+          ctx.defining.remove(id(value))
+        return 'let %s in %s' % ('; '.join(declarations), text)
+      return '(%s)' % text if kind == NEG else text
+    finally:
+      _CONTEXT.reset(token)
+      if context is not None:
+        ctx.lets, ctx.defining = lets, defining
+      restored = True
   finally:
-    _CONTEXT.reset(token)
-    if context is not None:
-      ctx.lets, ctx.defining = lets, defining
+    # No cleanup object, lock or exception allocation on the normal path.
+    if not restored:
+      try:
+        _CONTEXT.reset(token)
+      except RuntimeError: # This token was already reset.
+        pass
+      if context is not None:
+        ctx.lets, ctx.defining = lets, defining
 
 
 def alpha(n):

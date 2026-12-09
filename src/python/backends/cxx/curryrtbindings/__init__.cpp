@@ -8,9 +8,14 @@
 #include <csignal>
 #include <exception>
 #include <system_error>
+#include <chrono>
+#include <thread>
 #ifndef _WIN32
 #include <pthread.h>
 #include <sys/wait.h>
+#include <unistd.h>
+#else
+#include <io.h>
 #endif
 
 namespace curryrt { namespace python
@@ -202,6 +207,7 @@ namespace
   {
     pybind11::object mutex;
     pybind11::function acquire_mutex, release_mutex;
+    pybind11::tuple nonblocking_args;
     std::atomic<unsigned long> owner{0};
     size_t count = 0;
     int acquire_signal = 0, release_signal = 0;
@@ -211,6 +217,7 @@ namespace
       mutex = thread.attr(recurse ? "RLock" : "allocate_lock")();
       acquire_mutex = mutex.attr("acquire");
       release_mutex = mutex.attr("release");
+      nonblocking_args = pybind11::make_tuple(false);
     }
     bool acquire(bool blocking, double timeout)
     {
@@ -237,19 +244,44 @@ namespace
       catch(...) { release(); throw; }
       return true;
     }
-    void release()
+    // Cleanup already owns a product mutex. A blocking Python lock acquire
+    // can dispatch signals on EINTR, so poll its nonblocking C entry instead.
+    void acquire_deferred()
+    {
+      for(;;)
+      {
+        PyObject * result = PyObject_Call(acquire_mutex.ptr(), nonblocking_args.ptr(), nullptr);
+        if(!result) throw pybind11::error_already_set();
+        bool acquired = result == Py_True;
+        Py_DECREF(result); // Exact immortal bool, never a finalizer.
+        if(acquired) break;
+        pybind11::gil_scoped_release unlocked;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      ++lock_depth;
+      owner.store(PyThread_get_thread_ident());
+      ++count;
+      if(acquire_signal)
+      { int sig = acquire_signal; acquire_signal = 0; std::raise(sig); }
+    }
+    void release(bool dispatch = true)
     {
       if(owner.load() != PyThread_get_thread_ident())
         throw std::runtime_error("cannot release un-acquired lock");
       // Clear before unlocking so a free-threaded successor cannot race this
       // record update. The retained C builtin runs no Python bytecode here.
       if(!--count) owner.store(0);
-      try { release_mutex(); }
+      try
+      {
+        PyObject * result = PyObject_CallNoArgs(release_mutex.ptr());
+        if(!result) throw pybind11::error_already_set();
+        Py_DECREF(result); // The retained _thread builtin returns None.
+      }
       catch(...) { owner.store(PyThread_get_thread_ident()); ++count; throw; }
       if(release_signal)
       { int sig = release_signal; release_signal = 0; std::raise(sig); }
       leave_lock();
-      if(PyErr_CheckSignals() < 0) throw pybind11::error_already_set();
+      if(dispatch && PyErr_CheckSignals() < 0) throw pybind11::error_already_set();
     }
   };
   HostLock & lock_state(pybind11::object self)
@@ -257,6 +289,168 @@ namespace
     return self.attr("_native_state").cast<HostLock &>();
   }
   struct Holding {};
+
+  // The registry serializes this cell. Unlike a Python integer, decrementing
+  // it needs no allocation, even when hundreds of users share the product.
+  struct ProductUsers
+  {
+    size_t value = 0;
+    void increment()
+    {
+      if(value == SIZE_MAX) throw std::overflow_error("too many product lock users");
+      ++value;
+    }
+  };
+
+  // Retain both the native state and the exact _thread release entry point.
+  // Calling that METH_NOARGS implementation directly avoids the fallible
+  // recursion guard in Python's generic call dispatcher. Its owned-lock path
+  // only unlocks and returns None; it cannot allocate or dispatch Python.
+  struct ProductRelease
+  {
+    pybind11::object retained;
+    HostLock & state;
+    PyCFunction release;
+    PyObject * receiver;
+    explicit ProductRelease(pybind11::object lock)
+      : retained(lock.attr("_native_state")), state(retained.cast<HostLock &>())
+    {
+      PyObject * method = state.release_mutex.ptr();
+      if(!PyCFunction_Check(method) || PyCFunction_GET_FLAGS(method) != METH_NOARGS)
+        throw pybind11::type_error("product lock release must be a native no-argument method");
+      release = PyCFunction_GET_FUNCTION(method);
+      receiver = PyCFunction_GET_SELF(method);
+    }
+    void validate() const
+    {
+      if(state.owner.load() != PyThread_get_thread_ident() || !state.count)
+        throw std::runtime_error("cannot release un-acquired lock");
+    }
+    void operator()() const noexcept
+    {
+      if(!--state.count) state.owner.store(0);
+      PyObject * result = release(receiver, nullptr);
+      // Ownership was checked before the mark; no intervening Python can
+      // release this lock. The retained _thread method always returns None.
+      assert(result == Py_None);
+      Py_DECREF(result);
+      if(state.release_signal)
+      { int sig = state.release_signal; state.release_signal = 0; std::raise(sig); }
+      --lock_depth; // Draining logs belongs after the last release.
+    }
+  };
+
+  // Product ownership must be retired without Python bytecode between the
+  // individual stores. Two enclosing finally clauses may call this ticket;
+  // the second call also covers a failure before the first call commits.
+  struct ProductLockExit
+  {
+    long long pid;
+    pybind11::object path, mutex, registry, locks, descriptors, held, descriptor;
+    ProductRelease release_mutex, release_registry;
+    pybind11::object entry;
+    ProductUsers * users;
+    int fd = -1;
+    int close_error = 0, close_signal = 0;
+    int fail_once = 0;
+    bool done = false;
+    ProductLockExit(long long pid, pybind11::object path,
+        pybind11::object mutex, pybind11::object registry,
+        pybind11::object locks, pybind11::object descriptors)
+      : pid(pid), path(path), mutex(mutex), registry(registry),
+        locks(locks), descriptors(descriptors),
+        release_mutex(mutex), release_registry(registry)
+    {
+      if(!PyUnicode_CheckExact(path.ptr()) || !PyDict_CheckExact(locks.ptr()) ||
+          !PySet_CheckExact(descriptors.ptr()))
+        throw pybind11::type_error("invalid product lock containers");
+      // Cache the exact string hash and retain the entry before any cleanup.
+      // The registry keeps one stable entry/cell while its users are nonzero.
+      PyObject * value = PyDict_GetItemWithError(locks.ptr(), path.ptr());
+      if(!value) throw pybind11::value_error("missing product lock entry");
+      entry = pybind11::reinterpret_borrow<pybind11::object>(value);
+      if(!PyList_CheckExact(value) || PyList_GET_SIZE(value) != 2 ||
+          PyList_GET_ITEM(value, 0) != mutex.ptr())
+        throw pybind11::type_error("invalid product lock entry");
+      users = pybind11::cast<ProductUsers *>(
+          pybind11::handle(PyList_GET_ITEM(value, 1)));
+    }
+    void file(pybind11::object value, pybind11::object entries)
+    {
+      if(!PyLong_CheckExact(value.ptr()) || !PyDict_CheckExact(entries.ptr()))
+        throw pybind11::type_error("invalid product lock descriptor");
+      int number = value.cast<int>();
+      descriptor = value;
+      held = entries;
+      fd = number;
+    }
+    void fault(int operation)
+    {
+      if(fail_once == operation)
+      { fail_once = 0; throw std::bad_alloc(); }
+    }
+    void operator()()
+    {
+      namespace py = pybind11;
+      if(done || pid != curryrt::platform::process_id()) return;
+      int close_result = 0, close_errno = 0;
+      // Faults formerly injected at the allocating lookup/integer operations
+      // now exercise retry before commitment. The operands are all retained;
+      // there is no corresponding allocating operation after the mark.
+      fault(1);
+      release_mutex.validate();
+      fault(2);
+      fault(3);
+      fault(4);
+      release_registry.state.acquire_deferred();
+      // From this mark to the last release: exact, retained objects and native
+      // values only. No Python call dispatcher, exception conversion or drain.
+      done = true;
+      if(fd >= 0)
+      {
+        // Invariant: these module-private dictionaries are never handed out and never watched.
+        // A failing dict watcher could allocate and run Python during deletion.
+        if(PyDict_Contains(held.ptr(), path.ptr()) == 1)
+          PyDict_DelItem(held.ptr(), path.ptr());
+        PySet_Discard(descriptors.ptr(), descriptor.ptr());
+        // Close once, including EINTR, as os.close does. Retrying could close
+        // a reused fd. Save errno without Python error/signal processing.
+        // Use the existing thread state, avoiding pybind's internals lookup.
+        PyThreadState * thread = PyEval_SaveThread();
+#ifdef _WIN32
+        close_result = ::_close(fd);
+#else
+        close_result = ::close(fd);
+#endif
+        close_errno = errno;
+        PyEval_RestoreThread(thread);
+        if(close_error)
+        {
+          close_result = -1;
+          close_errno = close_error;
+          if(close_signal) std::raise(close_signal);
+        }
+      }
+      // Invariant: these module-private dictionaries are never handed out and never watched.
+      // A failing dict watcher could allocate and run Python during deletion.
+      if(!--users->value)
+        PyDict_DelItem(locks.ptr(), path.ptr());
+      release_mutex();
+      release_registry();
+      // Every fallible operation is now beyond both releases, including log
+      // delivery and construction of an error for the native close result.
+      if(!lock_depth && logs_pending)
+        py::reinterpret_borrow<py::function>(drain_logs)();
+      if(close_result < 0)
+      {
+        fault(5);
+        errno = close_errno;
+        PyErr_SetFromErrno(PyExc_OSError);
+        throw py::error_already_set();
+      }
+      if(PyErr_CheckSignals() < 0) throw py::error_already_set();
+    }
+  };
 
   void register_host_locks(pybind11::module_ mod)
   {
@@ -266,6 +460,22 @@ namespace
     drain_logs = drain.release().ptr();
     py::class_<HostLock>(mod, "_HostLock")
       .def(py::init<bool>());
+    py::class_<ProductUsers>(mod, "_ProductUsers")
+      .def(py::init<>())
+      .def("increment", &ProductUsers::increment)
+      .def_readonly("value", &ProductUsers::value);
+    py::class_<ProductLockExit>(mod, "_ProductLockExit")
+      .def(py::init([](
+          long long pid, py::object path, py::object mutex,
+          py::object registry, py::object locks, py::object descriptors)
+        { return new ProductLockExit(pid, path, mutex, registry,
+                                     locks, descriptors); }))
+      .def("file", &ProductLockExit::file)
+      .def("_fail_once", [](ProductLockExit & self, int operation)
+        { self.fail_once = operation; })
+      .def("_close_result", [](ProductLockExit & self, int error, int sig)
+        { self.close_error = error; self.close_signal = sig; })
+      .def("__call__", &ProductLockExit::operator());
     py::class_<Holding>(mod, "_Holding")
       .def(py::init<>())
       .def("__enter__", [](Holding &)

@@ -362,12 +362,21 @@ def with_completion_checks(function):
       return function(*args, **kwds)
     scope = _CompletionScope()
     token = _load_completions.set(scope)
+    # Both exits finish the scope; resetting a consumed token is harmless.
     try:
-      return function(*args, **kwds)
+      try:
+        return function(*args, **kwds)
+      finally:
+        scope.active = False
+        scope.checks.clear()
+        _load_completions.reset(token)
     finally:
       scope.active = False
       scope.checks.clear()
-      _load_completions.reset(token)
+      try:
+        _load_completions.reset(token)
+      except RuntimeError: # This token was already reset.
+        pass
   return wrapped
 
 

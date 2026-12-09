@@ -223,10 +223,19 @@ def diagnostic_mapping(filename, mapper):
 @contextmanager
 def effective_imports():
   token = _effective_imports.set(True)
+  # This pattern in #346's four exits and #401's five exits guarantees
+  # restoration after one interrupt during an exit; a second interrupt during
+  # the retry can leave the temporary value selected or fields unrestored.
   try:
-    yield
+    try:
+      yield
+    finally:
+      _effective_imports.reset(token)
   finally:
-    _effective_imports.reset(token)
+    try:
+      _effective_imports.reset(token)
+    except RuntimeError: # This token was already reset.
+      pass
 
 
 def searchdirs(file_in, currypath):
