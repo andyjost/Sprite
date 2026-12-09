@@ -492,9 +492,14 @@ def is_program_error(stderr):
       return True
   return False
 
+# Curry.Base.Message.ppAs uses Span.ppCompactSpan/ppCompactPositions;
+# Position.ppCompactLine omits a zero column. Body references use
+# Position.ppPosition/ppLine: ", line L.C", also omitting a zero column.
+_SOURCE_POSITION = r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|, line \d+(?:\.\d+)?)'
+
 def positioned_paths(text):
   '''
-  Yields (start, end) offsets of paths ending at .curry[:line:column].
+  Yields (start, end) offsets of .curry paths followed by a source position.
 
   At replay, choose the longest candidate naming an existing file. Candidates
   start at the beginning of a delimiter-bounded segment or after whitespace;
@@ -532,12 +537,13 @@ def positioned_paths(text):
 
 def _positioned_segments(text):
   """Shared lexical rule: segment start or after whitespace, ending at .curry
-  before an optional closing quote and :line:column. Quotes, CR/LF and
+  before a source position (or a closing quote and :line:column). Quotes, CR/LF and
   <>:;,() delimit segments, except a drive colon. No filesystem is consulted.
   """
   # One scan finds position ends, whitespace and delimiters. In particular,
   # a position-free line is never retried from each successive character.
-  tokens = re.compile(r"""\.curry(?=['"]?:\d+:\d+)|[\s'"<>:;,()]""")
+  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+|""" + _SOURCE_POSITION
+      + r""")|[\s'"<>:;,()]""")
   begin = 0
   starts = [0]
   for token in tokens.finditer(text):
@@ -712,7 +718,7 @@ class Curry2ICurryCache(object):
             Curry2ICurryCache.stats['miss'] += 1
           return
         path = r'[\\/]'.join(re.escape(part) for part in source.replace('\\', '/').split('/'))
-        error = re.sub(r'(?<![\w./\\])' + path + r'(?=:\d+:\d+)',
+        error = re.sub(r'(?<![\w./\\])' + path + r'(?=' + _SOURCE_POSITION + ')',
             lambda match: filesys.absolute_path(file_in), error)
         if self.anonymous and name != self.modulename:
           error = rename_in_message(error, name, self.modulename)
