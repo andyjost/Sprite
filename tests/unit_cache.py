@@ -475,7 +475,7 @@ class TestSlot(cytest.TestCase):
         ['data/Dependency.curry', 'Other/Second.curry'] * 2)
 
   def test_compile_notes_shorten_spaced_positioned_paths(self):
-    for separator in ('/', '\\'):
+    for separator in (('/', '\\') if os.name == 'nt' else ('/',)):
       with self.subTest(separator=separator):
         path = os.path.join(self.tmpdir, 'Other', 'Interactive_3 data',
             'Dependency.curry').replace(os.sep, separator)
@@ -485,6 +485,76 @@ class TestSlot(cytest.TestCase):
           error = curry.CompileError(report)
           self.assertEqual(error.__notes__,
               ['    defined at ' + quote + 'Dependency.curry' + quote + ':4:1'])
+
+  def test_program_error_requires_diagnostic_header(self):
+    for text in [
+        'Internal error: while processing M.curry:1:1 Error: temporary resource failure',
+        'M.curry:1:1 Warning: example M.curry:2:3 Error: quoted',
+        'see "M.curry:1:1 Error: example"',
+        'see (M.curry:1:1 Error: example)',
+        'see https://example.org/M.curry:1:1 Error: example']:
+      with self.subTest(text=text):
+        self.assertFalse(cache.is_program_error(text))
+        slot = self.slot('M', text='f = 1\n-- ' + text)
+        error = curry.CompileError(text)
+        error.stderr = text
+        slot.update_error(error)
+        self.assertEqual(rows(self.cachefile), [])
+
+  def test_compile_notes_keep_prose_between_paths(self):
+    # A positioned reference outside a known directory must stay intact.
+    with mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
+      for body, expected in [
+          ('    /tmp/log refers to /outside/Dep.curry:4:1',
+           '    log refers to /outside/Dep.curry:4:1'),
+          ('    /tmp/log refers to /tmp/Dep.curry:4:1',
+           '    log refers to Dep.curry:4:1'),
+          ('    /tmp/One.curry:2:3 and /tmp/Two.curry:4:1',
+           '    One.curry:2:3 and Two.curry:4:1'),
+          ('    /tmp/Other/Interactive_3 data/Dependency.curry:4:1',
+           '    Dependency.curry:4:1')]:
+        with self.subTest(body=body):
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, [expected])
+
+  def test_compile_notes_keep_non_native_prefix(self):
+    if os.name == 'nt':
+      self.skipTest('POSIX separator spelling')
+    with mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
+      for body in [r'    see \tmp\file.txt', r'    see \tmp\Dep.curry:4:1']:
+        with self.subTest(body=body):
+          error = curry.CompileError('M.curry:1:1 Error: dependency\n' + body)
+          self.assertEqual(error.__notes__, [body])
+
+  def test_tab_only_path_keeps_legacy_diagnostic_behavior(self):
+    path = '/tmp/Other/My\tdata/Dependency.curry'
+    with self.subTest(consumer='recognition'):
+      self.assertFalse(cache.is_program_error(path + ':4:1 Error: dependency'))
+    with self.subTest(consumer='notes'), \
+        mock.patch.object(tempfile, 'gettempdir', return_value='/tmp'):
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n    ' + path + ':4:1')
+      self.assertEqual(error.__notes__, ['    My\tdata/Dependency.curry:4:1'])
+
+  def test_positioned_path_budget_exhausted_before_existing_path(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    path = 'Other/Interactive_3 data/Dependency.curry'
+    write(path, '-- dependency\n')
+    line = 'word ' * 63 + 'A.curry:1:1 then ' + path + ':4:1'
+    with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
+      spans = list(cache.positioned_paths(line))
+    self.assertEqual(probe.call_count, 64)
+    self.assertEqual([line[a:b] for a, b in spans],
+        ['A.curry', 'data/Dependency.curry'])
+    self.assertEqual(cache.rename_in_message(line, 'Interactive_3', 'Interactive_4'),
+        line.replace('Interactive_3 data', 'Interactive_4 data'))
+
+  def test_positioned_path_budget_unsaturated(self):
+    line = 'at Missing/One.curry:1:1 and Missing/Two.curry:2:3'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      spans = list(cache.positioned_paths(line))
+    self.assertEqual(probe.call_count, 5)
+    self.assertEqual([line[a:b] for a, b in spans],
+        ['Missing/One.curry', 'Missing/Two.curry'])
 
   def test_spaced_only_error_is_cached(self):
     stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'

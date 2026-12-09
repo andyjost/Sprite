@@ -461,7 +461,10 @@ _IPROG_NAME = re.compile(r'\A\s*\(IProg\s+"([^"]*)"')
 # "M.curry:2:8-2:10 Error:".  Only such an error is cached: a failure of the
 # environment (a missing tool, an unwritable directory) has no position and
 # runs again next time.
-_PROGRAM_ERROR = re.compile(r"""['"]?:\d+:\d+(?:-\d+:\d+)? Error:""")
+_PROGRAM_ERROR = re.compile(
+    r'^\s*\S+\.curry:\d+:\d+(?:-\d+:\d+)? Error:', re.MULTILINE
+  )
+_POSITION_ERROR = re.compile(r':\d+:\d+(?:-\d+:\d+)? Error:')
 
 # A missing import has a position, but it is not cached either: whether a
 # module exists is a property of the Curry path, and the key sees the path
@@ -474,10 +477,19 @@ def is_program_error(stderr):
   Tells whether the standard error of the front end reports an error of the
   program: an error at a source position, other than a missing import.
   '''
-  return stderr is not None \
-     and any(_PROGRAM_ERROR.match(stderr, end)
-             for _, end, _ in _positioned_segments(stderr)) \
-     and _MISSING_MODULE.search(stderr) is None
+  if stderr is None or _MISSING_MODULE.search(stderr) is not None:
+    return False
+  if _PROGRAM_ERROR.search(stderr) is not None:
+    return True
+  for begin, end, _ in _positioned_segments(stderr):
+    # Extend only a header's path, never a reference inside diagnostic prose.
+    # Keep the old pattern above verbatim, including its unusual path spellings.
+    line = stderr.rfind('\n', 0, begin) + 1
+    if (not stderr[line:begin].strip()
+        and _POSITION_ERROR.match(stderr, end)
+        and ' ' in stderr[begin:end].strip()):
+      return True
+  return False
 
 def positioned_paths(text):
   '''
