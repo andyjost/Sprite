@@ -43,13 +43,27 @@ def _diagnostic_blocks(report):
   for directory in (config.installed_path(), tempfile.gettempdir(), os.getcwd()):
     for spelling in (str(directory), os.path.realpath(directory)):
       directories.add(spelling.rstrip('/\\'))
-      if os.name == 'nt':
-        directories.add(spelling.replace('\\', '/').rstrip('/'))
-        directories.add(spelling.replace('/', '\\').rstrip('\\'))
+      # Diagnostics may use either separator on any platform.
+      directories.add(spelling.replace('\\', '/').rstrip('/'))
+      directories.add(spelling.replace('/', '\\').rstrip('\\'))
   prefixes = '|'.join(re.escape(path) for path in sorted(directories, key=len, reverse=True) if path)
   paths = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\][^\s'\"<>:;,()]+")
   def message_text(text):
-    return paths.sub(lambda match: ntpath.basename(match[0]), text)
+    from .cache import _positioned_segments
+    # Notes may outlive the source file. Use the shared lexical candidates,
+    # selecting a known directory prefix instead of probing the filesystem.
+    prefix = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\]")
+    parts = []
+    previous = 0
+    for begin, end, starts in _positioned_segments(text):
+      for start in starts:
+        if prefix.match(text, start):
+          parts.extend((paths.sub(lambda m: ntpath.basename(m[0]),
+              text[previous:start]), ntpath.basename(text[start:end])))
+          previous = end
+          break
+    parts.append(paths.sub(lambda m: ntpath.basename(m[0]), text[previous:]))
+    return ''.join(parts)
   for index, match in enumerate(matches):
     if 'Error:' not in match[4]:
       continue

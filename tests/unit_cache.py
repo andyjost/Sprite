@@ -453,6 +453,51 @@ class TestSlot(cytest.TestCase):
     _interfaces.write(slot.file_out, slot.key_args[1])
     slot.update()
 
+  def test_long_line_without_position(self):
+    import subprocess
+    import sys
+    # A regression to retrying the whole suffix must not hang the runner.
+    result = subprocess.run([sys.executable, '-c',
+        "from curry import cache; "
+        "assert list(cache.positioned_paths('x' * 100000)) == []"],
+        capture_output=True, text=True, timeout=30)
+    self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_positioned_path_probe_budget(self):
+    # Count filesystem questions, never elapsed time. Two positions share
+    # one budget; the next line receives a new budget.
+    line = 'word ' * 1000 + 'Other/Interactive_3 data/Dependency.curry:4:1'
+    line += ' and Other/Second.curry:5:2'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      spans = list(cache.positioned_paths(line + '\n' + line))
+    self.assertEqual(probe.call_count, 128)
+    self.assertEqual([ (line + '\n' + line)[a:b] for a, b in spans],
+        ['data/Dependency.curry', 'Other/Second.curry'] * 2)
+
+  def test_compile_notes_shorten_spaced_positioned_paths(self):
+    for separator in ('/', '\\'):
+      with self.subTest(separator=separator):
+        path = os.path.join(self.tmpdir, 'Other', 'Interactive_3 data',
+            'Dependency.curry').replace(os.sep, separator)
+        for quote in ('', "'", '"'):
+          report = ('M.curry:1:1 Error: dependency\n'
+              '    defined at ' + quote + path + quote + ':4:1\n')
+          error = curry.CompileError(report)
+          self.assertEqual(error.__notes__,
+              ['    defined at ' + quote + 'Dependency.curry' + quote + ':4:1'])
+
+  def test_spaced_only_error_is_cached(self):
+    stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'
+    stats = dict(cache.Curry2ICurryCache.stats)
+    slot = self.slot('M')
+    err = curry.CompileError(stderr)
+    err.stderr = stderr
+    slot.update_error(err)
+    self.assertEqual(len(rows(self.cachefile)), 1)
+    self.assertEqual(self.slot('M').error, stderr)
+    self.assertEqual(cache.Curry2ICurryCache.stats,
+        {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
+
   def test_miss_update_hit(self):
     stats = dict(cache.Curry2ICurryCache.stats)
     slot = self.slot('M')

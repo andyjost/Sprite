@@ -461,9 +461,7 @@ _IPROG_NAME = re.compile(r'\A\s*\(IProg\s+"([^"]*)"')
 # "M.curry:2:8-2:10 Error:".  Only such an error is cached: a failure of the
 # environment (a missing tool, an unwritable directory) has no position and
 # runs again next time.
-_PROGRAM_ERROR = re.compile(
-    r'^\s*\S+\.curry:\d+:\d+(?:-\d+:\d+)? Error:', re.MULTILINE
-  )
+_PROGRAM_ERROR = re.compile(r"""['"]?:\d+:\d+(?:-\d+:\d+)? Error:""")
 
 # A missing import has a position, but it is not cached either: whether a
 # module exists is a property of the Curry path, and the key sees the path
@@ -477,7 +475,8 @@ def is_program_error(stderr):
   program: an error at a source position, other than a missing import.
   '''
   return stderr is not None \
-     and _PROGRAM_ERROR.search(stderr) is not None \
+     and any(_PROGRAM_ERROR.match(stderr, end)
+             for _, end, _ in _positioned_segments(stderr)) \
      and _MISSING_MODULE.search(stderr) is None
 
 def positioned_paths(text):
@@ -497,20 +496,53 @@ def positioned_paths(text):
   or the other delimiters in filenames are not supported. If several suffixes
   exist, the longest wins, even if it includes words intended as prose.
   '''
-  pattern = re.compile(
-      r'''(?:[A-Za-z]:)?[^\r\n'"<>:;,()]*?\.curry(?=['"]?:\d+:\d+)''')
-  for match in pattern.finditer(text):
-    segment = match[0]
-    # Keep leading whitespace, both at the segment start and after another
-    # whitespace character: it may belong to the first directory's name.
-    starts = [0] + [space.end() for space in re.finditer(r'\s', segment)]
-    for start in starts:
-      candidate = segment[start:].replace('\\', os.sep).replace('/', os.sep)
-      if os.path.isfile(candidate):
+  remaining = 64
+  previous = 0
+  for begin, end, starts in _positioned_segments(text):
+    if '\n' in text[previous:begin] or '\r' in text[previous:begin]:
+      remaining = 64
+    previous = end
+    start = starts[-1]
+    for candidate_start in starts:
+      if not remaining:
         break
+      remaining -= 1
+      candidate = text[candidate_start:end].replace('\\', os.sep).replace('/', os.sep)
+      if os.path.isfile(candidate):
+        start = candidate_start
+        break
+    yield start, end
+
+# 64 probes per line allows ordinary prose and several paths, while bounding
+# slicing, separator conversion and filesystem calls even for hostile input.
+# Exhaustion uses the same final whitespace-free candidate as a missing file.
+
+def _positioned_segments(text):
+  """Shared lexical rule: segment start or after whitespace, ending at .curry
+  before an optional closing quote and :line:column. Quotes, CR/LF and
+  <>:;,() delimit segments, except a drive colon. No filesystem is consulted.
+  """
+  # One scan finds position ends, whitespace and delimiters. In particular,
+  # a position-free line is never retried from each successive character.
+  tokens = re.compile(r"""\.curry(?=['"]?:\d+:\d+)|[\s'"<>:;,()]""")
+  begin = 0
+  starts = [0]
+  for token in tokens.finditer(text):
+    value = token[0]
+    if value == '.curry':
+      yield begin, token.end(), starts
+      begin = token.end()
+      starts = [begin]
+    elif value in '\r\n\'"<>:;,()':
+      begin = token.end()
+      if (value == ':' and token.start() > 0
+          and text[token.start() - 1] in
+              'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'):
+        begin = token.start() - 1
+      starts = [begin]
     else:
-      start = starts[-1]
-    yield match.start() + start, match.end()
+      starts.append(token.end())
+
 
 def rename_in_message(text, old, new):
   '''Renames module words outside the paths selected by positioned_paths.'''
