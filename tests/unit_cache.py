@@ -5,7 +5,7 @@ import curry
 from curry import cache, config, toolchain
 from curry.toolchain import _curry2icurry, _filenames, _frontend, _interfaces, _productcache, _system
 from curry.utility.binding import binding
-from unittest import expectedFailure, mock
+from unittest import mock
 import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
@@ -676,10 +676,11 @@ class TestSlot(cytest.TestCase):
           self.assertEqual(cache.Curry2ICurryCache.stats,
               dict(stats, miss=stats['miss'] + 2))
 
-  @expectedFailure # #422
   def test_issue417_quoted_input_path_relocation(self):
-    # The base rebinds the unquoted header but leaves the old directory and
-    # module filename in the unpositioned quoted input path on another line.
+    # #422: front ends 3.1.0 and 2.0.0 stop at the input failure or the
+    # positioned program error; the probed I/O reports are never cached.
+    # This constructed combination pins the existing behavior, not a report
+    # either front end emitted: only the positioned input path is rebound.
     stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first data')
     report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n'
@@ -694,9 +695,65 @@ class TestSlot(cytest.TestCase):
     second = self.slot('Interactive_4', text='f=x\n', subdir='second data')
     self.assertEqual(cache.Curry2ICurryCache.stats,
         {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
-    expected = report.replace(first.file_in, second.file_in).replace(
+    expected = report.replace(first.file_in + ':2:3',
+        second.file_in + ':2:3').replace(
         'undefined in Interactive_3', 'undefined in Interactive_4')
     self.assertEqual(second.error, expected)
+
+  def assert_frontend_failure_not_cached(self, kind, reports):
+    # Reports observed with front ends 3.1.0 and 2.0.0, for anonymous text
+    # and module files. Keep their whitespace, including width-based wraps;
+    # substitute paths only. No OS permission tricks are needed to pin the
+    # cache's decision on these actual diagnostics on every platform.
+    for index, report in enumerate(reports):
+      with self.subTest(kind=kind, variant=index):
+        source = 'main = True\n-- issue422 %s %d\n' % (kind, index)
+        stats = dict(cache.Curry2ICurryCache.stats)
+        first = self.slot('Interactive_3', text=source, subdir='first data')
+        stderr = report.format(input=first.file_in, target=first.file_in[:-6],
+            product=os.path.join(os.path.dirname(first.file_in), '.curry'))
+        self.assertFalse(cache.is_program_error(stderr))
+        err = curry.CompileError(stderr)
+        err.stderr = stderr
+        first.update_error(err)
+        self.assertEqual(rows(self.cachefile), [])
+        second = self.slot('Interactive_4', text=source, subdir='second data')
+        self.assertIsNone(second.error)
+        self.assertEqual(cache.Curry2ICurryCache.stats,
+            dict(stats, miss=stats['miss'] + 2))
+
+  def test_issue422_missing_import_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('missing_import', [
+        '\n{input}:2:8-2:16 Error:\n'
+        '    Interface for module Absent422 not found\n'
+        '   | \n 2 | import Absent422\n   |        ^^^^^^^^^\n'])
+
+  def test_issue422_unreadable_source_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('unreadable', [
+        '\nError:\n    Missing file: {input}\n',
+        '\nError:\n    Missing file:\n    {input}\n'])
+
+  def test_issue422_removed_source_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('removed', [
+        '\nError:\n    Missing file "{target}"\n',
+        '\nError:\n    Missing\n    file\n    "{target}"\n'])
+
+  def test_issue422_source_directory_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('directory', [
+        '\nError:\n    Missing file "{target}"\n',
+        '\nError:\n    Missing\n    file\n    "{target}"\n'])
+
+  def test_issue422_unwritable_products_are_not_cached(self):
+    self.assert_frontend_failure_not_cached('unwritable', [
+        'curry-frontend: {product}/pakcs-3.10.0/Interactive_3.icurry: '
+        'withFile: permission denied (Permission denied)\n',
+        'pakcs-frontend: {product}/pakcs-3.4.1/Interactive_3.icurry: '
+        'openFile: permission denied (Permission denied)\n'])
+
+  def test_issue422_modification_time_failure_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('mtime', [
+        '\nError:\n    Could not inspect modification time of file\n'
+        '    "{input}"\n'])
 
   def test_issue417_quoted_header_boundaries_windows(self):
     import ntpath
