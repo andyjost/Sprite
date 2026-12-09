@@ -441,9 +441,9 @@ class TypedBuilder:
     head = args[0]
     from ..objects.classes import constructor_term
     head = constructor_term(head)
-    if isinstance(head, surface.Term) and head.symbol is not None:
+    if isinstance(head, surface.Term) and getattr(head, '.symbol') is not None:
       surface.check_term(head)
-      return [head.symbol._info, *head._args, *args[1:]]
+      return [getattr(head, '.symbol')._info, *head._args, *args[1:]]
     if isinstance(head, (CurryNodeInfo, backends.InfoTable)):
       return list(args)
     raise exceptions.CurryTypeError('invalid arguments after %r' % (head,))
@@ -551,9 +551,9 @@ class TypedBuilder:
     if isinstance(arg, list):
       if arg:
         head = constructor_term(arg[0])
-        if isinstance(head, Term) and head.symbol is not None and not head._args:
+        if isinstance(head, Term) and getattr(head, '.symbol') is not None and not head._args:
           surface.check_term(head)
-          return self._application(head.symbol._info, arg[1:])
+          return self._application(getattr(head, '.symbol')._info, arg[1:])
         if isinstance(head, CurryNodeInfo):
           return self._application(head, arg[1:])
         if isinstance(head, backends.InfoTable):
@@ -663,7 +663,7 @@ class TypedBuilder:
     '''
     from ..objects.terms import Term
     if isinstance(arg, Term):
-      return arg.symbol is not None and TypedBuilder.is_dictionary(arg.symbol._info)
+      return getattr(arg, '.symbol') is not None and TypedBuilder.is_dictionary(getattr(arg, '.symbol')._info)
     if isinstance(arg, list):
       return bool(arg) and TypedBuilder.is_dictionary(arg[0])
     if isinstance(arg, CurryNodeInfo):
@@ -1639,8 +1639,8 @@ def typeof(interp, e, defaulted=False):
         error.line, error.column, error.report = 1, 1, message
         raise error
       raise exceptions.CurryTypeError(message)
-    if e._signature == '?' and e.symbol is not None:
-      interp.sigtable.lookup(e.symbol._info, required=True)
+    if e._signature == '?' and getattr(e, '.symbol') is not None:
+      interp.sigtable.lookup(getattr(e, '.symbol')._info, required=True)
     if not defaulted:
       return e._signature
     if e._defaulted is not None:

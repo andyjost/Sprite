@@ -215,8 +215,8 @@ def make_goal(interp, args, exprtype=None, anchors=None):
           getattr(value, '_scheme', None), value._typeexpr)
   if args and isinstance(args[0], Term):
     head = args[0]
-    if head.symbol is not None and not head._args:
-      args = (head.symbol._info, *args[1:])
+    if getattr(head, '.symbol') is not None and not head._args:
+      args = (getattr(head, '.symbol')._info, *args[1:])
   anchors = dict(anchors or {})
   if len(args) == 1 and not anchors:
     arg = args[0]
@@ -236,16 +236,16 @@ def make_goal(interp, args, exprtype=None, anchors=None):
     term = args[0]
     message = 'cannot handle the overloaded goal %s of type %s' % (term, term._signature)
     message += '\nCannot handle arbitrary overloaded top-level expressions'
-    if term.symbol is not None and term.symbol.name.isidentifier() \
+    if getattr(term, '.symbol') is not None and getattr(term, '.symbol').name.isidentifier() \
         and not any(isinstance(arg, Term) for arg in term._args):
-      module = term.symbol.module.__name__
+      module = getattr(term, '.symbol').module.__name__
       prefix = 'P' if module == 'Prelude' else module
-      call = '%s.%s(%s)' % (prefix, term.symbol.name,
+      call = '%s.%s(%s)' % (prefix, getattr(term, '.symbol').name,
           ', '.join(repr(getattr(arg, 'value', arg)) for arg in term._args))
     else:
       call = 'goal'
-    typename = ('Int' if term.symbol is not None
-        and term.symbol.fullname == 'Prelude.read' else 'T')
+    typename = ('Int' if getattr(term, '.symbol') is not None
+        and getattr(term, '.symbol').fullname == 'Prelude.read' else 'T')
     message += "\nstate the type: curry.term(%s, type=%r)" % (call, typename)
     raise DefaultingError(message, error.scheme, error.predicate) from None
 
