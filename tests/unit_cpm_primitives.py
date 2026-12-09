@@ -845,6 +845,7 @@ goal = do
   def test_named_global_storage(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile('''module Data.Global where
   data GlobalT a = GlobalT String
@@ -868,6 +869,7 @@ goal = do
   def test_named_global_keeps_value_across_evaluations(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS)
     self.assertEqual(curry.eval(module.readCounter).one(), 0)
@@ -878,6 +880,7 @@ goal = do
   def test_named_global_reset_clears_store(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS)
     curry.eval(module.writeCounter(42)).one()
@@ -908,6 +911,7 @@ readOld = prim_readGlobalT (GlobalT "CPM.counter")
   def test_named_global_survives_collection(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     import gc
     from curry.backends.cxx import curryrtbindings as native
@@ -930,6 +934,7 @@ readItems = readGlobalT items
   def test_named_global_duplicate_key_checks_initializer(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS + '''
 same :: IO Int
@@ -942,6 +947,7 @@ same = readGlobalT (prim_globalT "CPM.counter" (error "unused initializer"))
   def test_named_global_reads_copy_and_keep_internal_sharing(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS + '''
 shared :: GlobalT ([Int],[Int])
@@ -962,6 +968,7 @@ goal = do
   def test_named_global_missing_key_errors(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS)
     for action in (module.readMissing, module.writeMissing):
@@ -973,6 +980,7 @@ goal = do
   def test_named_global_initializer_requires_one_ground_normal_form(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS + '''
 chosen :: GlobalT [Int]
@@ -990,6 +998,7 @@ goal = do
   def test_named_global_initializer_rejects_free_variable(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS + '''
 unbound :: GlobalT [Int]
@@ -1004,6 +1013,7 @@ goal = readGlobalT unbound
   def test_named_global_write_uses_ground_normal_form(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     module = curry.compile(NAMED_GLOBALS + '''
 writeComputed :: IO Int

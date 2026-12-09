@@ -562,6 +562,7 @@ else:
   def test_plain_library(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping both replacement and installed libraries.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     original = list(curry.path)
     with tempfile.TemporaryDirectory() as work:

@@ -126,6 +126,7 @@ class TestFrontendWarnings(cytest.TestCase):
     '''
     self.addCleanup(curry.reset, **dict(curry.flags))
     # The one-object rule forbids mapping the rebuilt object under this name.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     self.with_cache(os.path.join(self.tmpdir, 'cache.db'))
     self.write('OverlapImport')
