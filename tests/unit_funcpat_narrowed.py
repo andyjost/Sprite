@@ -70,7 +70,7 @@ def measure(goal):
 
 class TestNarrowedName(cytest.TestCase):
   def setUp(self):
-    self.M = curry.compile(SOURCE, name='FuncPatNarrowed')
+    self.M = curry.compile(SOURCE, name='FuncPatNarrowed_' + self._testMethodName)
 
   def test_values(self):
     '''The three routes give the same values.'''

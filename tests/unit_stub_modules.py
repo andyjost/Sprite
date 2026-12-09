@@ -103,11 +103,11 @@ class TestStubModules(cytest.TestCase):
       self.assertIs(curry.import_('./Coin.curry'), Coin)
 
   def test_compile_setup_example(self):
-    N = curry.compile('f :: Int -> Int\nf x = x + 1', name='N')
-    self.assertIs(curry.modules['N'], N)
+    N = curry.compile('f :: Int -> Int\nf x = x + 1', name='NSetup')
+    self.assertIs(curry.modules['NSetup'], N)
 
   def test_compile_result_example(self):
-    N = curry.compile('f :: Int -> Int\nf x = x + 1', name='N')
+    N = curry.compile('f :: Int -> Int\nf x = x + 1', name='NResult')
     self.assertEqual(list(curry.eval(N.f(1))), [2])
 
 
@@ -159,11 +159,12 @@ class TestStubModules(cytest.TestCase):
 
   def test_loaded_source_is_not_read(self):
     with tempfile.TemporaryDirectory() as work:
-      source = Path(work) / 'Coin.curry'
-      shutil.copyfile(Path(FLOW_PATH) / 'Coin.curry', source)
+      source = Path(work) / 'StubLoadedSource.curry'
+      source.write_text((Path(FLOW_PATH) / 'Coin.curry').read_text().replace(
+          'module Coin where', 'module StubLoadedSource where'))
       M = curry.import_(source)
       before = source.stat().st_mtime_ns
-      source.write_text('module Coin where\ncoin :: Int\ncoin = 9\n')
+      source.write_text('module StubLoadedSource where\ncoin :: Int\ncoin = 9\n')
       stamp = source.stat()
       if stamp.st_mtime_ns <= before:
         os.utime(source, ns=(stamp.st_atime_ns, before + 1))
@@ -263,17 +264,17 @@ class TestStubModules(cytest.TestCase):
 
   def test_path_mutation_changes_search(self):
     with tempfile.TemporaryDirectory() as work:
-      source = Path(work) / 'StubPath.curry'
-      source.write_text('module StubPath where\nf :: Int\nf = 1\n')
+      source = Path(work) / 'StubPathMutation.curry'
+      source.write_text('module StubPathMutation where\nf :: Int\nf = 1\n')
       curry.path.insert(0, work)
-      self.assertEqual(curry.info(curry.import_('StubPath')).file, str(source))
+      self.assertEqual(curry.info(curry.import_('StubPathMutation')).file, str(source))
 
   def test_path_assignment_changes_search(self):
     with tempfile.TemporaryDirectory() as work:
-      source = Path(work) / 'StubPath.curry'
-      source.write_text('module StubPath where\nf :: Int\nf = 1\n')
+      source = Path(work) / 'StubPathAssignment.curry'
+      source.write_text('module StubPathAssignment where\nf :: Int\nf = 1\n')
       curry.path = [work] + list(curry.path)
-      self.assertEqual(curry.info(curry.import_('StubPath')).file, str(source))
+      self.assertEqual(curry.info(curry.import_('StubPathAssignment')).file, str(source))
 
   def test_flags_are_read_only(self):
     self.assertIsInstance(curry.flags, Mapping)
@@ -302,7 +303,7 @@ class TestStubModules(cytest.TestCase):
     self.assertIsInstance(M.inc, curry.Term)
 
   def test_module_private_symbol_lookup(self):
-    M = curry.compile('module StubPrivate (public) where\npublic :: Int\npublic = helper\nhelper :: Int\nhelper = 1')
+    M = curry.compile('module StubPrivateLookup (public) where\npublic :: Int\npublic = helper\nhelper :: Int\nhelper = 1')
     self.assertEqual(curry.eval(M['helper']).one(), 1)
 
   def test_module_missing_symbol_raises(self):
@@ -331,7 +332,7 @@ class TestStubModules(cytest.TestCase):
     self.assertEqual(curry.info(M).name, 'StubMetadata')
 
   def test_info_symbols_include_private_not_dictionaries(self):
-    M = curry.compile('module StubPrivate (public) where\npublic :: Int\npublic = helper\nhelper :: Int\nhelper = 1')
+    M = curry.compile('module StubPrivateInfo (public) where\npublic :: Int\npublic = helper\nhelper :: Int\nhelper = 1')
     info = curry.info(M)
     self.assertIsInstance(info.types, Mapping)
     self.assertIsInstance(info.symbols, Mapping)

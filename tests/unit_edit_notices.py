@@ -23,8 +23,9 @@ class NoticeCase(cytest.TestCase):
     self.directory = tempfile.TemporaryDirectory(prefix='edit-notices-')
     self.root = Path(self.directory.name)
     curry.path.insert(0, str(self.root))
+    self.name = 'NoticeTile_' + self._testMethodName
     self.write(1)
-    self.module = curry.import_('NoticeTile')
+    self.module = curry.import_(self.name)
 
   def tearDown(self):
     try:
@@ -33,8 +34,8 @@ class NoticeCase(cytest.TestCase):
       self.directory.cleanup()
 
   def write(self, value):
-    path = self.root / 'NoticeTile.curry'
-    text = 'module NoticeTile where\nside :: Int\nside = %d\n' % value
+    path = self.root / (self.name + '.curry')
+    text = 'module %s where\nside :: Int\nside = %d\n' % (self.name, value)
     text += 'square :: Int -> Int\nsquare x = x * x\n' if value > 1 else ''
     self.write_file(path, text)
 
@@ -66,24 +67,24 @@ class TestLoadedSource(NoticeCase):
       self.assertEqual(self.value(), 1)
 
   def test_module_name(self):
-    self.check_import(lambda: curry.import_('NoticeTile'))
+    self.check_import(lambda: curry.import_(self.name))
 
   def test_filename(self):
-    self.check_import(lambda: curry.import_(str(self.root / 'NoticeTile.curry')))
+    self.check_import(lambda: curry.import_(str(self.root / (self.name + '.curry'))))
 
   def test_pathlike(self):
-    self.check_import(lambda: curry.import_(self.root / 'NoticeTile.curry'))
+    self.check_import(lambda: curry.import_(self.root / (self.name + '.curry')))
 
   def test_from_hook(self):
     def route():
-      from curry.lib import NoticeTile
-      return NoticeTile
+      from curry.lib import NoticeTile_test_from_hook
+      return NoticeTile_test_from_hook
     self.check_import(route)
 
   def test_import_hook(self):
     def route():
-      import curry.lib.NoticeTile
-      return curry.lib.NoticeTile
+      import curry.lib.NoticeTile_test_import_hook
+      return curry.lib.NoticeTile_test_import_hook
     self.check_import(route)
 
   def test_text_module(self):
@@ -96,11 +97,11 @@ class TestLoadedSource(NoticeCase):
 
   def test_indirect_import(self):
     self.write_file(self.root / 'NoticeUser.curry',
-        'module NoticeUser where\nimport NoticeTile\nanswer :: Int\nanswer = side\n')
+        'module NoticeUser where\nimport %s\nanswer :: Int\nanswer = side\n' % self.name)
     self.write(2)
     with self.silent():
       user = curry.import_('NoticeUser')
-      self.assertIs(curry.modules['NoticeTile'], self.module)
+      self.assertIs(curry.modules[self.name], self.module)
       self.assertEqual(curry.eval(user.answer).one(), 1)
 
   def check_evaluation(self, evaluate):
@@ -108,7 +109,7 @@ class TestLoadedSource(NoticeCase):
     with mock.patch.object(os, 'stat', wraps=os.stat) as stat:
       with self.silent():
         evaluate()
-    source = str(self.root / 'NoticeTile.curry')
+    source = str(self.root / (self.name + '.curry'))
     self.assertEqual([call for call in stat.call_args_list
         if os.fspath(call.args[0]) == source], [])
 
@@ -125,7 +126,7 @@ class TestLoadedSource(NoticeCase):
     self.check_evaluation(lambda: list(curry.stream(action)))
 
   def test_python_hook(self):
-    module = importlib.import_module('curry.lib.NoticeTile')
+    module = importlib.import_module('curry.lib.' + self.name)
     self.assertIs(module, self.module)
     with self.assertRaisesRegex(ImportError, r'curry.reset\(\).*import again'):
       importlib.reload(module)
@@ -158,17 +159,18 @@ class TestLoadedSource(NoticeCase):
     session = REPL([])
     self.write(2)
     with self.silent():
-      session.args = ['NoticeTile']
+      session.args = [self.name]
       commands.cmdAdd(session)
     self.assertIs(session.added[0], self.module)
     self.assertEqual(self.value(), 1)
 
   def test_repl_load_edit_is_silent(self):
+    self.addCleanup(curry.reset, **dict(curry.flags))
     curry.reset(interpret='new', jit='off')
-    session = REPL([':load', str(self.root / 'NoticeTile.curry')])
+    session = REPL([':load', str(self.root / (self.name + '.curry'))])
     self.write(2)
     with self.silent():
-      commands.load(session, str(self.root / 'NoticeTile.curry'))
+      commands.load(session, str(self.root / (self.name + '.curry')))
 
 
 if __name__ == '__main__':
