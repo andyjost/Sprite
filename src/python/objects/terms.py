@@ -603,7 +603,10 @@ class Term:
     if name in ('successor', 'successors'):
       locking.check_entry()
       return getattr(self._node, name)
-    symbol = self.__dict__.get('.symbol')
+    try:
+      symbol = object.__getattribute__(self, '.symbol')
+    except AttributeError:
+      raise AttributeError(name) from None
     if symbol is not None:
       return getattr(symbol._info, name)
     raise AttributeError(name)

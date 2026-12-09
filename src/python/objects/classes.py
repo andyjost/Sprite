@@ -164,20 +164,25 @@ def build_classes(interp, module):
     datatype.cls = type(datatype.name, (DataClass,), {'__module__': module.__name__})
     for symbol in datatype.constructors:
       names = symbol.fields or tuple('_%d' % i for i in range(symbol._info.info.arity))
+      value_symbol = symbol
+      if 'symbol' not in names:
+        value_symbol = _MetadataField(Term.symbol.fget, Term.symbol.fset)
+        value_symbol.class_value = symbol
       attrs = {
           '__module__': module.__name__, '__match_args__': names
-        , 'symbol': symbol, 'datatype': datatype
+        , 'symbol': value_symbol, 'datatype': datatype
         }
       # Share the term graph's key calculation, without allocating a node.
       # Keep it now so hashing never reads a stale symbol after reset.
       attrs['.comparison_key'] = _unapplied_key(symbol._info.info)
       for index, name in enumerate(names):
         field = property(lambda self, index=index: self._value_args[index])
+        if name == 'symbol':
+          field = field.setter(Term.symbol.fset)
         if name in attrs:
-          # Only a colliding field needs a descriptor for class reads.
-          # Ordinary class metadata keeps Python's direct attribute lookup.
+          # Keep class metadata separate from the value's field.
           field = _MetadataField(field.fget, field.fset)
-          field.class_value = attrs[name]
+          field.class_value = symbol if name == 'symbol' else attrs[name]
         attrs[name] = field
       cls = _ConstructorMeta(symbol.name, (ConstructorClass, datatype.cls), attrs)
       metadata._classes[symbol.name] = cls

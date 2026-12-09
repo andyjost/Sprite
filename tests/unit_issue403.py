@@ -53,3 +53,65 @@ class TestRecordMetadata(cytest.TestCase):
     self.assertEqual(value.free_vars, {})
     self.assertEqual(value.__match_args__, ('payload',))
     self.assertEqual(value.__module__, module.__name__)
+
+  def test_symbol_assignment(self):
+    from curry import inspect
+    module = curry.compile('data T = A Int | B Int\n'
+                           'f :: T -> T\nf x = x\n', name='WriteValue403')
+    value = module.A(7)
+    value.symbol = module.B.symbol
+    self.assertIs(value.symbol, module.B.symbol)
+    self.assertIs(inspect.geticurry(value), inspect.geticurry(module.B))
+    # Assignment changes metadata, not the already constructed graph.
+    self.assertEqual(curry.show(value), 'A 7')
+    self.assertEqual(curry.typeof(value), 'T')
+    self.assertEqual(curry.show(module.f(value)), 'f (A 7)')
+    self.assertEqual(curry.show(curry.eval(module.f(value)).one()), 'A 7')
+    self.assertNotIn('symbol', vars(value))
+
+  def test_symbol_field_assignment(self):
+    module = curry.compile('data R = R { symbol :: Int }\n',
+                           name='WriteRecord403')
+    value = module.R(7)
+    value.symbol = 19
+    self.assertEqual(value.symbol, 7)
+    self.assertEqual(getattr(value, '.symbol'), 19)
+    value.symbol = module.R.symbol
+    self.assertEqual(value.symbol, 7)
+    self.assertEqual(curry.show(value), 'R 7')
+    self.assertNotIn('symbol', vars(value))
+
+  def test_attribute_miss_does_not_read_dictionary(self):
+    from curry.objects.terms import Term, Var
+    reads = []
+    def read(value, name):
+      if name == '__dict__':
+        reads.append(name)
+      return object.__getattribute__(value, name)
+    value = curry.free('x')
+    with patch.object(Var, '__getattribute__', read):
+      self.assertEqual(curry.show(value), 'x')
+      self.assertFalse(hasattr(value, 'missing_attribute'))
+    self.assertEqual(reads, [])
+    # A partially constructed instance has neither symbol nor node.
+    bare = object.__new__(Term)
+    with self.assertRaises(AttributeError):
+      getattr(bare, 'missing_attribute')
+
+  def test_copy_and_pickle_ordinary_values(self):
+    import copy
+    import pickle
+    module = curry.compile('data T = A Int\n'
+                           'data R = R { payload :: Int }\n', name='CopyValue403')
+    for constructor in (module.A, module.R):
+      with self.subTest(constructor=constructor.__name__):
+        value = constructor(7)
+        copied = copy.copy(value)
+        self.assertIsNot(copied, value)
+        self.assertIs(type(copied), type(value))
+        self.assertIs(copied.symbol, value.symbol)
+        self.assertEqual(curry.show(copied), curry.show(value))
+        with self.assertRaisesRegex(TypeError, "cannot pickle 'CurryModule' object"):
+          copy.deepcopy(value)
+        with self.assertRaisesRegex(pickle.PicklingError, "No module named 'CopyValue403'"):
+          pickle.dumps(value)
