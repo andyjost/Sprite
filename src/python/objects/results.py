@@ -109,18 +109,25 @@ class Stream(Iterator):
     self._busy = False
     self._values = values
     self.result = None
+    self._stale_message = None
 
   def __iter__(self):
     return self
 
   @_consuming
   def __next__(self):
+    if self._stale_message is not None:
+      raise StaleError(self._stale_message)
     if self._values is None:
       raise StopIteration(self.result)
     try:
       return next(self._values)
     except StopIteration as done:
       self.result = done.value
+      self._close()
+      raise
+    except StaleError as error:
+      self._stale_message = str(error)
       self._close()
       raise
     except BaseException:
