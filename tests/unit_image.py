@@ -114,11 +114,11 @@ class TestImage(cytest.TestCase):
       shared = os.path.realpath(_productlock.lockfile(icyfile))
       opening = _productlock._open
       refused = []
-      def refuse_shared(path):
+      def refuse_shared(path, *args):
         if path == shared:
           refused.append(path)
           return None
-        return opening(path)
+        return opening(path, *args)
       with mock.patch.object(_productlock, '_open', side_effect=refuse_shared):
         module = curry.import_(source)
       self.assertEqual(curry.eval(module.answer).one(), 42)
