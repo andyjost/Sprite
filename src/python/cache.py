@@ -632,7 +632,9 @@ class Curry2ICurryCache(object):
     input.  If the conversion is cached, it will be written to the second file,
     the interface files will be written beside it (see
     ``interface_filename``; an empty file for a NULL column), and this object
-    will evaluate to True.  If a program error is cached, the object evaluates
+    will evaluate to True if the reader accepts the restored products. A
+    refused row counts as a miss and the next update replaces it. If a
+    program error is cached, the object evaluates
     to False and ``error`` holds the error text.  Otherwise, the contents of
     the second file and of the interface files beside it should be generated
     by other means, and, afterwards, ``update`` should be called to tell the
@@ -743,6 +745,23 @@ class Curry2ICurryCache(object):
           )
         return
       self._write(text, interfaces, imports)
+      from .toolchain import _curry2icurry
+      # The reader compares an unrewritten FlatCurry with the restored ICurry.
+      # Check first: rewriting could hide an obsolete cached translation.
+      # Use the caller's resolution context, including loaded imports.
+      try:
+        reason = _curry2icurry.icurry_stale_reason(file_out, currypath)
+      except (OSError, UnicodeError) as err:
+        reason = 'unreadable restored product: %s (%s)' % (file_out, err)
+      if reason is not None:
+        with _memo_lock:
+          Curry2ICurryCache.stats['miss'] += 1
+        _deferred_log(logger, logging.WARNING,
+            'module %s: ICurry cache row refused: %s; translating again',
+            self.modulename if self.anonymous else name, reason)
+        # Do not delete: another writer may already have replaced this row.
+        return
+      _curry2icurry.rewrite_on_hit(file_in)
       self.found = True
       with _memo_lock:
         Curry2ICurryCache.stats['hit'] += 1
@@ -809,6 +828,7 @@ class Curry2ICurryCache(object):
         self.inputs_changed = True
         return False
       self.key = icurry_cache_key(*self.key_args, snapshot=current)
+      self.snapshot = current
       return True
 
     def update_error(self, err):
@@ -832,6 +852,11 @@ class Curry2ICurryCache(object):
     def _store(self, name, text, error, interfaces=None):
       interfaces = interfaces or {}
       imports = _read_interface(self.file_out + '.imports') if error is None else None
+      if error is None and not self._record_matches_key(imports):
+        _deferred_log(logger, logging.INFO,
+            'not caching module %s: imported interface view differs from the '
+            'cache key (%s.imports)', name, self.file_out)
+        return
       try:
         self.db.execute(
             'INSERT OR REPLACE INTO [%s]'
@@ -845,3 +870,17 @@ class Curry2ICurryCache(object):
         self.db.commit()
       except sqlite3.Error as err:
         _deferred_log(logger, logging.WARNING, 'cannot update the cache: %s', err)
+
+    def _record_matches_key(self, imports):
+      from .toolchain import _interfaces
+      recorded = _interfaces.decode(imports) if imports is not None else None
+      # Preserve the permissive Slot contract for missing records; readers
+      # reject those old/incomplete rows. Never mislabel a known producer view.
+      if recorded is None:
+        return True
+      paths = _interfaces.search_path(self.file_in, self.key_args[1])
+      # Rewrites can introduce imports outside the source closure (set0 lift).
+      # Check those against the same reader view, without rejecting their names.
+      return all((self.snapshot[1][name] if name in self.snapshot[1] else
+          _interfaces.digest(name, paths)) == digest
+          for name, digest in recorded.items())

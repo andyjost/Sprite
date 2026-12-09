@@ -951,6 +951,12 @@ class TestSlot(cytest.TestCase):
     # A packaged module matches on its last component.
     slot = self.slot('Maybe')
     insert(slot.key, 'Data.Maybe', '(IProg "Data.Maybe" ["Prelude"] [] [])\n')
+    # Supply the valid provenance needed by the reader, independently of the
+    # packaged-name matching this test exercises.
+    slot.db.execute('UPDATE [%s] SET imports=? WHERE key=?' % cache.Curry2ICurryCache.TABLE,
+        (_interfaces.encode(_interfaces.snapshot(['Prelude'],
+            _interfaces.search_path(slot.file_in))), slot.key))
+    slot.db.commit()
     self.assertTrue(self.slot('Maybe'))
     # A text without a module name is not stored.
     slot = self.slot('Q')
@@ -1151,8 +1157,7 @@ class TestSlot(cytest.TestCase):
 
   def test_force_update(self):
     slot = self.slot('M')
-    write(slot.file_out, '(IProg "M" ["Prelude"] [] [])\n')
-    slot.update()
+    self.convert(slot, {'.icy': '(IProg "M" ["Prelude"] [] [])\n'})
     self.assertTrue(self.slot('M'))
     with binding(os.environ, 'SPRITE_CACHE_UPDATE', '*/M.curry'):
       cache.reset()
@@ -1160,8 +1165,7 @@ class TestSlot(cytest.TestCase):
         slot = self.slot('M')
       self.assertFalse(slot)
       log.checkMessages(self, info='forced to update')
-      write(slot.file_out, '(IProg "M" [] [] [])\n')
-      slot.update()
+      self.convert(slot, {'.icy': '(IProg "M" [] [] [])\n'})
       # Another file does not match the pattern.
       self.assertFalse(self.slot('N'))
     cache.reset()

@@ -11,6 +11,30 @@ import unittest
 
 
 class TestIssue414(cytest.TestCase):
+  def test_unreadable_detail_keeps_stale_verdict(self):
+    # The old predicate stops at the import-name mismatch. Enriching that
+    # answer must not try to read an unrelated, inaccessible interface.
+    with tempfile.TemporaryDirectory() as directory:
+      source = Path(directory) / 'Issue414Denied.curry'
+      source.write_text('module Issue414Denied where\nx = 1\n', encoding='ascii')
+      icy = _filenames.icurryfilename(str(source))
+      cache.write_file(icy, '(IProg "Issue414Denied" [] [] [] [])')
+      for suffix in cache.INTERFACE_SUFFIXES:
+        cache.write_file(cache.interface_filename(icy, suffix), '')
+      cache.write_file(icy + '.imports', _interfaces.encode({'Extra': 'old'}))
+      _curry2icurry.write_source_receipt(icy, _curry2icurry.source_digest(source))
+      original_open = open
+      def denied(path, *args, **kwds):
+        if str(path).endswith('Extra.fint'):
+          raise PermissionError('mock read denial')
+        return original_open(path, *args, **kwds)
+      with mock.patch.object(_interfaces, 'interface_file', return_value='Extra.fint'), \
+          mock.patch('builtins.open', side_effect=denied):
+        self.assertFalse(_curry2icurry.source_changed(str(source), icy))
+        self.assertFalse(_interfaces.is_current(icy, [directory]))
+        # Those are the reads that established True on 83a50ffc.
+        self.assertTrue(_curry2icurry.icurry_is_stale(icy, [directory]))
+
   def test_stale_reasons(self):
     with tempfile.TemporaryDirectory() as directory:
       source = Path(directory) / 'Issue414.curry'

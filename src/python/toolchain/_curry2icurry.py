@@ -192,6 +192,12 @@ def rewrite_on_hit(curryfile):
       data = stream.read()
     if EQUALITY_NAME.search(data) is None and not _needs_rewrite(data)[1]:
       return 0
+    # Cache validation may already have proved that this exact file needs no
+    # rewrite. Reuse that verdict instead of parsing it a second time.
+    st = os.stat(fcyfile)
+    with _rewrite_lock:
+      if _counts.get((fcyfile, st.st_size, st.st_mtime_ns)) == (0, 0, []):
+        return 0
     return sum(_frontend.optimize_flatcurry(fcyfile))
   except Exception as err:
     _warn_once(
@@ -472,14 +478,8 @@ def icurry_stale_reason(filename, currypath=None):
       stale_pairs.add(os.path.abspath(filename))
       return 'translated before rewrite: %s (FlatCurry %s)' % (
           filename, _frontend.flatcurryfile(curryfile))
-  if not _interfaces.is_current(filename, currypath):
-    recorded = _interfaces.read(filename + '.imports')
-    detail = 'missing or invalid record'
-    if recorded is not None:
-      current = _interfaces.snapshot(recorded,
-          _interfaces.search_path(filename, currypath))
-      changed = sorted(name for name in recorded if recorded[name] != current[name])
-      detail = 'changed: ' + ', '.join(changed) if changed else 'import list mismatch'
+  detail = _interfaces.stale_reason(filename, currypath)
+  if detail is not None:
     return 'import interfaces: %s.imports (%s)' % (filename, detail)
   return None
 
@@ -596,7 +596,6 @@ class Curry2ICurryConverter(object):
           )
       if slot:
         _deferred_log(logger, logging.DEBUG, 'Found %s in the cache', file_out)
-        rewrite_on_hit(file_in)
       elif (slot is not None and slot.error is not None
             and not _preprocessor.preprocessor(file_in)):
         _deferred_log(logger, logging.DEBUG, 'Found the error of %s in the cache', file_in)
