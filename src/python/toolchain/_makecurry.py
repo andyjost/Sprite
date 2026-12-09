@@ -243,28 +243,17 @@ class ToolchainContext(object):
               link=False, publish=True)
         if self.currentfile not in self.intermediates:
           self.intermediates.append(self.currentfile)
-    try:
-      self._tidy()
-    finally:
-      self._tidy()
-
-  def _tidy(self):
     if self.tidy:
       for intermediate in dict.fromkeys(self.intermediates):
         if intermediate.endswith(('.icy', '.img')):
           continue
         logger.debug('Removing intermediate %r', intermediate)
-        try:
-          os.unlink(intermediate)
-        except FileNotFoundError:
-          pass
+        os.unlink(intermediate)
         if intermediate.endswith('.py'):
           # The toolchain writes the bytecode cache beside a Python file.
           cache = importlib.util.cache_from_source(intermediate)
-          try:
+          if os.path.exists(cache):
             os.unlink(cache)
-          except FileNotFoundError:
-            pass
 
   @property
   def copy_required(self):
