@@ -495,7 +495,12 @@ def is_program_error(stderr):
 # Curry.Base.Message.ppAs uses Span.ppCompactSpan/ppCompactPositions;
 # Position.ppCompactLine omits a zero column. Body references use
 # Position.ppPosition/ppLine: ", line L.C", also omitting a zero column.
-_SOURCE_POSITION = r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|, line \d+(?:\.\d+)?)'
+_POSITION_END = r'''(?=$|[\s'"<>;,()])'''
+_SOURCE_POSITION = (r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|, line \d+(?:\.\d+)?)'
+    + _POSITION_END)
+# A position must end at a delimiter, never inside a filename or number.
+# Span.ppSpanPreview prints the literal source after a padded line number.
+_SOURCE_PREVIEW = re.compile(r'^[ \t]*\d+ \| ')
 
 def positioned_paths(text):
   '''
@@ -542,7 +547,8 @@ def _positioned_segments(text):
   """
   # One scan finds position ends, whitespace and delimiters. In particular,
   # a position-free line is never retried from each successive character.
-  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+|""" + _SOURCE_POSITION
+  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+(?:-\d+(?::\d+)?)?"""
+      + _POSITION_END + '|' + _SOURCE_POSITION
       + r""")|[\s'"<>:;,()]""")
   begin = 0
   starts = [0]
@@ -718,11 +724,15 @@ class Curry2ICurryCache(object):
             Curry2ICurryCache.stats['miss'] += 1
           return
         path = r'[\\/]'.join(re.escape(part) for part in source.replace('\\', '/').split('/'))
-        error = re.sub(r'(?<![\w./\\])' + path + r'(?=' + _SOURCE_POSITION + ')',
-            lambda match: filesys.absolute_path(file_in), error)
-        if self.anonymous and name != self.modulename:
-          error = rename_in_message(error, name, self.modulename)
-        self.error = error
+        reference = re.compile(r'(?<![\w./\\])' + path + r'(?=' + _SOURCE_POSITION + ')')
+        lines = []
+        for line in error.splitlines(keepends=True):
+          if not _SOURCE_PREVIEW.match(line):
+            line = reference.sub(lambda match: filesys.absolute_path(file_in), line)
+            if self.anonymous and name != self.modulename:
+              line = rename_in_message(line, name, self.modulename)
+          lines.append(line)
+        self.error = ''.join(lines)
         with _memo_lock:
           Curry2ICurryCache.stats['hit'] += 1
         _deferred_log(logger, logging.INFO,

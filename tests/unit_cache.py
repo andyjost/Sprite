@@ -1198,6 +1198,27 @@ class TestSlot(cytest.TestCase):
             + path + position + '\n')
         self.assertEqual(error.__notes__, ['    M.curry' + position])
 
+  def test_issue429_colon_directory_is_not_a_position(self):
+    if os.name == 'nt':
+      self.skipTest('a colon is not a Windows filename character')
+    for suffix in (':23', ':23:45'):
+      with self.subTest(suffix=suffix):
+        # Compile the foreign file directly: the front end splits -i paths
+        # at colons. Store its real error under the importing slot's identity.
+        own = os.path.join(self.tmpdir, 'one', 'M.curry')
+        foreign = write(os.path.join(own + suffix, 'Dep.curry'),
+            'module Dep where\nf = missing\n')
+        with cache_file(enabled=False), self.assertRaises(curry.CompileError) as cm:
+          toolchain.curry2icurry(foreign, list(curry.path), quiet=True)
+        first = self.slot('M', text='import Dep\n-- ' + suffix, subdir='one')
+        first.update_error(cm.exception)
+        replay = self.slot('M', text='import Dep\n-- ' + suffix, subdir='two').error
+        self.assertIsNotNone(replay)
+        with cache_file(enabled=False), self.assertRaises(curry.CompileError) as fresh:
+          toolchain.curry2icurry(foreign, list(curry.path), quiet=True)
+        self.assertIn(foreign, replay)
+        self.assertEqual(replay, fresh.exception.report)
+
   def test_anonymous_error_keeps_foreign_paths(self):
     stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first')
@@ -1533,10 +1554,51 @@ class TestCompile(cytest.TestCase):
     self.assertIn('Shadowing symbol', reports[0])
     self.assertEqual(reports[1], reports[2])
 
+  def test_issue429_position_like_dependency_directories(self):
+    for suffix in (', line 23', ', line 23.45'):
+      with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as root, cache_file():
+        first = os.path.join(root, 'one', 'M.curry')
+        depdir = first + suffix
+        dependency = ('module Shadow429 where\n'
+            'f x = let x = True in x\n')
+        foreign = write(os.path.join(depdir, 'Shadow429.curry'), dependency)
+        reports = []
+        with mock.patch.object(_frontend, 'QUIET_FLAGS',
+            ['--no-verb', '-W', 'none', '-W', 'name-shadowing']), frontend_calls() as calls:
+          for turn, directory in enumerate(('one', 'two', 'two')):
+            path = write(os.path.join(root, directory, 'M.curry'),
+                'module M where\nimport Shadow429\nf x = x\nf x y = x\n')
+            with contextlib.ExitStack() as stack:
+              if turn == 2:
+                shutil.rmtree(os.path.join(depdir, '.curry'), ignore_errors=True)
+                stack.enter_context(cache_file(enabled=False))
+              with self.assertRaises(curry.CompileError) as cm:
+                toolchain.curry2icurry(path, [depdir] + list(curry.path), quiet=True)
+              reports.append(cm.exception.report)
+            self.assertEqual(len(calls), (1, 1, 2)[turn])
+        self.assertIn('Shadowing symbol', reports[0])
+        self.assertIn(foreign, reports[1])
+        self.assertEqual(reports[1], reports[2])
+
+  def test_issue429_source_previews_stay_literal(self):
+    for position in (':23:45', ', line 23.45'):
+      with self.subTest(position=position):
+        def source(first):
+          return 'f = missing -- ' + first + position + '\n'
+        reports = self.issue429_reports(source, 21)
+        preview = next(line for line in reports[0].splitlines()
+            if '| f = missing -- ' in line)
+        self.assertIn(preview, reports[1])
+        self.assertEqual(reports[1], reports[2])
+
   def issue429_reports(self, source, index, dependency=None):
     # Fix only the source directory so replay and fresh have identical paths;
     # the front end and its report are real, and call counts prove the hit.
     with tempfile.TemporaryDirectory() as root, cache_file():
+      first = os.path.join(root, 'one', 'input',
+          'Interactive_429%d1.curry' % index)
+      if callable(source):
+        source = source(first)
       depdir = os.path.join(root, 'dependency')
       if dependency:
         write(os.path.join(depdir, 'Shadow429.curry'), dependency)
