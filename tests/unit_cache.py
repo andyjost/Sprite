@@ -557,6 +557,8 @@ class TestSlot(cytest.TestCase):
         ['Missing/One.curry', 'Missing/Two.curry'])
 
   def test_spaced_only_error_is_cached(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    write('Other/My data/Dependency.curry', '-- dependency\n')
     stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'
     stats = dict(cache.Curry2ICurryCache.stats)
     slot = self.slot('M')
@@ -567,6 +569,45 @@ class TestSlot(cytest.TestCase):
     self.assertEqual(self.slot('M').error, stderr)
     self.assertEqual(cache.Curry2ICurryCache.stats,
         {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
+
+  def test_missing_spaced_only_error_is_not_cached(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    stderr = 'Other/My data/Dependency.curry:4:1 Error: dependency\n'
+    slot = self.slot('M')
+    err = curry.CompileError(stderr)
+    err.stderr = stderr
+    slot.update_error(err)
+    self.assertEqual(rows(self.cachefile), [])
+    self.assertIsNone(self.slot('M').error)
+
+  def test_spaced_header_uses_existing_file(self):
+    self.stack.enter_context(contextlib.chdir(self.tmpdir))
+    path = 'see M.curry'
+    write(os.path.join(self.tmpdir, path), '-- dependency\n')
+    for exists in (True, False):
+      if not exists:
+        os.unlink(path)
+      with self.subTest(exists=exists):
+        for indent in ('', '    ', '\t'):
+          with self.subTest(indent=indent):
+            self.assertEqual(cache.is_program_error(
+                indent + path + ':4:1 Error: dependency'), exists)
+
+  def test_spaced_header_uses_working_directory(self):
+    write(os.path.join(self.tmpdir, 'source', 'My data', 'M.curry'),
+        '-- dependency\n')
+    stderr = 'My data/M.curry:4:1 Error: dependency'
+    with contextlib.chdir(os.path.join(self.tmpdir, 'source')):
+      self.assertTrue(cache.is_program_error(stderr))
+    with contextlib.chdir(self.tmpdir):
+      self.assertFalse(cache.is_program_error(stderr))
+
+  def test_spaced_header_uses_replay_probe_budget(self):
+    line = 'word ' * 1000 + 'Other/My data/Dependency.curry:4:1 Error: dependency'
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      recognized = cache.is_program_error(line + '\n' + line)
+    self.assertEqual(probe.call_count, 128)
+    self.assertFalse(recognized)
 
   def test_miss_update_hit(self):
     stats = dict(cache.Curry2ICurryCache.stats)

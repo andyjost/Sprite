@@ -481,8 +481,9 @@ def is_program_error(stderr):
     return False
   if _PROGRAM_ERROR.search(stderr) is not None:
     return True
-  for begin, end, _ in _positioned_segments(stderr):
-    # Extend only a header's path, never a reference inside diagnostic prose.
+  for begin, end in positioned_paths(stderr):
+    # Extend only a header's path selected by the replay's filesystem rule.
+    # A missing relative spaced path safely leaves the failure uncached.
     # Keep the old pattern above verbatim, including its unusual path spellings.
     line = stderr.rfind('\n', 0, begin) + 1
     if (not stderr[line:begin].strip()
