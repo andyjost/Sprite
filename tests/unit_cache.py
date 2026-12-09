@@ -532,6 +532,13 @@ class TestSlot(cytest.TestCase):
           self.assertEqual(error.__notes__, ['    defined at ' + quote
               + 'Interactive_3 data' + separator + 'Dependency.curry' + quote + ':4:1'])
 
+  def test_compile_notes_without_spaced_candidate_make_no_probe(self):
+    with mock.patch.object(cache.os.path, 'isfile', return_value=False) as probe:
+      error = curry.CompileError('M.curry:1:1 Error: dependency\n'
+          '\tM.curry:2:1\n    "M.curry":3:1')
+    self.assertEqual(error.__notes__, ['\tM.curry:2:1\n    "M.curry":3:1'])
+    self.assertEqual(probe.call_count, 0)
+
   def test_compile_notes_use_replay_probe_budget(self):
     self.stack.enter_context(contextlib.chdir(self.tmpdir))
     # A drive colon discards preceding prose candidates. Keep this relative
@@ -543,8 +550,8 @@ class TestSlot(cytest.TestCase):
     with mock.patch.object(cache.os.path, 'isfile', wraps=os.path.isfile) as probe:
       error = curry.CompileError('M.curry:1:1 Error: dependency\n'
           + line + '\n' + line)
-    # The basename-only header also asks about M.curry once.
-    self.assertEqual(probe.call_count, 129)
+    # The basename-only header needs no filesystem question.
+    self.assertEqual(probe.call_count, 128)
     expected = line
     self.assertEqual(error.__notes__, [expected + '\n' + expected])
 
@@ -569,9 +576,9 @@ class TestSlot(cytest.TestCase):
           probe.reset_mock()
           error = curry.CompileError('M.curry:1:1 Error: dependency\n'
               + line + '\n' + line)
-          self.assertEqual(probe.call_count, 3)
+          self.assertEqual(probe.call_count, 2)
           self.assertEqual(probe.call_args_list,
-              [mock.call('M.curry'), mock.call(filename), mock.call(filename)])
+              [mock.call(filename), mock.call(filename)])
           expected = '    ' + 'word ' * 1000 + 'Dependency.curry:4:1'
           self.assertEqual(error.__notes__, [expected + '\n' + expected])
           self.assertEqual([line[a:b] for a, b in cache.positioned_paths(line)],
@@ -1582,3 +1589,68 @@ class TestCompile(cytest.TestCase):
             texts.append(cytest.readfile(icyfile))
         self.assertEqual(texts[0], texts[1])
         self.assertEqual(cache.icurry_modulename(texts[1]), 'hello')
+
+
+class TestNotesDifferential(cytest.TestCase):
+  def test_existing_path_cases_with_and_without_guard(self):
+    from curry import exceptions
+    import unittest
+    positioned_paths = cache.positioned_paths
+    compared = []
+
+    def checking(text):
+      # Reuse the actual inputs while their files, cwd and Windows simulation
+      # still exist. Clone probe mocks so the comparison does not spend the
+      # budget measured by the original tests.
+      probe = os.path.isfile
+      if isinstance(probe, mock.Mock):
+        probe = mock.Mock(side_effect=probe.side_effect,
+            wraps=probe._mock_wraps, return_value=probe._mock_return_value)
+      with mock.patch.object(cache, 'positioned_paths', positioned_paths), \
+           mock.patch.object(os.path, 'isfile', probe):
+        for report in (text, 'M.curry:1:1 Error: dependency\n    ' + text):
+          guarded = list(exceptions._diagnostic_blocks(report))
+          with mock.patch.object(exceptions, '_note_positioned_paths',
+                                 positioned_paths):
+            unguarded = list(exceptions._diagnostic_blocks(report))
+          self.assertEqual(guarded, unguarded, report)
+          compared.append(report)
+      yield from positioned_paths(text)
+
+    names = [name for name in unittest.defaultTestLoader.getTestCaseNames(TestSlot)
+        if any(word in name for word in
+            ('space', 'position', 'notes', 'program_error', 'tab_only',
+             'foreign_paths'))]
+    suite = unittest.TestSuite(TestSlot(name) for name in names)
+    result = unittest.TestResult()
+    with mock.patch.object(cache, 'positioned_paths', checking):
+      suite.run(result)
+    self.assertEqual(result.errors, [])
+    self.assertEqual(result.failures, [])
+    self.assertGreater(len(compared), len(names))
+
+  def test_lexical_boundaries_with_windows_paths(self):
+    from curry import exceptions
+    import ntpath
+    for path in ('M.curry', 'My\tdata/M.curry', 'My  data/M.curry',
+                 ' M.curry', 'M.curry ', 'relative/My data/M.curry',
+                 r'C:\Temp\My data\M.curry',
+                 r'\\server\share\My data\M.curry'):
+      for quote in ('', "'", '"'):
+        for exists in (False, True):
+          line = '    ' + quote + path + quote + ':4:1 message with spaces'
+          with self.subTest(path=path, quote=quote, exists=exists), \
+               mock.patch.object(os, 'path', ntpath), \
+               mock.patch.object(os, 'sep', '\\'), \
+               mock.patch.object(os, 'name', 'nt'), \
+               mock.patch.object(os, 'getcwd', return_value=r'C:\Temp'), \
+               mock.patch.object(tempfile, 'gettempdir', return_value=r'C:\Temp'), \
+               mock.patch.object(config, 'installed_path', return_value=r'C:\Temp'), \
+               mock.patch.object(ntpath, 'realpath', side_effect=lambda p: p), \
+               mock.patch.object(ntpath, 'isfile', side_effect=lambda p:
+                   exists and p == path.replace('/', '\\')):
+            report = 'M.curry:1:1 Error: dependency\n' + line
+            actual = list(exceptions._diagnostic_blocks(report))
+            with mock.patch.object(exceptions, '_note_positioned_paths',
+                                   cache.positioned_paths):
+              self.assertEqual(actual, list(exceptions._diagnostic_blocks(report)))
