@@ -194,6 +194,7 @@ endif()
 # gc/*.cpp are include fragments selected by memory.cpp, not translation units.
 # Keep the historical translation-unit order: the module registry is
 # initialized before the builtin modules register their tables.
+# This includes object_mapping.cpp and its private object_digest.cpp.
 file(GLOB runtime_sources CONFIGURE_DEPENDS src/curryrt/*.cpp)
 foreach(dir currylib currylib/prelude graph state)
   file(GLOB sources CONFIGURE_DEPENDS "src/curryrt/${dir}/*.cpp")

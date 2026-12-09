@@ -261,7 +261,7 @@ completion manifest.
 The ICurry cache keys a compile by the source and dependency inputs before
 and after it, refusing storage when an existing input differs; only previously
 missing interfaces may enter the resulting key. An edit reverted while the
-compile runs is outside the rules, like editing a loaded module without resetting.
+compile runs is outside the rules.
 An edit during a load or a compile that keeps the file's size and modification
 time is outside the rules.
 Import scanning shares the comment-aware header tokenizer, including comments
@@ -355,13 +355,13 @@ Readers retry a failed open when the product snapshot changed, with at most
 three attempts. Tiered publication tries the product lock without blocking;
 a busy lock leaves the private object in use and the publication to the
 holder of the lock.
-A foreground load after reset on POSIX uses a distinct spelling of the canonical path,
-so that ``dlopen`` opens the new file instead of returning the old mapping;
-it creates no link and no copy. Windows normalizes that spelling. An
-unchanged DLL rejoins its existing registry entry on reload. A background
-compile adopts its completed private generation even after publishing a
-copy for later processes. This pins the checked object through adoption
-when another producer replaces the canonical pathname. It never publishes
+A later load of identical bytes reuses the first mapping on either platform.
+A changed object for that module name is refused before another mapping.
+A background compile uses its completed private object for the first mapping,
+even after publishing a copy for later processes. For a name already mapped,
+it reuses the first object only when its bytes or build recipe match.
+This pins the checked object through adoption when another producer replaces
+the canonical pathname. It never publishes
 over a mapped canonical object. Attached images also retain their files;
 a replacement image uses a fresh private source generation.
 The tests cover mapped readers, collection of live and dead generations and
@@ -558,14 +558,15 @@ Loading creates no product snapshots. Optimizer summaries and import
 fingerprints use the loaded declarations and recorded digests, including
 the object digest for a source-free object.
 
-Editing or rebuilding a loaded module's files without reset is
-outside the module rules; behavior in that process is undefined. This is
-the loaded-module boundary. The next import after reset, or a new process, reads the
-changed files. Three guarantees still
-hold: importers and runtime paths never write the installation, except
-for the documented LLVM cache slot beside its attached image; inlining uses
-the loaded bodies; and tools that need product files verify their digests
-against the load record. Inspection and saved-program reconstruction
+Editing or rebuilding a loaded module's files does not change the loaded
+module. After reset, a source import reads the changed files. If the process
+has mapped a different compiled object for that name, ``interpret:new`` uses
+the current image and ``interpret:off`` raises ``LoadError``. A new process
+can load the rebuilt object.
+Importers and runtime paths do not write the installation, except for the
+documented LLVM cache slot beside its attached image. Inlining uses the
+loaded bodies. Tools that need product files verify their digests against
+the load record. Inspection and saved-program reconstruction
 refuse changed products
 with an error naming the module and asking for reset and import again. Background compilation
 skips a module with changed inputs, logs one INFO message and leaves it
@@ -633,28 +634,41 @@ Reattaching identical bytecode to a reused table preserves its existing
 constants, including addresses held by cached native code. Image literals
 are shared for the process lifetime, with partial applications keyed by the
 function table and missing argument count.
-The loader keeps two process-lifetime records under the native metadata gate.
-``_objects[name]`` is the last-load record: the file and disk digest, updated
-after native opening and the filename check, before Python publication, for
-an ordinary open and for an adoption. ``_ordinary_objects[realpath]`` retains
-the disk digest read before the first successful ordinary open of that path;
-it is never overwritten, adoption does not write it, and it does not verify
-the bytes of a mapping that existed before. After validating dependency
-witnesses, the loader hashes the object once. If the file matches the
-last-load record but differs from the ordinary-open record for its real path,
-it is treated as changed: an ordinary open would return other bytes from the
-retained mapping. All other decisions are unchanged, including the selection
-flags, file switching, unnamed objects, adoption and the mapped-name refusal
-with its image fallback. A return to bytes that the path mapped first goes
-through adoption like any changed object when the last-load record holds a
-later revision. Rebuilt objects must be published by replacement, not written
-in place over a mapped inode.
-
-Four cases remain open: an unchanged consumer keeps its first binding to a
-rebuilt dependency (#359), a load with neither selection flag takes the
-ordinary open for a rebuilt object (#360), another process publishes
-between hashing and opening (#361), and a path first mapped by an adoption
-has no ordinary-open record (#362).
+The native mapping record keeps the first compiled object for each module name
+for the life of the process, with its handle, file evidence and bound tables.
+An entry is ``opening`` while reserved or being bound, ``bound`` after binding,
+or ``uncertain`` after its first load fails with an attached handle; an exception
+before attachment removes the reservation, and a later request cannot replace the
+first failure or a bound entry.
+The loader, native opens, first use and the C++ tier consult the record before
+opening, binding or adopting an object, and refuse incompatible table owners.
+Ordinary loads reuse the first object when its bytes match, while the C++ tier
+also accepts equal nonempty recipes captured from verified build inputs and
+receipts; neither case opens the candidate again.
+A source import under ``interpret=new`` uses its current image after a refusal,
+with one warning for that module per session, while ``interpret=off`` and an
+explicit object load raise ``LoadError``.
+The tier logs dependency refusals and completed-job refusals at INFO; a module's
+own import or pre-submit refusal also warns with ``CurryWarning``, as does its
+completed-job mapping refusal, and warnings can be errors.
+The mode ``interpret=all`` opens no ahead-of-time object but still permits enabled
+JIT compilation.
+A cached ``curry.load`` can return its live module without opening or checking
+bytes, and another path for a live name can retain the already-loaded error.
+Reset and the last caller's departure release no recorded mapping or owner;
+a new process can use a changed compiled object.
+A native library outside the toolchain can cause the operating system to map
+a Curry dependency unknown to the record, so a later request for that name is
+answered as the first request.
+An initializer that calls back into the loader for its own module remains a
+limit of the load protocol.
+A pathname replaced between the evidence read and the operating system open
+is not atomically certified by the evidence (#361).
+The first native bare-name search has no selected file to inspect before the
+operating system opens it, so an inconsistent stated name can be refused only
+after that open.
+Rebuilt objects must be published by replacement, not written in place over
+a mapped inode.
 
 Reset invalidates the interpreter's queued and posted LLVM hot work before
 retiring its modules. An idle child after a fork refreshes its inherited
@@ -751,7 +765,9 @@ of record fields and synonyms.
 Currency is determined by content: source, route, budget and imported image
 digests must agree. Sorted registered primitive names must also agree. A malformed or old image is diagnosed and regenerated
 through translation. A current compiled object takes precedence over a
-current image under ``interpret:new`` and ``interpret:off``; sibling product
+current image under ``interpret:new`` and ``interpret:off``, unless the
+process has mapped a different object for that name. Then ``interpret:new``
+uses the image and ``interpret:off`` raises ``LoadError``. Sibling product
 modification times do not decide that precedence. ``interpret:all`` uses
 images. Modules compiled from text use the same writer and native reader.
 

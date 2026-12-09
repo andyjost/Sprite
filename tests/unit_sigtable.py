@@ -713,7 +713,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == 'nt') as work:
   root = Path(work)
   source = root / 'X.curry'
   source.write_text('module X where\nf :: Int -> Int\nf x = x + 1\n')
-  module = curry.import_(source)
+  import subprocess, sys
+  builder = r"""
+import curry, shutil
+from pathlib import Path
+from curry.backends.cxx import toolchain
+root = Path(ROOT)
+source = root / 'X.curry'
+module = curry.import_(source)
   saved = root / 'saved'
   saved.mkdir()
   # Keep the saved code separate from the loaded module's captured products.
@@ -727,6 +734,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == 'nt') as work:
   shutil.copyfile(obj, product)
   shutil.copyfile(obj + '.imports', str(product) + '.imports')
   shutil.copyfile(cpp, saved / cpp.name)
+  """
+  # The builder owns all mapped objects and exits before the reader.
+  builder = '\n'.join(line[2:] if line.startswith('  ') else line for line in builder.splitlines())
+  result = subprocess.run([sys.executable, '-c', 'ROOT = %r\n' % str(root) + builder],
+      capture_output=True, text=True, timeout=120)
+  assert result.returncode == 0, result.stdout + result.stderr
+  product = root / 'saved' / ('X' + curry.config.module_object_suffix())
   curry.reset()
   module = curry.load(product)
   assert Handle(module).icurry.filename is None

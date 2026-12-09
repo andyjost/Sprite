@@ -162,16 +162,29 @@ class TestPlainDataBOM(cytest.TestCase):
       )
 
   def test_loader_checks(self):
+    # A failed post-open load now retains an uncertain mapping for life.
+    if config.cxx_tool() is None:
+      self.skipTest('no C++ compiler is installed')
+    # The parent can remove mapped DLLs after the child has exited.
+    with tempfile.TemporaryDirectory(prefix='sprite-bom-') as directory:
+      result = cytest.run_in_subprocess(
+          "import unittest, unit_cxx_bom as m; "
+          "case = m.TestPlainDataBOM('_loader_checks'); "
+          "case._bom_directory = %r; " % directory +
+          "suite = unittest.TestSuite([case]); "
+          "result = unittest.TextTestRunner().run(suite); "
+          "raise SystemExit(not result.wasSuccessful())", 180,
+          address_space=2_000_000_000)
+      self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+  def _loader_checks(self):
     '''
     The loader refuses a record of another layout version, a library without
     a record, and a record without a name.  A minimal record of the current
     version loads with empty tables.
     '''
     cxx = config.cxx_tool()
-    if cxx is None:
-      self.skipTest('no C++ compiler is installed')
-    tmpdir = tempfile.mkdtemp(prefix='sprite-bom-')
-    self.addCleanup(shutil.rmtree, tmpdir, ignore_errors=True)
+    tmpdir = self._bom_directory
     include = os.path.realpath(config.installed_path('include'))
 
     def build(name, body):
@@ -192,7 +205,7 @@ class TestPlainDataBOM(cytest.TestCase):
         cmd = [cxx, '/LD', '/std:c++17', '/EHsc', '/I' + include, src,
             '/Fo' + os.path.join(tmpdir, name + '.obj'),
             '/link', '/OUT:' + sofile]
-      subprocess.run(cmd, check=True, capture_output=True, text=True)
+      subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=120)
       return sofile
 
     record = (
@@ -208,15 +221,23 @@ class TestPlainDataBOM(cytest.TestCase):
             'bom::VERSION + (%d)' % offset, '"%s"' % name))
         with self.assertRaisesRegex(curry.LoadError,
             r'layout version \d+, and this runtime reads version \d+'):
-          curryrt.SharedCurryModule(sofile)
+          curryrt.SharedCurryModule(sofile, name)
+        records = [entry for entry in curryrt.object_mappings()
+                   if entry['requested_path'] == sofile]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['state'], 'uncertain')
+        # Retrying used to repeat layout validation after another open.
+        # It now reports the retained first failure before another open.
+        with self.assertRaisesRegex(curry.LoadError, 'first load.*Start a new process'):
+          curryrt.SharedCurryModule(sofile, name)
     sofile = build('CxxBomNone', 'int cxxbom_nothing = 1;')
     with self.assertRaisesRegex(curry.LoadError, '_bom_'):
-      curryrt.SharedCurryModule(sofile)
+      curryrt.SharedCurryModule(sofile, 'CxxBomNone')
     sofile = build('CxxBomNoName', record % ('bom::VERSION', 'nullptr'))
     with self.assertRaisesRegex(curry.LoadError, 'no name'):
-      curryrt.SharedCurryModule(sofile)
+      curryrt.SharedCurryModule(sofile, 'CxxBomNoName')
     sofile = build('CxxBomEmpty', record % ('bom::VERSION', '"CxxBomEmpty"'))
-    shlib = curryrt.SharedCurryModule(sofile)
+    shlib = curryrt.SharedCurryModule(sofile, 'CxxBomEmpty')
     bom = shlib.bom
     self.assertEqual(
         (

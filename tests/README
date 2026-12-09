@@ -276,9 +276,8 @@ edited import after a reload, a module compiled from a string made again
 after a reset, the failure path in the process and under sprite-exec, a
 fresh program under sprite-exec, a curry.load of the object of a module
 while its background compile runs (the loader waits for the compile, after
-a reset as well, and loads the object it wrote; the object of a module
-that runs, or ran, interpreted without a library of its name loaded is
-refused, before and after a reset; issue #109), and the save-then-load
+a reset as well, for a name with no mapping yet, and loads the object it
+wrote; a mapped name refuses a changed object before submission), and the save-then-load
 sequence of the Quickstart twice with an edit between, each in a child
 process.  unit_issue357.py tests whole-file publication by curry.save,
 retained descriptors and mapped objects, interrupted publication with and
@@ -286,10 +285,15 @@ without an old build stamp, permission preservation, replacement of destination
 links, refusal of directory destinations, directory write permission, cleanup,
 and executable programs (issue #357).  unit_loadsave.py
 tests the refusal of a second object of a loaded module name, decided
-before the object is opened (issue #109).  unit_reload.py tests that an
+before the object is opened (issue #109), and cold saved loads built in a
+separate process.  unit_repl_reload.py checks that :load and :reload restart
+under interpret:off too: unchanged objects reuse the first mapping, changed
+objects raise LoadError, and recovery keeps the remembered selection and
+settings at a Prelude prompt.  unit_issue343.py checks changed images, exact
+first-byte reuse and explicit-load refusals while the first mapping stays.  unit_reload.py tests that an
 edited source is not read again within a session (issue #110): import_
 returns the loaded module silently, :load starts a new session and reads
-the sources again (except under interpret:off), and an import warns for another
+the sources again, and an import warns for another
 file of the same module name, the swap refused for an object compiled from an edited
 source, which keeps the module interpreted, and the swap kept for an edit
 of a comment (the check is of the ICurry file, not of the JSON).  An interpreted module that applies
@@ -1388,3 +1392,41 @@ and the retained/removed products of --output --tidy. It also checks that
 explicit C++ builds read image imports without
 opening or adopting compiled Curry objects, including compiler children,
 standalone ICurry, cache restoration, output copies and idle builds.
+unit_first_mapping.py checks the native process record of Curry objects opened
+through the runtime: explicit opens, post-open failures, first-use refusal and
+retry, process-lifetime retention, thread serialization, idle fork inheritance,
+and busy-fork query rejection. Direct native opens retain the heap through OS
+opening and initialization, protecting literal allocation. Native/native and
+native/Python contenders complete with one mapping; changed bytes are refused.
+An initializer that opens itself fails immediately. The record does not
+inventory foreign loads.
+unit_one_object.py checks byte-identical reuse, conflicting source images and
+explicit loads, A/B/A reuse, descriptor-based digest hand-over, native-first
+binding ownership, partial adoption, and notices keyed by session and name.
+It also checks independent C++ jobs of the same build in both adoption orders,
+and refusals for an edited import or another inline budget. Before the second
+adoption, each positive recipe case asserts different candidate bytes and equal
+nonempty recipes, then checks reuse of the first handle. A platform producing
+identical bytes reports a skip because it did not exercise recipe reuse.
+Scenarios that leave a mapping run in bounded child processes. Native heap and
+thread tests rendezvous through events or counters, without fixed sleeps. Linux
+allocation interposition checks failure while constructing a loader error and
+failure after attachment; those fixtures have platform marks. Fault contexts
+reject active reentry and exit on a different thread; abandonment disarms them.
+The record keeps each opened Curry object for process life. Its states are
+opening, bound, and uncertain; there is no found or released state. The object's
+own name is inspected before opening an available file, even with a stated
+name. A contradictory name is refused without changing the record. A first
+native bare-name search still has no selected file to inspect before the OS
+open; its pre-open guarantee awaits a design decision. A nameless caller needs an
+inspectable module name. The Python loader keeps its digest descriptor open
+through the native call; native identity reads decide whether to accept the
+digest. Concurrent file replacement remains outside that evidence (#361).
+Equal bytes reuse the first mapping only with compatible table ownership.
+Verified C++ job recipes additionally admit a rebuild of the same inputs; the
+loader, explicit loads, saved programs and ordinary native callers use byte
+equality. A consumer with a refused import stays interpreted and logs the
+import and reason at INFO. A refusal of the module's own name uses the current
+image under interpret:new, with one notice per session; explicit and
+interpret:off loads raise LoadError. interpret:all opens no AOT object, but an
+enabled C++ JIT can subsequently compile and map a job.

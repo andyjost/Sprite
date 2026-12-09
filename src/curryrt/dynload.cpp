@@ -1,6 +1,8 @@
 #include <cassert>
 #include <filesystem>
 #include "curryrt/dynload.hpp"
+#include "curryrt/object_mapping.hpp"
+#include "curryrt/evaluation.hpp"
 #include "curryrt/exceptions.hpp"
 #include "curryrt/module.hpp"
 #include "curryrt/platform.hpp"
@@ -35,8 +37,8 @@ namespace
   // A mapped object's slots are initialized once, including on reopening.
   struct BoundObject
   {
-    std::weak_ptr<SharedCurryModuleInfo const> info;
-    std::weak_ptr<Module> owner;
+    std::shared_ptr<SharedCurryModuleInfo const> info;
+    std::shared_ptr<Module> owner;
   };
   std::unordered_map<void *, BoundObject> bound_objects;
 
@@ -250,49 +252,96 @@ namespace curryrt
 
   SharedLib::~SharedLib()
   {
+    if(this->_recorded) return;
+    if(!this->_handle) return;
     std::string error;
     if(!platform::unload(this->_handle, &error))
       std::cerr << error << std::endl;
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename)
-    : SharedLib(sofilename), _info()
+    : SharedLib(), _info()
   {
-    this->init(false, process_registry());
+    open(sofilename, sofilename, false, process_registry(), "");
   }
 
   SharedCurryModule::SharedCurryModule(
-      std::string const & sofilename, std::string const & loadpath
-    )
-    : SharedLib(sofilename, loadpath), _info()
+      std::string const & sofilename, std::string const & loadpath)
+    : SharedLib(), _info()
   {
-    this->init(true, process_registry());
+    open(sofilename, loadpath, true, process_registry(), "");
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename,
-      ModuleRegistry const & references)
-    : SharedLib(sofilename), _info()
+      ModuleRegistry const & references, std::string const & name)
+    : SharedLib(), _info()
   {
-    this->init(false, references);
+    open(sofilename, sofilename, false, references, name);
   }
 
   SharedCurryModule::SharedCurryModule(std::string const & sofilename,
-      std::string const & loadpath, ModuleRegistry const & references)
-    : SharedLib(sofilename, loadpath), _info()
+      std::string const & loadpath, ModuleRegistry const & references,
+      std::string const & name)
+    : SharedLib(), _info()
   {
-    this->init(true, references);
+    open(sofilename, loadpath, true, references, name);
+  }
+
+  void SharedCurryModule::open(std::string const & sofilename,
+      std::string const & loadpath, bool fresh, ModuleRegistry const & references,
+      std::string const & name)
+  {
+    ForkWork work;
+    // Native callers need the same uninterrupted hold as Python and the tier:
+    // both OS constructors and the literal initializer run under the heap.
+    HeapScope heap;
+    _sofilename = sofilename;
+    _recorded = true;
+    _handle = mapping_open(sofilename, loadpath, name);
+    auto prior=bound_objects.find(_handle);
+    bool preserve=prior!=bound_objects.end() && prior->second.info;
+    try
+    {
+      init(fresh, references);
+      mapping_bound(_handle);
+    }
+    catch(MappingRefusal const &) { throw; }
+    catch(std::exception const & e) { if(!preserve) mapping_failed(_handle, e.what()); throw; }
+    catch(...) { if(!preserve) mapping_failed(_handle, "unknown failure during binding or initialization"); throw; }
+  }
+
+  SharedCurryModule::SharedCurryModule(std::string const & filename, void * handle,
+      ModuleRegistry const & references, bool fresh) : SharedLib(), _info()
+  {
+    HeapScope heap;
+    _sofilename=filename; _handle=handle; _recorded=true;
+    mapping_check(handle);
+    auto prior=bound_objects.find(handle);
+    bool preserve=prior!=bound_objects.end() && prior->second.info;
+    try
+    {
+      init(fresh,references);
+      // A first tier adoption completes only after Module::adopt succeeds.
+      if(!fresh) mapping_bound(handle);
+    }
+    catch(MappingRefusal const &) { throw; }
+    catch(std::exception const & e) { if(!preserve) mapping_failed(handle,e.what()); throw; }
+    catch(...) { if(!preserve) mapping_failed(handle,"unknown failure during binding or initialization"); throw; }
   }
 
   // A mapped generation retains the slots chosen at its first load.
   void SharedCurryModule::init(bool fresh, ModuleRegistry const & references)
   {
     auto & bound = bound_objects[this->handle()];
-    if(auto existing = bound.info.lock())
+    if(auto existing = bound.info)
     {
       this->_info = existing;
+      if(fresh)
+        if(auto requested=Module::find(references,existing->fullname))
+          check_owner(requested.get());
       registry[existing->fullname] = existing;
       if(!fresh)
-        if(auto owner = bound.owner.lock())
+        if(auto owner = bound.owner)
           process_registry().storage->modules[existing->fullname] = owner;
       return;
     }
@@ -341,6 +390,38 @@ namespace curryrt
     }
     bound_objects[this->handle()] = {this->_info, binder.owner};
     assert(this->_info);
+  }
+
+  void SharedCurryModule::check_owner(Module const * requested) const
+  {
+    mapping_check(handle());
+    auto found=bound_objects.find(handle());
+    if(found==bound_objects.end()) return;
+    auto const & bound=found->second;
+    if(bound.owner)
+    {
+      if(bound.owner.get()!=requested) mapping_conflict(info()->fullname);
+      return;
+    }
+    // The decoded BOM retains the first table identities even when a
+    // native caller bound the static tables before any runtime owner.
+    for(auto const & def: bound.info->bom->types)
+    {
+      auto table=std::get<2>(def);
+      auto other=requested->get_type(table->name);
+      if(other && other!=table) mapping_conflict(info()->fullname);
+      for(size_t i=0;i<table->size;++i)
+      {
+        auto other=requested->get_infotable(table->ctors[i]->name);
+        if(other && other!=table->ctors[i]) mapping_conflict(info()->fullname);
+      }
+    }
+    for(auto const & def: bound.info->bom->functions)
+    {
+      auto table=std::get<2>(def);
+      auto other=requested->get_infotable(table->name);
+      if(other && other!=table) mapping_conflict(info()->fullname);
+    }
   }
 
   SharedCurryModuleInfo const * SharedCurryModule::info() const

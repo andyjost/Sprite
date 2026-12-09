@@ -16,11 +16,15 @@
 #include <malloc.h>
 #include <cstring>
 #else
+#if !defined(__APPLE__)
+#include <link.h>
+#endif
 #include <pthread.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #include <signal.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <cstdint>
 #include <cstdlib>
 #endif
@@ -165,6 +169,12 @@ namespace curryrt { namespace platform {
     HMODULE const module = LoadLibraryExW(widen(path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if(!module && error) *error = last_error_text();
     return module;
+  }
+
+  void * retain_loaded(std::string const & path)
+  {
+    HMODULE module = nullptr;
+    return GetModuleHandleExW(0, widen(path).c_str(), &module) ? module : nullptr;
   }
 
   bool loaded(std::string const & path)
@@ -325,9 +335,14 @@ namespace curryrt { namespace platform {
     return handle;
   }
 
+  void * retain_loaded(std::string const & path)
+  {
+    return dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+  }
+
   bool loaded(std::string const & path)
   {
-    if(void * mapped = dlopen(path.c_str(), RTLD_LAZY | RTLD_NOLOAD))
+    if(void * mapped = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD))
     {
       dlclose(mapped);
       return true;
@@ -359,6 +374,61 @@ namespace curryrt { namespace platform {
   long long process_id() { return getpid(); }
 
 #endif
+
+  std::string loaded_path(void * handle)
+  {
+#if defined(_WIN32)
+    return path_of_object_holding(handle);
+#elif !defined(__APPLE__)
+    link_map * image=nullptr;
+    if(dlinfo(handle,RTLD_DI_LINKMAP,&image)==0 && image && image->l_name)
+      return image->l_name;
+    return {};
+#else
+    // This is a query for a requested Curry object, not an image inventory.
+    auto record=symbol(handle,"_bom_");
+    return record ? path_of_object_holding(record) : std::string();
+#endif
+  }
+
+  FileIdentity file_identity(intptr_t descriptor)
+  {
+    FileIdentity id;
+#if defined(_WIN32)
+    auto handle=reinterpret_cast<HANDLE>(descriptor);
+    FILE_ID_INFO fileid;
+    BY_HANDLE_FILE_INFORMATION info;
+    if(GetFileInformationByHandle(handle,&info))
+    {
+      id.device=info.dwVolumeSerialNumber;
+      id.inode=(uint64_t(info.nFileIndexHigh)<<32)|info.nFileIndexLow;
+      if(GetFileInformationByHandleEx(handle,FileIdInfo,&fileid,sizeof(fileid)))
+      {
+        id.extended=true;
+        id.device=fileid.VolumeSerialNumber;
+        std::memcpy(&id.inode,fileid.FileId.Identifier,8);
+        std::memcpy(&id.high,fileid.FileId.Identifier+8,8);
+      }
+      id.size=(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
+      id.mtime=(((uint64_t(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime)
+                -116444736000000000ULL)*100;
+      id.valid=true;
+    }
+#else
+    struct stat info;
+    if(fstat(static_cast<int>(descriptor),&info)==0)
+    {
+      id.device=info.st_dev; id.inode=info.st_ino; id.size=info.st_size;
+#if defined(__APPLE__)
+      id.mtime=uint64_t(info.st_mtimespec.tv_sec)*1000000000+info.st_mtimespec.tv_nsec;
+#else
+      id.mtime=uint64_t(info.st_mtim.tv_sec)*1000000000+info.st_mtim.tv_nsec;
+#endif
+      id.valid=true;
+    }
+#endif
+    return id;
+  }
 
   bool windows_publication()
   {

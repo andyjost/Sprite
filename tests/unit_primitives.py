@@ -325,6 +325,10 @@ print(json.dumps([curry.eval(E.getProgName).one(), curry.eval(E.getArgs).one()])
         curryrt.register_primitive('ReplacementPrimitive.f', arity, lambda: 0, monadic)
     curry.reset()
     curryrt.register_primitive('ReplacementPrimitive.f', 0, lambda: 4)
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module 'ReplacementPrimitive'.*Start a new process"):
+        curry.compile('module ReplacementPrimitive where\nf :: Int\nf external\n')
+      curry.reset(interpret='all', jit='off')
     M = curry.compile('module ReplacementPrimitive where\nf :: Int\nf external\n')
     self.assertEqual(curry.eval(M.f).one(), 4)
 
