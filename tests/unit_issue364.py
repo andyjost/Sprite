@@ -2,19 +2,48 @@
 import cytest # from ./lib; must be first
 import json
 import os
+import statistics
 import sysconfig
 import unittest
 from unittest import mock
 
 
-# Both builds bound retention over 320 resets, except tracked objects:
-# exclude the first window of instrumentation warm-up (see #402 round 3).
+# Default-build limits are unchanged. Runtime-owned counts use these limits
+# on both builds; free-threaded allocator counts use a longer trend below.
 RETENTION_LIMITS = dict.fromkeys((
     'interpreters', 'python_modules', 'gc_node_count', 'gc_num_roots',
     'gc_literal_count', 'gc_freevar_count', 'gc_configuration_count',
     'gc_queue_count', 'gc_set_count', 'bigint_live_count', 'icurry_count',
     'process_modules', 'session_modules', 'mapped_modules'), 4)
 RETENTION_LIMITS.update(blocks=5120, objects=16)
+
+
+# Keep sampling every 80 resets, extending free-threaded runs to 1340.
+# The median of all pairwise slopes after reset 380 limits the influence
+# of isolated allocator spikes. This finite-horizon guard cannot prove
+# bounded memory or detect every leak smaller than 0.5 per reset.
+ALLOCATOR_STEP = 80
+ALLOCATOR_RATE = 0.5
+CI_ALLOCATOR_SERIES = (
+    ([142236, 142114, 142459, 142063, 142286],
+     [48697, 48604, 48793, 48559, 48701]),
+    ([201285, 201528, 201647, 201688, 201707],
+     [66736, 66737, 66738, 66739, 66740]),
+    ([147932, 148317, 148432, 148476, 148509],
+     [51707, 51802, 51803, 51804, 51805]),
+    ([142279, 142295, 142117, 142301, 142148],
+     [48697, 48698, 48605, 48700, 48607]),
+)
+
+
+def allocator_rate(values, resets):
+  # Thirteen late readings give 78 slopes; up to three arbitrary bad
+  # readings contaminate only 33, leaving a majority of clean pairs.
+  x = resets[-13:]
+  y = values[-13:]
+  return statistics.median((y[j] - y[i]) / (x[j] - x[i])
+                           for i in range(len(x))
+                           for j in range(i + 1, len(x)))
 
 
 # The original default guard: preserve its child text verbatim.
@@ -84,15 +113,20 @@ def sample():
 
 # Warm the measuring machinery too, before the 60-reset warm-up.
 json.dumps(sample())
+free_threaded = bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
+windows = [60, 80, 80, 80, 80] + ([80] * 12 if free_threaded else [])
+resets = []
 samples = []
-for n in (60, 80, 80, 80, 80):
+for n in windows:
   for _ in range(n):
     curry.reset()
   samples.append(sample())
+  resets.append(sum(windows[:len(samples)]))
 print(json.dumps({
     'free_threaded': bool(sysconfig.get_config_var('Py_GIL_DISABLED')),
-    'resets': [60, 140, 220, 300, 380],
-    'retained': samples}))
+    'resets': resets,
+    'retained': samples,
+    'tracked_sample_records': sum(gc.is_tracked(s) for s in samples)}))
 '''
 
 
@@ -117,13 +151,21 @@ class TestIssue364(cytest.TestCase):
                  for j in range(i + 1, len(windows)))
     self.assertLess(growth, 32 * 1024 * 1024, sizes)
     sizes = self.measure(RETAINED_MEMORY, mode, jit)
-    # Collected counts measure retention independently of resident pages.
-    # Allocated blocks can still include caches and delayed frees.
-    # The old object series grew 190/237/96 in its first window, then two
-    # per sample. Allow <16 objects after that window (240 resets), including
-    # sample bookkeeping; other limits still cover all 320 resets.
+    self.check_retained(sizes, free_threaded)
+
+  def check_retained(self, sizes, free_threaded):
+    # Preserve the default guard, including its first-window exclusion
+    # for objects. Free-threaded counts get twelve extra windows: late
+    # slope distinguishes sustained retention from the observed movement.
+    # Each retained sample dict is itself tracked on free-threaded Python;
+    # report that bookkeeping explicitly, without subtracting from counts.
     after = sizes['retained'][-1]
     for name, limit in RETENTION_LIMITS.items():
+      if free_threaded and name in ('blocks', 'objects'):
+        rate = allocator_rate([s[name] for s in sizes['retained']],
+                              sizes['resets'])
+        self.assertLess(rate, ALLOCATOR_RATE, (name, rate, sizes))
+        continue
       before = sizes['retained'][1 if name == 'objects' else 0]
       self.assertLess(after[name] - before[name], limit, (name, sizes))
 
@@ -135,12 +177,13 @@ class TestIssue364(cytest.TestCase):
     print('issue364', mode, jit, sizes)
     return sizes
 
-  def check_samples(self, samples, free_threaded=False, retained=None):
+  def check_samples(self, samples, free_threaded=False, retained=None, resets=None):
     if retained is None:
       retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
     sizes = {'windows': samples, 'growth': samples[1] - samples[0],
              'free_threaded': free_threaded,
-             'resets': [60, 140, 220, 300, 380], 'retained': retained}
+             'resets': resets or [60 + i * (ALLOCATOR_STEP if free_threaded else 80)
+                                  for i in range(5)], 'retained': retained}
     child = mock.Mock(returncode=0, stdout=json.dumps(sizes), stderr='')
     with mock.patch.object(cytest, 'run_in_subprocess', return_value=child), \
          mock.patch.object(os.path, 'exists', return_value=True), \
@@ -178,20 +221,21 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
                      "mode = 'all'\njit = 'off'\n" + expected)
 
   def test_post_warmup_objects(self):
-    for free_threaded in (False, True):
-      retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
-      retained[-1]['objects'] += 16
-      with self.assertRaisesRegex(AssertionError, 'objects'):
-        self.check_samples([100] * 5, free_threaded, retained)
-      for sample in retained[1:]:
-        sample['objects'] = 1100
-      retained[-1]['objects'] += 15
-      self.check_samples([100] * 5, free_threaded, retained)
+    retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
+    retained[-1]['objects'] += 16
+    with self.assertRaisesRegex(AssertionError, 'objects'):
+      self.check_samples([100] * 5, False, retained)
+    for sample in retained[1:]:
+      sample['objects'] = 1100
+    retained[-1]['objects'] += 15
+    self.check_samples([100] * 5, False, retained)
 
   def test_retired_libraries_bounded(self):
     """Repeated resets keep compiled-library reference growth bounded."""
     sizes = self.measure(RETAINED_MEMORY, 'new', 'off')
     retained = sizes['retained']
+    if sizes.get('free_threaded'):
+      self.check_retained(sizes, True)
     if not retained[0]['mapped_modules']:
       self.skipTest('child loaded no compiled library')
     self.assertLess(retained[-1]['retired_libraries'] -
@@ -218,6 +262,51 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
       with self.assertRaises(AssertionError):
         self.check_samples([n * 1024 * 1024 for n in (100, 112, 124, 136, 148)],
                            free_threaded)
+
+  def test_allocator_ci_vectors(self):
+    # Preserve the five CI observations and extend with either a plateau
+    # or repeated observed noise. Extra readings here are synthetic;
+    # the real child measures all seventeen samples.
+    resets = [60 + 80 * i for i in range(17)]
+    for blocks, objects in CI_ALLOCATOR_SERIES:
+      for name, values in (('blocks', blocks), ('objects', objects)):
+        for tail in ([values[-1]] * 12, values[1:] * 3):
+          with self.subTest(name=name, values=values, tail=tail):
+            retained = [dict.fromkeys(RETENTION_LIMITS, 100)
+                        for _ in resets]
+            for row, value in zip(retained, values + tail):
+              row[name] = value
+            self.check_samples([100] * 5, True, retained, resets)
+            # One retained block/object per reset: +80 per window,
+            # +320 in the original run and +1280 in the extended run.
+            for t, row in zip(resets, retained):
+              row[name] += t - resets[0]
+            with self.assertRaisesRegex(AssertionError, name):
+              self.check_samples([100] * 5, True, retained, resets)
+
+  def test_allocator_isolated_spikes(self):
+    resets = [60 + 80 * i for i in range(17)]
+    for name in ('blocks', 'objects'):
+      retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in resets]
+      for i in (5, 10, 15):
+        retained[i][name] += 4000
+      self.check_samples([100] * 5, True, retained, resets)
+      for t, row in zip(resets, retained):
+        row[name] += t - resets[0]
+      with self.assertRaisesRegex(AssertionError, name):
+        self.check_samples([100] * 5, True, retained, resets)
+
+  def test_allocator_rate_boundary(self):
+    for name in ('blocks', 'objects'):
+      for rate in (0.499, 0.5, 1):
+        retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
+        for i, row in enumerate(retained):
+          row[name] += rate * i * ALLOCATOR_STEP
+        if rate < 0.5:
+          self.check_samples([100] * 5, True, retained)
+        else:
+          with self.assertRaisesRegex(AssertionError, name):
+            self.check_samples([100] * 5, True, retained)
 
   def test_early_growth_rejected(self):
     base = 100 * 1024 * 1024
@@ -246,6 +335,8 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
     # Literal expectations pin every limit independently of the decision.
     for free_threaded in (False, True):
       for name in RETENTION_LIMITS:
+        if free_threaded and name in ('blocks', 'objects'):
+          continue
         with self.subTest(free_threaded=free_threaded, count=name):
           limit = 5120 if name == 'blocks' else 16 if name == 'objects' else 4
           retained = [dict.fromkeys(RETENTION_LIMITS, 100) for _ in range(5)]
