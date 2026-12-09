@@ -3,7 +3,7 @@ Implements Interpreter.compile.
 '''
 from ..utility.locking import Lock as _SpriteLock
 
-from .. import config, exceptions, objects, toolchain
+from .. import cache, config, exceptions, objects, toolchain
 from ..utility.procfork import work as fork_work
 from ..objects import handle
 from ..typecheck import goals, sigtable
@@ -108,8 +108,15 @@ def _module_diagnostic(report, original, source, edits, filename):
 
   # Accept either separator spelling of this exact path, never a suffix.
   path = r'[\\/]'.join(re.escape(part) for part in filename.replace('\\', '/').split('/'))
-  reference = re.compile(r'(?<![\w./\\])' + path + r':(\d+):(\d+)(?:-(\d+):(\d+))?')
-  header = re.compile(r'^([^\r\n]*?\.curry):(\d+):(\d+)(?:-(\d+):(\d+))?.*\b(?:Error|Warning):')
+  reference = re.compile(r'(?<![\w./\\])' + path + '(' + cache._SOURCE_POSITION + ')')
+  header = re.compile(r'^([^\r\n]*?\.curry)(' + cache._SOURCE_POSITION + r').*\b(?:Error|Warning):')
+  def coordinates(location):
+    # Recognition belongs to the shared pattern; retain its punctuation and
+    # omitted columns when replacing the coordinates below.
+    if location.startswith(':'):
+      return [point.split(':') for point in location[1:].rstrip(':').split('-')]
+    return [location[len(', line '):].split('.')]
+
   gutter = re.compile(r'^(\s*)(\d+)( \| ?)(.*)$')
   caret = re.compile(r'^(\s*\| )( *)(\^+)(.*)$')
   mapped = []
@@ -123,7 +130,8 @@ def _module_diagnostic(report, original, source, edits, filename):
     match = header.match(text)
     if match:
       own = match[1].replace('\\', '/') == filename.replace('\\', '/')
-      anchor = (int(match[2]), int(match[3])) if own else None
+      point = coordinates(match[2])[0]
+      anchor = (int(point[0]), int(point[1]) if len(point) == 2 else 1) if own else None
       excerpt = None
       caret_gutter = None
     elif own and (match := gutter.match(text)):
@@ -147,14 +155,15 @@ def _module_diagnostic(report, original, source, edits, filename):
     added = False
     def replace(match):
       nonlocal added
-      first = position(match[1], match[2])
-      last = position(match[3], match[4]) if match[3] else first
-      if first is None or last is None:
-        added = True
-        return match[0]
-      location = '%d:%d' % first
-      if match[3]:
-        location += '-%d:%d' % last
+      numbers = []
+      for point in coordinates(match[1]):
+        target = position(point[0], point[1] if len(point) == 2 else 1)
+        if target is None:
+          added = True
+          return match[0]
+        numbers.extend(target[:len(point)])
+      numbers = iter(numbers)
+      location = re.sub(r'\d+', lambda _: str(next(numbers)), match[1])
       return match[0][:match.start(1) - match.start()] + location
     text = reference.sub(replace, text)
     if added:
