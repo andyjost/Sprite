@@ -746,15 +746,23 @@ class Curry2ICurryCache(object):
       interfaces = interfaces or {}
       imports = _read_interface(self.file_out + '.imports') if error is None else None
       try:
-        self.db.execute(
-            'INSERT OR REPLACE INTO [%s]'
-            '(key, name, text, fint, icurry, imports, error, created) '
-            'VALUES(?, ?, ?, ?, ?, ?, ?, ?)' % Curry2ICurryCache.TABLE
-          , ( self.key, name, text
-            , interfaces.get('.fint'), interfaces.get('.icurry')
-            , imports, error, time.time()
-            )
-          )
-        self.db.commit()
+        try:
+          try:
+            self.db.execute(
+                'INSERT OR REPLACE INTO [%s]'
+                '(key, name, text, fint, icurry, imports, error, created) '
+                'VALUES(?, ?, ?, ?, ?, ?, ?, ?)' % Curry2ICurryCache.TABLE
+              , ( self.key, name, text
+                , interfaces.get('.fint'), interfaces.get('.icurry')
+                , imports, error, time.time()
+                )
+              )
+            self.db.commit()
+          finally:
+            self.db.rollback()
+        finally:
+          # No-op after commit/rollback; a single interrupted rollback still
+          # closes this thread's transaction before the exception escapes.
+          self.db.rollback()
       except sqlite3.Error as err:
         _deferred_log(logger, logging.WARNING, 'cannot update the cache: %s', err)

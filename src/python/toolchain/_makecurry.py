@@ -29,11 +29,20 @@ class CompileClock(object):
     return self
 
   def __exit__(self, *exc_info):
-    self._local.depth -= 1
-    if self._local.depth == 0:
-      elapsed = time.perf_counter() - self._local.start
-      with self._lock:
-        self.seconds += elapsed
+    try:
+      depth = self._local.depth - 1
+      self._local.depth = depth
+      if depth == 0:
+        elapsed = time.perf_counter() - self._local.start
+        with self._lock:
+          self.seconds += elapsed
+    finally:
+      # Capture can itself be interrupted before the decrement. Repeat only
+      # restoration, never accumulation: an interrupted sample may be lost,
+      # but cannot be counted twice or hide later compilations as nested.
+      if 'depth' not in locals():
+        depth = self._local.depth - 1
+      self._local.depth = depth
 
 compile_clock = CompileClock()
 
@@ -234,17 +243,28 @@ class ToolchainContext(object):
               link=False, publish=True)
         if self.currentfile not in self.intermediates:
           self.intermediates.append(self.currentfile)
+    try:
+      self._tidy()
+    finally:
+      self._tidy()
+
+  def _tidy(self):
     if self.tidy:
       for intermediate in dict.fromkeys(self.intermediates):
         if intermediate.endswith(('.icy', '.img')):
           continue
         logger.debug('Removing intermediate %r', intermediate)
-        os.unlink(intermediate)
+        try:
+          os.unlink(intermediate)
+        except FileNotFoundError:
+          pass
         if intermediate.endswith('.py'):
           # The toolchain writes the bytecode cache beside a Python file.
           cache = importlib.util.cache_from_source(intermediate)
-          if os.path.exists(cache):
+          try:
             os.unlink(cache)
+          except FileNotFoundError:
+            pass
 
   @property
   def copy_required(self):
