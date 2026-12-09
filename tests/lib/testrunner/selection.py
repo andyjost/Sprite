@@ -62,6 +62,7 @@ WINDOWS_UNIT_REQUIRED = (
     'unit_issue385.py',
     'unit_issue387.py',
     'unit_issue388.py',
+    'unit_issue404.py',
     'unit_jit_cache.py',
     'unit_modules_review.py',
     'unit_one_object.py',
