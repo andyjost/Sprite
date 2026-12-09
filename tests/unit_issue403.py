@@ -19,7 +19,7 @@ class TestRecordMetadata(cytest.TestCase):
         with fields:
           module = curry.compile('data Box = Box { %s :: Int }\n'
               'data Outer = Outer Box Box\n'
-              'f :: Box -> Box\nf x = x\n' % label, name='RecordValue403')
+              'f :: Box -> Box\nf x = x\n' % label, name='RecordValue403_' + field)
         constructor = module.Box
         value = constructor(7)
         for operation, read in (
@@ -39,7 +39,7 @@ class TestRecordMetadata(cytest.TestCase):
         curry.reset()
         for read in (curry.show, curry.typeof, curry.term):
           with self.subTest(stale=read.__name__):
-            with self.assertRaisesRegex(curry.StaleError, 'RecordValue403'):
+            with self.assertRaisesRegex(curry.StaleError, module.__name__):
               read(value)
 
   def test_ordinary_metadata(self):
