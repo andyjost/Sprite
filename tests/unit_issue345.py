@@ -4,7 +4,7 @@ import tempfile, unittest
 
 
 FIXTURE = r'''
-import concurrent.futures, contextlib, dis, errno, os, pathlib, signal, sys
+import concurrent.futures, contextlib, errno, os, pathlib, signal, sys
 import tempfile, threading
 from unittest import mock
 import curry
@@ -50,15 +50,16 @@ def parents(frame):
 @contextlib.contextmanager
 def inject(function, target, when=lambda frame: True, outer=False):
   error = KeyboardInterrupt('injected context exit')
-  fired, active = [], set()
-  yields = {instruction.offset for instruction in dis.get_instructions(function)
-            if instruction.opname == 'YIELD_VALUE'}
+  fired, active, resumed = [], set(), set()
   def trace(frame, event, arg):
     if frame.f_code is function.__code__:
       if event == 'call':
-        active.add(id(frame))
-      elif event == 'return' and frame.f_lasti not in yields:
-        active.discard(id(frame))
+        if frame in active:
+          resumed.add(frame)
+        active.add(frame)
+      elif event == 'return' and frame in resumed:
+        resumed.remove(frame)
+        active.remove(frame)
     if (frame.f_code is function.__code__ and event == 'line'
         and frame.f_lineno == target and when(frame)
         and (not outer or len(active) == 1)):
@@ -119,18 +120,21 @@ def action(path):
 # Discover the executed cleanup boundaries after the generator's yield.
 # This covers conditions and registry bookkeeping as well as release calls,
 # without tying the regression to the spelling of the implementation.
-boundaries, resumed = [], set()
-yields = {instruction.offset for instruction in dis.get_instructions(function)
-          if instruction.opname == 'YIELD_VALUE'}
+boundaries, entered, resumed = [], set(), set()
+# A second call for the same frame resumes this single-yield context manager.
+# Keep frames themselves so a later invocation cannot reuse a recorded id.
 def record(frame, event, arg):
   if frame.f_code is function.__code__ and relevant(frame):
-    if event == 'return' and frame.f_lasti in yields:
-      resumed.add(id(frame))
-    if event == 'line' and id(frame) in resumed:
+    if event == 'call':
+      if frame in entered:
+        resumed.add(frame)
+      entered.add(frame)
+    if event == 'line' and frame in resumed:
       if frame.f_lineno not in boundaries:
         boundaries.append(frame.f_lineno)
-    if event == 'return' and frame.f_lasti not in yields:
-      resumed.discard(id(frame))
+    if event == 'return' and frame in resumed:
+      resumed.remove(frame)
+      entered.remove(frame)
   return record
 with fixture() as (interp, caller, source, path):
   run = action(path)

@@ -31,23 +31,22 @@ def caller_value(interp):
     if token is not None:
       variable.reset(token)
 
-boundaries, suspended, active = [], set(), set()
+boundaries, resumed, active = [], set(), set()
 with fixture(literate=True) as (interp, caller, source, path):
   with caller_value(interp) as (function, variable, previous_value):
-    yields = {instruction.offset for instruction in dis.get_instructions(function)
-              if instruction.opname == 'YIELD_VALUE'}
+    # Keep an entered frame active across its yield; its next call resumes it.
     def record(frame, event, arg):
       if frame.f_code is function.__code__:
         if event == 'call':
-          active.add(id(frame))
-        if event == 'return' and frame.f_lasti in yields:
-          suspended.add(id(frame))
-        if event == 'line' and id(frame) in suspended and len(active) == 1:
+          if frame in active:
+            resumed.add(frame)
+          active.add(frame)
+        if event == 'line' and frame in resumed and len(active) == 1:
           if frame.f_lineno not in boundaries:
             boundaries.append(frame.f_lineno)
-        if event == 'return' and frame.f_lasti not in yields:
-          suspended.discard(id(frame))
-          active.discard(id(frame))
+        if event == 'return' and frame in resumed:
+          resumed.remove(frame)
+          active.remove(frame)
       return record
     previous = sys.gettrace()
     try:
