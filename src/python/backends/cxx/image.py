@@ -597,7 +597,7 @@ def ensure(interp, icyfile, currypath=None, importing=False):
   from ...toolchain import _findcurry
   with _findcurry.loader_inputs(), _findcurry.resolving(interp):
     changed = None
-    for _ in range(_MAX_IMAGE_ATTEMPTS):
+    for attempt in range(_MAX_IMAGE_ATTEMPTS):
       try:
         session = interp._session
         result = _ensure(interp, icyfile, currypath, importing)
@@ -607,6 +607,8 @@ def ensure(interp, icyfile, currypath=None, importing=False):
         break
       except _InputChanged as exc:
         changed = exc
+        if attempt + 1 < _MAX_IMAGE_ATTEMPTS:
+          logger.info("inputs changed during image translation; retrying: %s", exc)
         if exc.icyfile is not None:
           icyfile = exc.icyfile
     else:
@@ -651,12 +653,13 @@ def _ensure(interp, icyfile, currypath=None, importing=False):
     interp._import_(_interfaces.imports(icyfile), currypath=currypath)
     search = _findcurry.import_path(interp, currypath)
     search = interp.path if search is None else search
-    if _curry2icurry.icurry_is_stale(icyfile, search):
+    stale = _curry2icurry.icurry_stale_reason(icyfile, search)
+    if stale is not None:
       if source == icyfile or not os.path.isfile(source):
         raise ValueError('stale ICurry imports without source for rebuilding')
       with _destination.publication(importing):
         selected = _curry2icurry.curry2icurry(source, search)
-      raise _InputChanged('ICurry rebuilt before image translation', selected)
+      raise _InputChanged('ICurry rebuilt before image translation: ' + stale, selected)
   path = _path(interp, source)
   if not importing:
     from . import tiered
