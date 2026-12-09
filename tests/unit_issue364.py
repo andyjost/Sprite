@@ -20,7 +20,7 @@ RETENTION_LIMITS.update(blocks=5120, objects=16)
 
 
 # Keep sampling every 80 resets, extending free-threaded runs to 1340.
-# The median of all pairwise slopes after reset 380 limits the influence
+# The median of all pairwise slopes from reset 380 onward limits the influence
 # of isolated allocator spikes. This finite-horizon guard cannot prove
 # bounded memory or detect every leak smaller than 0.75 per reset.
 # The strict limit is 60 counts per 80-reset window, above CI drift of 33; a
