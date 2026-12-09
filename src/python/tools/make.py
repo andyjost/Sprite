@@ -482,6 +482,13 @@ def _make_one(program_name, plan, name, args, kwds, *, dependencies_built=False)
         if job is target:
           continue
         source = _filenames.curryfilename(job.currentfile)
+        if args.so:
+          compiler = plan.stages[-2].step
+          # An earlier target may have built this import privately. Validate
+          # the command's receipt before rebuilding from the original source.
+          if compiler.build.object(_filenames.module_name(source),
+              compiler, job.currypath) is not None:
+            continue
         _reset_changed_imports(plan.interp, source, plan=plan)
         toolchain.makecurry(plan, source, job.currypath,
             is_sourcefile=True, resolved_path=True, image_importing=True)

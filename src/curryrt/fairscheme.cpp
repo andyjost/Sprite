@@ -30,12 +30,60 @@
 
 namespace curryrt
 {
+  // Only the outermost scheduler may drain this debt: every step of the
+  // state must have unwound. Clear it before collecting, since finalizers
+  // can enter another evaluation. Normal mode services the request once;
+  // stress mode owes a collection for every counted step since the last.
+  static void collect_pending(RuntimeState * rts)
+  {
+    // A callback may have forked while the heap was owned. Such a child
+    // must leave the inherited graph and its finalizers untouched.
+    fork_check();
+    assert(!rts->in_recursive_call());
+    size_t const steps = rts->gc_steps;
+    rts->gc_steps = 0;
+    if(g_gc_collect)
+    {
+      run_gc();
+      // A finalizer can fork too: reject its child before another
+      // collection or the caller's next access to the graph.
+      fork_check();
+      if(gc_stress())
+        for(size_t i = 1; i < steps; ++i)
+        {
+          run_gc();
+          fork_check();
+        }
+    }
+  }
+
   Expr RuntimeState::procD()
   {
     HeapScope lock;
     if(this->escalated && !on_evaluation_worker())
       return worker_evaluate(*this);
-    Expr value = this->procD_loop();
+    Expr value;
+    try
+    {
+      value = this->procD_loop();
+    }
+    catch(...)
+    {
+      // As in heap_dispose, do no cleanup in an unsafe fork child,
+      // including construction of the collector's evaluation scope.
+      if(fork_poisoned()) throw;
+      // A limit or host exception can interrupt a counted step, including
+      // restart propagation. Nested callers must unwind first. Leave no
+      // debt on a low-level state that its caller might resume afterward.
+      if(!this->in_recursive_call())
+      {
+        // procD_loop's scope has unwound too. A different state's caller
+        // may still be in a step, so restore the collector's nesting guard.
+        EvaluationScope evaluation_scope;
+        collect_pending(this);
+      }
+      throw;
+    }
     if(this->escalation_requested)
     {
       this->escalation_requested = false;
@@ -148,7 +196,7 @@ namespace curryrt
         case E_GC      : C->forced_rotate = true;
                          if(this->in_recursive_call())
                            return this->yield_control(E_GC);
-                         run_gc();
+                         collect_pending(this);
                          continue;
         // E_ROTATE names the queue to rotate (see check_interrupts).  A
         // nested procD rotates its own queue as well, when that queue holds
@@ -173,6 +221,15 @@ namespace curryrt
                          }
                          this->rotate_target = nullptr;
                          this->rotate(Q, true);
+                         // Keep the chosen rotation and queue order. If
+                         // its target was nested, hand collection outward
+                         // only after rotating; do not force the new front.
+                         if(g_gc_collect)
+                         {
+                           if(this->in_recursive_call())
+                             return this->yield_control(E_GC);
+                           collect_pending(this);
+                         }
                          continue;
         case E_UNWIND  : if(this->unwind(Q, C))
                            continue;
@@ -194,7 +251,14 @@ namespace curryrt
         case E_DIVERGE : C->forced_rotate = true;
                          return this->yield_control(E_DIVERGE);
         case E_YIELD   : {
+                           fork_check();
+                           // emit_step counts itself. Its event is no
+                           // longer in the graph, so root it across GC.
                            Node * event = this->stream_event;
+                           gc_add_root(event);
+                           std::unique_ptr<Node, decltype(&gc_remove_root)>
+                               keep_event(event, gc_remove_root);
+                           collect_pending(this);
                            this->stream_event = nullptr;
                            this->stream_yielded = true;
                            C->scan.reset();
@@ -203,7 +267,16 @@ namespace curryrt
         case E_ERROR   : C->raise_error();
         case E_RESIDUAL: this->rotate(Q);
                          continue;
-        case E_RESTART : tag = inspect::tag_of(C->root);
+        case E_RESTART : // All steps of this scheduler have now unwound.
+                         // A nested scheduler defers collection to the
+                         // outermost one through the ordinary E_GC path.
+                         if(g_gc_collect)
+                         {
+                           tag = E_GC;
+                           goto redoD;
+                         }
+                         this->gc_steps = 0;
+                         tag = inspect::tag_of(C->root);
                          goto redoD;
         // A set guard at the root: the value of the set function is a
         // sub-term of its guarded argument (set1 id x).  The guard is a node
@@ -350,7 +423,9 @@ namespace curryrt
     // in-place rewrite every step left a forward node, and the check ran
     // when a consumer compressed it.  E_RESTART passes unchanged: it tells
     // every enclosing step that the root was replaced (replace_freevar), and
-    // each of them counts it on the way out; the next step checks.
+    // each of them counts it on the way out. The scheduler services the
+    // deferred collection after they have all unwound, without advancing
+    // the rotation clock that has always excluded these returns.
     if(status >= E_RESTART)
     {
       // The step limit (see step_limit): the evaluation ends after this

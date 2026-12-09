@@ -1,3 +1,4 @@
+#include "curryrt/object_mapping.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -270,7 +271,9 @@ namespace curryrt
 
   void Module::link(std::shared_ptr<SharedCurryModule> const & shlib)
   {
-    if(shlib)
+    if(!shlib) return;
+    shlib->check_owner(this);
+    try
     {
       assert(shared());
       if(!impl->pinned)
@@ -284,12 +287,7 @@ namespace curryrt
         // entry: nothing changes.
         if(this->impl->shlib == shlib || this->impl->shlib->bom() == shlib->bom())
           return;
-        // A second library of the module: the object of a later compile,
-        // loaded over the tables of the first (the compile on first use of
-        // a module whose object was loaded before, say).  The tables may
-        // hold steps of either, so the first stays mapped for the life of
-        // the process, and the module names the newest.
-        g_kept_libraries.push_back(this->impl->shlib);
+        mapping_conflict(name);
       }
       this->impl->shlib = shlib;
       for(auto && typedef_: shlib->info()->bom->types)
@@ -314,7 +312,13 @@ namespace curryrt
         this->impl->symbols[info->name] = info;
       }
     }
+    catch(std::exception const & e)
+    {
+      mapping_failed(shlib->handle(), e.what());
+      throw;
+    }
   }
+
 
   // The tables made at run time are freed with the module, unless one of
   // its functions is interpreted (curryrt/icurry.hpp) or the materializer asked
@@ -413,27 +417,37 @@ namespace curryrt
     )
   {
     assert(shlib);
-    size_t swapped = 0;
-    for(auto const & step: steps)
+    shlib->check_owner(this);
+    try
     {
-      InfoTable * info = const_cast<InfoTable *>(step.second);
-      if(!info)
-        continue;
-      if(is_interpreted_step(info->step))
+      size_t swapped = 0;
+      for(auto const & step: steps)
       {
-        auto compiled = (stepfunc_type) platform::symbol(
-            shlib->handle(), step.first.c_str()
-          );
-        if(!compiled)
+        InfoTable * info = const_cast<InfoTable *>(step.second);
+        if(!info)
           continue;
-        info->step = compiled;
-        info->aux = nullptr;
+        if(is_interpreted_step(info->step))
+        {
+          auto compiled = (stepfunc_type) platform::symbol(
+              shlib->handle(), step.first.c_str()
+            );
+          if(!compiled)
+            continue;
+          info->step = compiled;
+          info->aux = nullptr;
+        }
+        if(info->step && !is_interpreted_step(info->step))
+          ++swapped;
       }
-      if(info->step && !is_interpreted_step(info->step))
-        ++swapped;
+      mapping_adoption_checkpoint();
+      this->link(shlib);
+      return swapped;
     }
-    this->link(shlib);
-    return swapped;
+    catch(std::exception const & error)
+    {
+      mapping_failed(shlib->handle(), error.what());
+      throw;
+    }
   }
 
   // The binding of a compiled object; see module.hpp.

@@ -28,10 +28,14 @@ class TestCompileModules(cytest.TestCase):
     old = module.f
     self.assertEqual(curry.eval(old).one(), 7)
     curry.reset()
-    module = curry.compile('module TextPackage.Child where\nf :: Int\nf = 8')
-    from curry.lib import TextPackage
-    self.assertEqual(curry.eval(module.f).one(), 8)
-    self.assertIs(TextPackage.Child, module)
+    if curry.flags['interpret'] == 'off':
+      with self.assertRaisesRegex(curry.LoadError, "module 'TextPackage.Child'.*Start a new process"):
+        module = curry.compile('module TextPackage.Child where\nf :: Int\nf = 8')
+    else:
+      module = curry.compile('module TextPackage.Child where\nf :: Int\nf = 8')
+      from curry.lib import TextPackage
+      self.assertEqual(curry.eval(module.f).one(), 8)
+      self.assertIs(TextPackage.Child, module)
     with self.assertRaises(curry.StaleError):
       curry.eval(old).one()
 
@@ -86,9 +90,14 @@ class TestCompileModules(cytest.TestCase):
     made again takes the tables of the first back (unit_cxx_tiered.py).
     '''
     first = curry.compile('f :: Int\nf = 1', name='Dup')
+    self.assertEqual(curry.eval(first.f).one(), 1)
+    with self.assertRaises(curry.ModuleExistsError):
+      curry.compile('f :: Int\nf = 2', name='Dup')
     curry.reset()
-    second = curry.compile('f :: Int\nf = 2', name='Dup')
-    self.assertEqual(curry.eval(second.f).one(), 2)
+    with self.assertRaisesRegex(curry.LoadError, "module 'Dup'.*Start a new process"):
+      curry.compile('f :: Int\nf = 2', name='Dup')
+    with self.assertRaises(curry.StaleError):
+      first.f
     del first
 
   @REFUSED_UNDER_OFF

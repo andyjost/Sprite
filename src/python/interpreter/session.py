@@ -451,6 +451,7 @@ def _load_object(interp, path, _saved_payload=False):
       setattr(module, '.interface_file', os.path.join(directory.name, name + '.fint'))
     return module
   except Exception as error:
-    if isinstance(error, exceptions.StaleError):
+    from ..backends.cxx.curryrtbindings import _curryrtbindings
+    if isinstance(error, exceptions.StaleError) or _curryrtbindings._is_mapping_refusal(error):
       raise
     raise exceptions.LoadError('cannot load %r on backend %r: %s' % (path, backend, error)) from None

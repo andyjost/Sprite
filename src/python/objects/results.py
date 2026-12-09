@@ -22,25 +22,41 @@ def _consuming(function):
         self._busy = False
   return call
 
-from ..exceptions import NoValueError, ManyValuesError, SuspensionError
+from ..exceptions import NoValueError, ManyValuesError, StaleError, SuspensionError
 
 class Results(Iterator):
   '''A lazy search. Closing it releases the evaluation.'''
-  def __init__(self, values, text):
+  def __init__(self, values, text, check=None):
     self._lock = _SpriteLock()
     self._busy = False
     self._values = values
     self._text = text
+    self._check = check
+    self._stale_message = None
 
   def __iter__(self):
     return self
 
   @_consuming
   def __next__(self):
-    if self._values is None:
-      raise StopIteration
+    if self._stale_message is not None:
+      raise StaleError(self._stale_message)
     try:
+      if self._check is not None:
+        self._check()
+      if self._values is None:
+        raise StopIteration
       return next(self._values)
+    except StaleError as error:
+      # Preserve the first wording, whether the wrapper or generator raised.
+      # A stale item in a current search is still an ordinary terminal error.
+      if self._check is not None:
+        try:
+          self._check()
+        except StaleError:
+          self._stale_message = str(error)
+      self._close()
+      raise
     except SuspensionError:
       self._close()
       raise SuspensionError('Evaluation suspended: %s' % self._text) from None
@@ -80,8 +96,11 @@ class Results(Iterator):
     self.close()
 
   def __repr__(self):
-    return '<Results of %s%s>' % (self._text,
-        ', closed' if self._values is None else '')
+    try:
+      return '<Results of %s%s>' % (self._text,
+          ', closed' if self._values is None else '')
+    except StaleError:
+      return '<Results (stale)>'
 
 class Stream(Iterator):
   '''The ordered values yielded by an I/O action; result is set at its end.'''
@@ -90,18 +109,25 @@ class Stream(Iterator):
     self._busy = False
     self._values = values
     self.result = None
+    self._stale_message = None
 
   def __iter__(self):
     return self
 
   @_consuming
   def __next__(self):
+    if self._stale_message is not None:
+      raise StaleError(self._stale_message)
     if self._values is None:
       raise StopIteration(self.result)
     try:
       return next(self._values)
     except StopIteration as done:
       self.result = done.value
+      self._close()
+      raise
+    except StaleError as error:
+      self._stale_message = str(error)
       self._close()
       raise
     except BaseException:
@@ -170,9 +196,15 @@ class Bindings(Mapping):
 
   @entry
   def __str__(self):
+    from .terms import check_live
+    check_live(self)
     return self._show(self._context())
 
-  __repr__ = __str__
+  def __repr__(self):
+    try:
+      return str(self)
+    except StaleError:
+      return '<Bindings (stale)>'
 
 class Answer(NamedTuple):
   '''A value and its bindings. Its text is the REPL's answer line.'''
@@ -182,6 +214,8 @@ class Answer(NamedTuple):
   @entry
   def __str__(self):
     from .termshow import show
+    from .terms import check_live
+    check_live(self)
     context = self.bindings._context(self.value)
     bindings = self.bindings._show(context)
     value = show(self.value, context=context)
