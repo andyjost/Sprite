@@ -1,0 +1,2481 @@
+{
+  "complete": true,
+  "mode": "load",
+  "index": {
+    "date": "2026-11-04",
+    "sha256": "4380eee34d12d0f5be6b80ec07007c2fe09fdf90472ba59e7448a503287e8684",
+    "digest_algorithm": "SHA256 of sorted relative manifest names, NUL, manifest bytes, NUL",
+    "versions": {
+      "abstract-curry": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "abstract-haskell": [
+        "2.0.0",
+        "3.0.0"
+      ],
+      "addtypes": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.2.0",
+        "4.0.0"
+      ],
+      "allvalues": [
+        "3.0.0",
+        "4.0.0"
+      ],
+      "ansi-terminal": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "array": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "assoc-legacy": [
+        "1.0.0"
+      ],
+      "base": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0",
+        "3.4.0"
+      ],
+      "benchmark-papers": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "bindata": [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "3.0.0"
+      ],
+      "binint": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "boxes": [
+        "0.0.1",
+        "0.0.2",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "bpmn2bpel": [
+        "0.0.1",
+        "0.1.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "call-analysis": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.2.0",
+        "3.3.0"
+      ],
+      "casc": [
+        "0.0.1",
+        "2.0.0"
+      ],
+      "cass": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.0.1",
+        "3.1.0",
+        "4.0.0",
+        "4.1.0",
+        "5.0.0"
+      ],
+      "cass-analysis": [
+        "0.0.1",
+        "0.0.2",
+        "0.0.3",
+        "0.0.4",
+        "2.0.0",
+        "3.0.0",
+        "3.0.1",
+        "3.1.0",
+        "4.0.0",
+        "5.0.0"
+      ],
+      "ccti": [
+        "0.0.1"
+      ],
+      "cdbi": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0"
+      ],
+      "chr-curry": [
+        "0.0.1",
+        "1.0.0",
+        "2.0.0",
+        "2.1.0",
+        "3.0.0",
+        "3.2.0"
+      ],
+      "clp-pakcs": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0",
+        "3.2.0"
+      ],
+      "clpbool": [
+        "0.0.1",
+        "2.0.0",
+        "2.1.0"
+      ],
+      "clpfd-smt": [
+        "0.0.1",
+        "0.0.2"
+      ],
+      "combinatorial": [
+        "1.0.0",
+        "3.0.0",
+        "3.2.0"
+      ],
+      "containers": [
+        "3.0.0"
+      ],
+      "contract-prover": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "contracts": [
+        "0.0.1",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "coosy": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "cpc": [
+        "0.0.1"
+      ],
+      "cpm": [
+        "0.0.1",
+        "0.0.2",
+        "0.0.3",
+        "0.0.4",
+        "0.1.0",
+        "0.1.1",
+        "0.2.0",
+        "0.2.1",
+        "0.2.2",
+        "0.2.3",
+        "1.0.0",
+        "2.0.0",
+        "2.1.0",
+        "2.1.1",
+        "2.2.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0"
+      ],
+      "cpm-manage": [
+        "0.0.1",
+        "0.0.2",
+        "0.0.3",
+        "2.0.0",
+        "2.1.0",
+        "2.2.0",
+        "3.0.0"
+      ],
+      "cpm-query": [
+        "0.1.0",
+        "1.0.0"
+      ],
+      "cpns": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "cryptohash": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "csv": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "curry-ast": [
+        "2.0.0",
+        "2.1.0",
+        "2.2.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "curry-interface": [
+        "1.0.0",
+        "2.0.0",
+        "2.0.1"
+      ],
+      "curry-repl": [
+        "0.0.1",
+        "1.0.0",
+        "1.1.0",
+        "1.1.1",
+        "1.2.0"
+      ],
+      "curry-resources": [
+        "1.0.0"
+      ],
+      "curry-source": [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0"
+      ],
+      "curry2js": [
+        "0.2.0",
+        "2.0.0"
+      ],
+      "currybrowse": [
+        "0.5.0",
+        "2.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "currycheck": [
+        "1.0.0",
+        "1.0.1",
+        "1.1.0",
+        "2.0.0",
+        "3.0.0",
+        "3.2.0",
+        "4.0.0"
+      ],
+      "currydoc": [
+        "0.8.2",
+        "0.8.3",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "4.0.0",
+        "4.1.0",
+        "5.0.0"
+      ],
+      "currypath": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "currypp": [
+        "0.3.0",
+        "0.3.1",
+        "0.3.2",
+        "2.0.0",
+        "2.1.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0"
+      ],
+      "db-pakcs": [
+        "1.0.0"
+      ],
+      "det-parse": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "dimacs": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "directory": [
+        "3.0.0"
+      ],
+      "distribution": [
+        "3.0.0"
+      ],
+      "dsdcurry": [
+        "1.0.0"
+      ],
+      "easycheck": [
+        "0.0.1",
+        "3.0.0",
+        "3.2.0"
+      ],
+      "ertools": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "exact-print": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "execpath": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "extra": [
+        "3.0.0"
+      ],
+      "failfree": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "filepath": [
+        "3.0.0"
+      ],
+      "finite-map": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "fl-parser": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "flatcurry": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0",
+        "4.0.0",
+        "5.0.0"
+      ],
+      "flatcurry-addtypes": [
+        "1.0.0"
+      ],
+      "flatcurry-annotated": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0",
+        "3.3.0",
+        "4.0.0"
+      ],
+      "flatcurry-compact": [
+        "0.0.1",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "flatcurry-elim-newtype": [
+        "1.0.0"
+      ],
+      "flatcurry-smt": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "flatcurry-transform": [
+        "0.0.1",
+        "0.0.2"
+      ],
+      "flatcurry-type-annotated": [
+        "3.3.0",
+        "3.4.0",
+        "4.0.0"
+      ],
+      "flatcurry-typed": [
+        "3.0.0"
+      ],
+      "flatcurry-xml": [
+        "1.0.0"
+      ],
+      "frontend-exec": [
+        "0.0.1",
+        "3.0.0",
+        "3.3.0"
+      ],
+      "global": [
+        "3.0.0",
+        "3.1.0",
+        "3.2.0"
+      ],
+      "global-variables": [
+        "1.0.0",
+        "1.1.0"
+      ],
+      "golang": [
+        "1.0.0"
+      ],
+      "graph-inductive": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "graphviz": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "gui": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "html": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0",
+        "2.1.0"
+      ],
+      "html-cgi": [
+        "0.0.1"
+      ],
+      "html2": [
+        "0.0.1",
+        "0.1.0",
+        "1.0.0",
+        "3.0.0",
+        "3.3.0",
+        "3.4.0",
+        "3.5.0",
+        "3.5.1",
+        "3.5.2",
+        "3.6.0"
+      ],
+      "icurry": [
+        "2.0.0",
+        "3.0.0",
+        "3.0.1",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0"
+      ],
+      "importusage": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "inversion": [
+        "3.0.0"
+      ],
+      "io-extra": [
+        "3.0.0"
+      ],
+      "javascript": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "json": [
+        "0.0.2",
+        "0.0.3",
+        "2.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "julia": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "keydb": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "mail-utils": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "makefile": [
+        "0.0.1",
+        "0.0.2",
+        "0.0.3",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "markdown": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0"
+      ],
+      "ninja": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "nonstrictunif-optimize": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "opt-parse": [
+        "0.0.3",
+        "3.0.0"
+      ],
+      "peano": [
+        "1.0.0",
+        "1.1.0"
+      ],
+      "peval": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "peval-noshare": [
+        "0.0.1",
+        "0.1.0"
+      ],
+      "pflp": [
+        "1.0.0",
+        "1.0.1",
+        "2.0.0",
+        "2.1.0"
+      ],
+      "plural-arguments": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "ports": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0"
+      ],
+      "printf": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "process": [
+        "3.0.0"
+      ],
+      "profiling": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0"
+      ],
+      "profiling-pakcs": [
+        "1.0.0",
+        "1.1.0"
+      ],
+      "prolog": [
+        "1.0.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "prolog2curry": [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "1.3.0"
+      ],
+      "property-prover": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0"
+      ],
+      "propertyfile": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "queue": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "random": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "read-legacy": [
+        "3.0.0"
+      ],
+      "redblacktree": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "regexp": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0",
+        "4.0.0",
+        "4.1.0"
+      ],
+      "residuation-analysis": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "rewriting": [
+        "0.0.1",
+        "2.0.0",
+        "2.1.0",
+        "3.0.0"
+      ],
+      "roman": [
+        "0.0.1",
+        "2.0.0"
+      ],
+      "runcurry": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0"
+      ],
+      "rw-data": [
+        "1.0.0",
+        "1.1.0"
+      ],
+      "rw-data-generator": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "scc": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "searchtree": [
+        "1.0.0",
+        "1.1.0",
+        "3.0.0"
+      ],
+      "searchtree-extra": [
+        "1.0.0"
+      ],
+      "searchtree-unsafe": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "setfunction-synthesis": [
+        "0.0.1"
+      ],
+      "setfunctions": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "showflatcurry": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0",
+        "4.0.0"
+      ],
+      "smtlib": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "smtlib-solver": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "socket": [
+        "0.0.1",
+        "0.1.0",
+        "3.0.0"
+      ],
+      "sourceproggui": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0"
+      ],
+      "spicey": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0",
+        "2.1.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0",
+        "3.4.0",
+        "4.0.0",
+        "4.1.0",
+        "4.2.0"
+      ],
+      "string-trie": [
+        "0.0.1",
+        "0.0.2"
+      ],
+      "stylechecker": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0"
+      ],
+      "time": [
+        "3.0.0"
+      ],
+      "transbooleq": [
+        "0.2.0",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0",
+        "3.2.0",
+        "3.3.0"
+      ],
+      "transformers": [
+        "2.0.0",
+        "3.0.0"
+      ],
+      "traversal": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "ui": [
+        "1.0.0",
+        "2.0.0"
+      ],
+      "url": [
+        "1.0.0",
+        "3.0.0"
+      ],
+      "url-base": [
+        "0.1.0"
+      ],
+      "verify": [
+        "0.0.1",
+        "0.0.2",
+        "2.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "verify-non-fail": [
+        "1.0.0",
+        "1.1.0",
+        "1.2.0",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "wl-pprint": [
+        "0.0.1",
+        "3.0.0"
+      ],
+      "wui": [
+        "1.0.0",
+        "1.1.0",
+        "2.0.0"
+      ],
+      "wui2": [
+        "0.0.1",
+        "1.0.0",
+        "3.0.0",
+        "3.1.0"
+      ],
+      "xml": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0"
+      ],
+      "xmldata": [
+        "0.0.1",
+        "2.0.0",
+        "3.0.0"
+      ]
+    }
+  },
+  "packages": {
+    "abstract-haskell": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/AbstractHaskell/Goodies.curry": "pass",
+        "src/AbstractHaskell/Printer.curry": "pass",
+        "src/AbstractHaskell/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.911,
+      "measured_range_seconds": [
+        2.837,
+        2.914
+      ]
+    },
+    "addtypes": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/AddTypes.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 8.396,
+      "measured_range_seconds": [
+        8.319,
+        11.414
+      ]
+    },
+    "ansi-terminal": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/Console/ANSI/Codes.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.443,
+      "measured_range_seconds": [
+        0.441,
+        0.453
+      ]
+    },
+    "assoc-legacy": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/Assoc.curry": "pass"
+      },
+      "missing_primitives": [
+        "Data.Assoc.prim_getAssoc",
+        "Data.Assoc.prim_setAssoc"
+      ],
+      "resolution": [],
+      "measured_seconds": 0.404,
+      "measured_range_seconds": [
+        0.383,
+        0.417
+      ]
+    },
+    "benchmark-papers": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/ExecuteBenchmarkPaper.curry": "pass",
+        "src/Test/Benchmark/Goodies.curry": "pass",
+        "src/Test/Benchmark/PackageConfig.curry": "pass",
+        "src/Test/Benchmark.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.975,
+      "measured_range_seconds": [
+        1.964,
+        2.171
+      ]
+    },
+    "boxes": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Boxes.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.2,
+      "measured_range_seconds": [
+        0.199,
+        0.618
+      ]
+    },
+    "bpmn2bpel": {
+      "version": "3.1.0",
+      "result": "pass",
+      "modules": {
+        "src/BPMN2BPEL.curry": "pass",
+        "src/BPMNParser.curry": "pass",
+        "src/Grappa.curry": "pass",
+        "src/Main.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.74,
+      "measured_range_seconds": [
+        0.717,
+        0.748
+      ]
+    },
+    "call-analysis": {
+      "version": "3.3.0",
+      "result": "pass",
+      "modules": {
+        "src/Analysis.curry": "pass",
+        "src/Dependency.curry": "pass",
+        "src/LetDropping.curry": "pass",
+        "src/Names.curry": "pass",
+        "src/NondetAnalysis.curry": "pass",
+        "src/Nondeterminism.curry": "pass",
+        "src/OrCaseLifter.curry": "pass",
+        "src/Overlapping.curry": "pass",
+        "src/ReadFlatTRS.curry": "pass",
+        "src/TRS.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 7.918,
+      "measured_range_seconds": [
+        7.64,
+        14.329
+      ]
+    },
+    "casc": {
+      "version": "2.0.0",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "cass": {
+      "version": "5.0.0",
+      "result": "pass",
+      "modules": {
+        "src/CASS/Configuration.curry": "pass",
+        "src/CASS/Dependencies.curry": "pass",
+        "src/CASS/Doc.curry": "pass",
+        "src/CASS/FlatCurryDependency.curry": "pass",
+        "src/CASS/Main.curry": "pass",
+        "src/CASS/Options.curry": "pass",
+        "src/CASS/PackageConfig.curry": "pass",
+        "src/CASS/RCFile.curry": "pass",
+        "src/CASS/Registry.curry": "pass",
+        "src/CASS/Server.curry": "pass",
+        "src/CASS/ServerFormats.curry": "pass",
+        "src/CASS/ServerFunctions.curry": "pass",
+        "src/CASS/Worker.curry": "pass",
+        "src/CASS/WorkerFunctions.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 7.827,
+      "measured_range_seconds": [
+        7.8,
+        35.458
+      ]
+    },
+    "cass-analysis": {
+      "version": "5.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Analysis/Demandedness.curry": "pass",
+        "src/Analysis/Deterministic.curry": "pass",
+        "src/Analysis/Files.curry": "pass",
+        "src/Analysis/Groundness.curry": "pass",
+        "src/Analysis/HigherOrder.curry": "pass",
+        "src/Analysis/Indeterministic.curry": "pass",
+        "src/Analysis/Logging.curry": "pass",
+        "src/Analysis/NondetOps.curry": "pass",
+        "src/Analysis/ProgInfo.curry": "pass",
+        "src/Analysis/RequiredValue.curry": "pass",
+        "src/Analysis/RequiredValues.curry": "pass",
+        "src/Analysis/Residuation.curry": "pass",
+        "src/Analysis/RightLinearity.curry": "pass",
+        "src/Analysis/RootReplaced.curry": "pass",
+        "src/Analysis/SensibleTypes.curry": "pass",
+        "src/Analysis/SolutionCompleteness.curry": "pass",
+        "src/Analysis/TermDomain.curry": "pass",
+        "src/Analysis/Termination.curry": "pass",
+        "src/Analysis/TotallyDefined.curry": "pass",
+        "src/Analysis/TypeUsage.curry": "pass",
+        "src/Analysis/Types.curry": "pass",
+        "src/Analysis/UnsafeModule.curry": "pass",
+        "src/Analysis/Values.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.657,
+      "measured_range_seconds": [
+        1.1,
+        1.668
+      ]
+    },
+    "ccti": {
+      "version": "0.0.1",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "cdbi": {
+      "version": "3.2.0",
+      "result": "pass",
+      "modules": {
+        "src/Database/CDBI/Connection.curry": "pass",
+        "src/Database/CDBI/Criteria.curry": "pass",
+        "src/Database/CDBI/Description.curry": "pass",
+        "src/Database/CDBI/ER.curry": "pass",
+        "src/Database/CDBI/QueryTypes.curry": "pass",
+        "src/Database/ERD.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.535,
+      "measured_range_seconds": [
+        1.53,
+        4.173
+      ]
+    },
+    "clpfd-smt": {
+      "version": "0.0.2",
+      "result": "exception",
+      "modules": {
+        "src/Dimacs/FromFD.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Dimacs.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/FD.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Parser.curry": "Parser.curry:<location> Error: Type signature too general Function: terminal Inferred type: Prelude.Eq a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], ()) Type signature: token -> Parser token () | <location> | terminal :: token -> Parser token () | <location> Parser.curry:<location> Error: Type signature too general Function: unexpected Inferred type: Prelude.Show a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], b) Type signature: token -> Parser token a | <location> | unexpected :: token -> Parser token a | <location>",
+        "src/XFD/SMTLib/Build.curry": "pass",
+        "src/XFD/SMTLib/FromFD.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/SMTLib/NDParser.curry": "Scanner.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric | <location> Scanner.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location> Scanner.curry:<location> Error: Interface for module List not found | <location> | import List (split) | <location>",
+        "src/XFD/SMTLib/Pretty.curry": "Pretty.curry:<location> Error: Interface for module Pretty not found | <location> | import Pretty | <location>",
+        "src/XFD/SMTLib/RDParser.curry": "Parser.curry:<location> Error: Type signature too general Function: terminal Inferred type: Prelude.Eq a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], ()) Type signature: token -> Parser token () | <location> | terminal :: token -> Parser token () | <location> Parser.curry:<location> Error: Type signature too general Function: unexpected Inferred type: Prelude.Show a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], b) Type signature: token -> Parser token a | <location> | unexpected :: token -> Parser token a | <location>",
+        "src/XFD/SMTLib/Scanner.curry": "Scanner.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric | <location> Scanner.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location> Scanner.curry:<location> Error: Interface for module List not found | <location> | import List (split) | <location>",
+        "src/XFD/SMTLib/Types.curry": "pass",
+        "src/XFD/SMTLib.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solver.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/CVC4.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SAT/Lingeling.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SAT/Z3.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SMT/CVC4.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SMT/MathSAT.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SMT/Yices.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/SMT/Z3.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/Solvers/Z3.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "src/XFD/State.curry": "pass",
+        "src/XFD.curry": "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "failure_class": "5",
+      "failure_set": [
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "Parser.curry:<location> Error: Type signature too general Function: terminal Inferred type: Prelude.Eq a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], ()) Type signature: token -> Parser token () | <location> | terminal :: token -> Parser token () | <location> Parser.curry:<location> Error: Type signature too general Function: unexpected Inferred type: Prelude.Show a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], b) Type signature: token -> Parser token a | <location> | unexpected :: token -> Parser token a | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "Scanner.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric | <location> Scanner.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location> Scanner.curry:<location> Error: Interface for module List not found | <location> | import List (split) | <location>",
+        "Pretty.curry:<location> Error: Interface for module Pretty not found | <location> | import Pretty | <location>",
+        "Parser.curry:<location> Error: Type signature too general Function: terminal Inferred type: Prelude.Eq a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], ()) Type signature: token -> Parser token () | <location> | terminal :: token -> Parser token () | <location> Parser.curry:<location> Error: Type signature too general Function: unexpected Inferred type: Prelude.Show a => a -> [a] -> Prelude.Either [Prelude.Char] ([a], b) Type signature: token -> Parser token a | <location> | unexpected :: token -> Parser token a | <location>",
+        "Scanner.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric | <location> Scanner.curry:<location> Error: Interface for module Char not found | <location> | import Char | <location> Scanner.curry:<location> Error: Interface for module List not found | <location> | import List (split) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>",
+        "FD.curry:<location> Error: Interface for module List not found | <location> | import List (nubBy) | <location> FD.curry:<location> Error: Interface for module Integer not found | <location> | import qualified Integer as I (abs) | <location>"
+      ],
+      "first_error": "FD.curry:<location> Error: Interface for module List not found",
+      "reason": "Class 5: The pinned front end rejects sources; the inventory reproduced the same diagnostics without Sprite.",
+      "measured_seconds": 1.784,
+      "measured_range_seconds": [
+        1.78,
+        1.816
+      ]
+    },
+    "contracts": {
+      "version": "3.1.0",
+      "result": "pass",
+      "modules": {
+        "src/Contract/Names.curry": "pass",
+        "src/Contract/Usage.curry": "pass",
+        "src/Test/Contract.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.096,
+      "measured_range_seconds": [
+        2.069,
+        2.15
+      ]
+    },
+    "cpc": {
+      "version": "0.0.1",
+      "result": "exception",
+      "modules": {
+        "src/ACSpans/ASM.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/AST.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/AbstractCurrySpan.curry": "pass",
+        "src/ACSpans/AddSpans.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/ExtendAbstractCurry.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/Ident.curry": "pass",
+        "src/ACSpans/Main.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/PositionUtils.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/Pretty.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/ACSpans/Select.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/ACSpans/SortSplit.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/Span.curry": "pass",
+        "src/ACSpans/SpanAST.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/SpanUtils.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/ACSpans/Token.curry": "pass",
+        "src/ACSpans/Transform.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/AbstractCurryPos.curry": "pass",
+        "src/AnsiiToHtml.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/ArityMap.curry": "ArityMap.curry:<location> Error: Interface for module FiniteMap not found | <location> | import FiniteMap | <location> ArityMap.curry:<location> Error: Interface for module Distribution not found | <location> | import Distribution (installDir) | <location> ArityMap.curry:<location> Error: Interface for module List not found | <location> | import List (nub,partition) | <location> ArityMap.curry:<location> Error: Interface for module Directory not found | <location> | import Directory (doesFileExist) | <location> ArityMap.curry:<location> Error: Interface for module Unsafe not found | <location> | import Unsafe (unsafePerformIO) | <location> ArityMap.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((<.>)) | <location>",
+        "src/CData.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/CLib.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/CMeta.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/CPC/Files.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/CPC/Instrumentation.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/CPC/Main.curry": "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "src/CPC/PackageConfig.curry": "pass",
+        "src/CPC/Pretty.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/CPC/Report.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/CPC/Transform.curry": "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "src/CTrack.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "src/FMInt.curry": "FMInt.curry:<location> Error: Interface for module Maybe not found | <location> | import Maybe | <location>",
+        "src/INS.curry": "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>"
+      },
+      "missing_primitives": [],
+      "resolution": [
+        "html-cgi: base >= 1.0.0, < 2.0.0 excludes 3.4.0",
+        "html: base >= 1.0.0, < 2.0.0 excludes 3.4.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "html-cgi: base >= 1.0.0, < 2.0.0 excludes 3.4.0",
+        "html: base >= 1.0.0, < 2.0.0 excludes 3.4.0",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "ArityMap.curry:<location> Error: Interface for module FiniteMap not found | <location> | import FiniteMap | <location> ArityMap.curry:<location> Error: Interface for module Distribution not found | <location> | import Distribution (installDir) | <location> ArityMap.curry:<location> Error: Interface for module List not found | <location> | import List (nub,partition) | <location> ArityMap.curry:<location> Error: Interface for module Directory not found | <location> | import Directory (doesFileExist) | <location> ArityMap.curry:<location> Error: Interface for module Unsafe not found | <location> | import Unsafe (unsafePerformIO) | <location> ArityMap.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((<.>)) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "AST.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> AST.curry:<location> Error: Interface for module List not found | <location> | import List (intercalate) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "Select.curry:<location> Error: Interface for module List not found | <location> | import List(union) | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>",
+        "FMInt.curry:<location> Error: Interface for module Maybe not found | <location> | import Maybe | <location>",
+        "Files.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>), splitFileName ) | <location> Files.curry:<location> Error: Interface for module List not found | <location> | import List (isSuffixOf) | <location>"
+      ],
+      "first_error": "html-cgi: base >= 1.0.0, < 2.0.0 excludes 3.4.0",
+      "reason": "Class 5: The pinned front end rejects sources; the inventory reproduced the same diagnostics without Sprite.",
+      "measured_seconds": 7.14,
+      "measured_range_seconds": [
+        6.954,
+        7.152
+      ]
+    },
+    "cpm-manage": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/CPM/Manage/Config.curry": "pass",
+        "src/CPM/Manage.curry": "pass",
+        "src/CPM/Package/HTML.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 30.865,
+      "measured_range_seconds": [
+        26.896,
+        31.704
+      ]
+    },
+    "cpm-query": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/CPM/Query/Configuration.curry": "pass",
+        "src/CPM/Query/Main.curry": "pass",
+        "src/CPM/Query/Options.curry": "pass",
+        "src/CPM/Query/RCFile.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.726,
+      "measured_range_seconds": [
+        0.552,
+        0.762
+      ]
+    },
+    "cpns": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Network/CPNS/Config.curry": "pass",
+        "src/Network/CPNS/ConfigPackage.curry": "pass",
+        "src/Network/CPNS.curry": "pass",
+        "src/Network/CPNSD.curry": "pass",
+        "src/Network/NamedSocket.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.921,
+      "measured_range_seconds": [
+        1.886,
+        1.977
+      ]
+    },
+    "cryptohash": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Crypto/Hash.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.275,
+      "measured_range_seconds": [
+        0.271,
+        1.002
+      ]
+    },
+    "csv": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Text/CSV.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.174,
+      "measured_range_seconds": [
+        0.171,
+        0.179
+      ]
+    },
+    "curry-ast": {
+      "version": "3.1.0",
+      "result": "pass",
+      "modules": {
+        "src/Curry/Files.curry": "pass",
+        "src/Curry/Ident.curry": "pass",
+        "src/Curry/Position.curry": "pass",
+        "src/Curry/Span.curry": "pass",
+        "src/Curry/SpanInfo.curry": "pass",
+        "src/Curry/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.992,
+      "measured_range_seconds": [
+        2.958,
+        15.841
+      ]
+    },
+    "curry-repl": {
+      "version": "1.2.0",
+      "result": "pass",
+      "modules": {
+        "src/REPL/Compiler.curry": "pass",
+        "src/REPL/Main.curry": "pass",
+        "src/REPL/PkgConfig.curry": "pass",
+        "src/REPL/RCFile.curry": "pass",
+        "src/REPL/State.curry": "pass",
+        "src/REPL/Utils.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 6.904,
+      "measured_range_seconds": [
+        6.874,
+        6.973
+      ]
+    },
+    "curry-resources": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Curry/Resources.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.158,
+      "measured_range_seconds": [
+        0.156,
+        0.161
+      ]
+    },
+    "curry2js": {
+      "version": "2.0.0",
+      "result": "exception",
+      "modules": {
+        "src/C2JSPackageConfig.curry": "pass",
+        "src/Curry2JS.curry": "Curry2JS.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> Curry2JS.curry:<location> Error: Interface for module Directory not found | <location> | import Directory (doesFileExist, getModificationTime) | <location> Curry2JS.curry:<location> Error: Interface for module FlatCurry.Compact not found | <location> | import FlatCurry.Compact | <location> Curry2JS.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>)) | <location> Curry2JS.curry:<location> Error: Interface for module Integer not found | <location> | import Integer | <location> Curry2JS.curry:<location> Error: Interface for module List not found | <location> | import List | <location> Curry2JS.curry:<location> Error: Interface for module Maybe not found | <location> | import Maybe | <location> Curry2JS.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric (readNat) | <location> Curry2JS.curry:<location> Error: Interface for module System not found | <location> | import System (system, getArgs) | <location> Curry2JS.curry:<location> Error: Interface for module JavaScript.Types not found | <location> | import JavaScript.Types | <location> Curry2JS.curry:<location> Error: Interface for module JavaScript.Show not found | <location> | import JavaScript.Show (showJSFDecl) | <location>"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "failure_class": "5",
+      "failure_set": [
+        "Curry2JS.curry:<location> Error: Interface for module Char not found | <location> | import Char (isAlphaNum) | <location> Curry2JS.curry:<location> Error: Interface for module Directory not found | <location> | import Directory (doesFileExist, getModificationTime) | <location> Curry2JS.curry:<location> Error: Interface for module FlatCurry.Compact not found | <location> | import FlatCurry.Compact | <location> Curry2JS.curry:<location> Error: Interface for module FilePath not found | <location> | import FilePath ((</>)) | <location> Curry2JS.curry:<location> Error: Interface for module Integer not found | <location> | import Integer | <location> Curry2JS.curry:<location> Error: Interface for module List not found | <location> | import List | <location> Curry2JS.curry:<location> Error: Interface for module Maybe not found | <location> | import Maybe | <location> Curry2JS.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric (readNat) | <location> Curry2JS.curry:<location> Error: Interface for module System not found | <location> | import System (system, getArgs) | <location> Curry2JS.curry:<location> Error: Interface for module JavaScript.Types not found | <location> | import JavaScript.Types | <location> Curry2JS.curry:<location> Error: Interface for module JavaScript.Show not found | <location> | import JavaScript.Show (showJSFDecl) | <location>"
+      ],
+      "first_error": "Curry2JS.curry:<location> Error: Interface for module Char not found",
+      "reason": "Class 5: The pinned front end rejects sources; the inventory reproduced the same diagnostics without Sprite.",
+      "measured_seconds": 1.483,
+      "measured_range_seconds": [
+        1.455,
+        1.536
+      ]
+    },
+    "currybrowse": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/BrowsePackageConfig.curry": "pass",
+        "src/BrowserAnalysis.curry": "pass",
+        "src/BrowserAnalysisTypes.curry": "pass",
+        "src/BrowserGUI.curry": "pass",
+        "src/CurryBrowseAnalysis/CalledByAnalysis.curry": "pass",
+        "src/CurryBrowseAnalysis/Dependency.curry": "pass",
+        "src/CurryBrowseAnalysis/Indeterminism.curry": "pass",
+        "src/CurryBrowseAnalysis/Linearity.curry": "pass",
+        "src/CurryBrowseAnalysis/Nondeterminism.curry": "pass",
+        "src/CurryBrowseAnalysis/Overlapping.curry": "pass",
+        "src/CurryBrowseAnalysis/PatternComplete.curry": "pass",
+        "src/CurryBrowseAnalysis/SolutionComplete.curry": "pass",
+        "src/Imports.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 28.051,
+      "measured_range_seconds": [
+        27.955,
+        28.159
+      ]
+    },
+    "currydoc": {
+      "version": "5.0.0",
+      "result": "pass",
+      "modules": {
+        "src/CurryDoc/Config.curry": "pass",
+        "src/CurryDoc/Data/AnaInfo.curry": "pass",
+        "src/CurryDoc/Data/CurryDoc.curry": "pass",
+        "src/CurryDoc/Files.curry": "pass",
+        "src/CurryDoc/Generators/CDoc.curry": "pass",
+        "src/CurryDoc/Generators/Html.curry": "pass",
+        "src/CurryDoc/Generators/JSON.curry": "pass",
+        "src/CurryDoc/Generators/TeX.curry": "pass",
+        "src/CurryDoc/Generators.curry": "pass",
+        "src/CurryDoc/Info/AbstractCurry.curry": "pass",
+        "src/CurryDoc/Info/Analysis.curry": "pass",
+        "src/CurryDoc/Info/Comments.curry": "pass",
+        "src/CurryDoc/Info/Export.curry": "pass",
+        "src/CurryDoc/Info/Goodies.curry": "pass",
+        "src/CurryDoc/Info/Header.curry": "pass",
+        "src/CurryDoc/Info.curry": "pass",
+        "src/CurryDoc/Main.curry": "pass",
+        "src/CurryDoc/Options.curry": "pass",
+        "src/CurryDoc/PackageConfig.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 51.873,
+      "measured_range_seconds": [
+        43.032,
+        52.879
+      ]
+    },
+    "currypath": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/CurryPath.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.333,
+      "measured_range_seconds": [
+        0.329,
+        0.34
+      ]
+    },
+    "det-parse": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/DetParse.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.164,
+      "measured_range_seconds": [
+        0.164,
+        0.171
+      ]
+    },
+    "distribution": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Curry/Distribution.curry": "pass"
+      },
+      "missing_primitives": [
+        "Language.Curry.Distribution.baseVersion",
+        "Language.Curry.Distribution.curryCompiler",
+        "Language.Curry.Distribution.curryCompilerMajorVersion",
+        "Language.Curry.Distribution.curryCompilerMinorVersion",
+        "Language.Curry.Distribution.curryCompilerRevisionVersion",
+        "Language.Curry.Distribution.curryRuntime",
+        "Language.Curry.Distribution.curryRuntimeMajorVersion",
+        "Language.Curry.Distribution.curryRuntimeMinorVersion",
+        "Language.Curry.Distribution.installDir"
+      ],
+      "resolution": [],
+      "measured_seconds": 0.708,
+      "measured_range_seconds": [
+        0.702,
+        0.724
+      ]
+    },
+    "ertools": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Database/ERD/FromXML.curry": "pass",
+        "src/Database/ERD/Generic.curry": "pass",
+        "src/Database/ERD/Goodies.curry": "pass",
+        "src/Database/ERD/ToCDBI.curry": "pass",
+        "src/Database/ERD/ToKeyDB.curry": "pass",
+        "src/Database/ERD/Transformation.curry": "pass",
+        "src/Database/ERD/View.curry": "pass",
+        "src/ERD2Curry.curry": "pass",
+        "src/ERToolsPackageConfig.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 15.04,
+      "measured_range_seconds": [
+        14.941,
+        15.127
+      ]
+    },
+    "execpath": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/Path.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.241,
+      "measured_range_seconds": [
+        0.239,
+        0.25
+      ]
+    },
+    "extra": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Control/Monad/Extra.curry": "pass",
+        "src/Data/Tuple/Extra.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.476,
+      "measured_range_seconds": [
+        0.469,
+        0.497
+      ]
+    },
+    "fl-parser": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Parser.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.417,
+      "measured_range_seconds": [
+        0.417,
+        0.42
+      ]
+    },
+    "flatcurry-addtypes": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/AddTypes.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 3.444,
+      "measured_range_seconds": [
+        3.409,
+        3.458
+      ]
+    },
+    "flatcurry-annotated": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/Annotated/Files.curry": "pass",
+        "src/FlatCurry/Annotated/Goodies.curry": "pass",
+        "src/FlatCurry/Annotated/Pretty.curry": "pass",
+        "src/FlatCurry/Annotated/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.371,
+      "measured_range_seconds": [
+        2.344,
+        4.498
+      ]
+    },
+    "flatcurry-compact": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/Compact.curry": "pass",
+        "src/Main.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 3.155,
+      "measured_range_seconds": [
+        3.135,
+        3.183
+      ]
+    },
+    "flatcurry-elim-newtype": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/ElimNewtype.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 3.029,
+      "measured_range_seconds": [
+        3.023,
+        3.038
+      ]
+    },
+    "flatcurry-smt": {
+      "version": "2.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/Names2SMT.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.491,
+      "measured_range_seconds": [
+        0.488,
+        0.496
+      ]
+    },
+    "flatcurry-transform": {
+      "version": "0.0.2",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/Transform/Exec.curry": "pass",
+        "src/FlatCurry/Transform/ExecDet.curry": "pass",
+        "src/FlatCurry/Transform/ExecND.curry": "pass",
+        "src/FlatCurry/Transform/Types.curry": "pass",
+        "src/FlatCurry/Transform/Utils.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.96,
+      "measured_range_seconds": [
+        2.815,
+        2.96
+      ]
+    },
+    "flatcurry-type-annotated": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/TypeAnnotated/Files.curry": "pass",
+        "src/FlatCurry/TypeAnnotated/TypeInference.curry": "pass",
+        "src/FlatCurry/TypeAnnotated/TypeSubst.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 11.178,
+      "measured_range_seconds": [
+        6.097,
+        11.271
+      ]
+    },
+    "flatcurry-typed": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/Typed/Conversion.curry": "pass",
+        "src/FlatCurry/Typed/Files.curry": "pass",
+        "src/FlatCurry/Typed/Goodies.curry": "pass",
+        "src/FlatCurry/Typed/Pretty.curry": "pass",
+        "src/FlatCurry/Typed/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 5.109,
+      "measured_range_seconds": [
+        5.094,
+        5.139
+      ]
+    },
+    "frontend-exec": {
+      "version": "3.3.0",
+      "result": "pass",
+      "modules": {
+        "src/System/FrontendExec.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.366,
+      "measured_range_seconds": [
+        0.365,
+        0.376
+      ]
+    },
+    "golang": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Go/Show.curry": "pass",
+        "src/Language/Go/ShowS.curry": "pass",
+        "src/Language/Go/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.91,
+      "measured_range_seconds": [
+        0.866,
+        0.923
+      ]
+    },
+    "graph-inductive": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/GraphInductive.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.829,
+      "measured_range_seconds": [
+        0.817,
+        0.854
+      ]
+    },
+    "graphviz": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/GraphViz.curry": "pass",
+        "src/ShowDotGraph.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.37,
+      "measured_range_seconds": [
+        0.363,
+        0.377
+      ]
+    },
+    "gui": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Graphics/UI.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.644,
+      "measured_range_seconds": [
+        0.642,
+        0.678
+      ]
+    },
+    "html": {
+      "version": "2.1.0",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "html-cgi": {
+      "version": "0.0.1",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "html2": {
+      "version": "3.6.0",
+      "result": "pass",
+      "modules": {
+        "src/HTML/Base.curry": "pass",
+        "src/HTML/CGI/Exec.curry": "pass",
+        "src/HTML/CategorizedList.curry": "pass",
+        "src/HTML/LaTeX.curry": "pass",
+        "src/HTML/Parser.curry": "pass",
+        "src/HTML/Session.curry": "pass",
+        "src/HTML/Styles/Bootstrap3.curry": "pass",
+        "src/HTML/Styles/Bootstrap4.curry": "pass",
+        "scripts/C2C/ExtractForms.curry": "pass",
+        "scripts/C2C/Options.curry": "pass",
+        "scripts/C2C/TransFlatCurryForms.curry": "pass",
+        "scripts/C2C/TransTypedFlatCurryForms.curry": "pass",
+        "scripts/Curry2CGI.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 8.723,
+      "measured_range_seconds": [
+        7.513,
+        9.063
+      ]
+    },
+    "importusage": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/ImportUsage.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.406,
+      "measured_range_seconds": [
+        0.404,
+        0.411
+      ]
+    },
+    "javascript": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/JavaScript/Show.curry": "pass",
+        "src/Language/JavaScript/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.711,
+      "measured_range_seconds": [
+        0.684,
+        0.731
+      ]
+    },
+    "julia": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Julia/Pretty.curry": "pass",
+        "src/Language/Julia/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.985,
+      "measured_range_seconds": [
+        0.96,
+        1.0
+      ]
+    },
+    "mail-utils": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/Mail.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.897,
+      "measured_range_seconds": [
+        0.888,
+        0.916
+      ]
+    },
+    "makefile": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/GenerateMakeFile.curry": "pass",
+        "src/Main.curry": "pass",
+        "src/MakeFile.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.639,
+      "measured_range_seconds": [
+        2.507,
+        2.64
+      ]
+    },
+    "markdown": {
+      "version": "3.3.0",
+      "result": "pass",
+      "modules": {
+        "src/ProcessMarkdown.curry": "pass",
+        "src/Text/Markdown.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.714,
+      "measured_range_seconds": [
+        1.669,
+        1.742
+      ]
+    },
+    "ninja": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Ninja/Pretty.curry": "pass",
+        "src/Ninja/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.83,
+      "measured_range_seconds": [
+        0.821,
+        0.834
+      ]
+    },
+    "nonstrictunif-optimize": {
+      "version": "3.1.0",
+      "result": "pass",
+      "modules": {
+        "src/CurryBrowseAnalysis/Dependency.curry": "pass",
+        "src/CurryBrowseAnalysis/Linearity.curry": "pass",
+        "src/NonStrictOpt.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.768,
+      "measured_range_seconds": [
+        2.737,
+        2.843
+      ]
+    },
+    "opt-parse": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/OptParse.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.052,
+      "measured_range_seconds": [
+        0.843,
+        1.094
+      ]
+    },
+    "peano": {
+      "version": "1.1.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/Nat.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.468,
+      "measured_range_seconds": [
+        0.441,
+        0.481
+      ]
+    },
+    "peval": {
+      "version": "2.0.0",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.0.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "peval-noshare": {
+      "version": "0.1.0",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "pflp": {
+      "version": "2.1.0",
+      "result": "pass",
+      "modules": {
+        "src/PFLP.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.482,
+      "measured_range_seconds": [
+        0.459,
+        0.487
+      ]
+    },
+    "ports": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Network/Ports.curry": "pass"
+      },
+      "missing_primitives": [
+        "Network.Ports.after",
+        "Network.Ports.basicServerLoop",
+        "Network.Ports.prim_choiceSPEP",
+        "Network.Ports.prim_connectPortAtSocket",
+        "Network.Ports.prim_hWaitForInputsOrMsg",
+        "Network.Ports.prim_openPort",
+        "Network.Ports.prim_openPortOnSocket",
+        "Network.Ports.prim_openProcessPort",
+        "Network.Ports.prim_ping",
+        "Network.Ports.prim_send",
+        "Network.Ports.prim_timeoutOnStream"
+      ],
+      "resolution": [],
+      "measured_seconds": 1.111,
+      "measured_range_seconds": [
+        1.092,
+        1.18
+      ]
+    },
+    "process": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/Process.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.151,
+      "measured_range_seconds": [
+        0.148,
+        0.157
+      ]
+    },
+    "profiling": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Debug/Profile.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.193,
+      "measured_range_seconds": [
+        0.188,
+        0.196
+      ]
+    },
+    "profiling-pakcs": {
+      "version": "1.1.0",
+      "result": "exception",
+      "modules": {},
+      "missing_primitives": [],
+      "resolution": [
+        "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0"
+      ],
+      "failure_class": "5",
+      "failure_set": [
+        "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0"
+      ],
+      "first_error": "base requirement excludes 3.4.0: >= 1.1.0, < 2.0.0",
+      "reason": "Class 5: The package requires base 1.x.",
+      "measured_seconds": 0.0,
+      "measured_range_seconds": [
+        0.0,
+        0.0
+      ]
+    },
+    "prolog": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Prolog/Goodies.curry": "pass",
+        "src/Language/Prolog/Read.curry": "pass",
+        "src/Language/Prolog/Show.curry": "pass",
+        "src/Language/Prolog/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.542,
+      "measured_range_seconds": [
+        1.463,
+        1.608
+      ]
+    },
+    "prolog2curry": {
+      "version": "1.3.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/Prolog/ToCurry.curry": "pass",
+        "src/Main.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 5.087,
+      "measured_range_seconds": [
+        4.751,
+        5.194
+      ]
+    },
+    "propertyfile": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/PropertyFile.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.253,
+      "measured_range_seconds": [
+        0.25,
+        0.261
+      ]
+    },
+    "random": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/Random.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.19,
+      "measured_range_seconds": [
+        0.182,
+        0.191
+      ]
+    },
+    "read-legacy": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/ReadShowTerm.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.153,
+      "measured_range_seconds": [
+        0.151,
+        0.155
+      ]
+    },
+    "residuation-analysis": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/AnalyzeResiduation.curry": "pass",
+        "src/ToolOptions.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 41.997,
+      "measured_range_seconds": [
+        13.759,
+        42.189
+      ]
+    },
+    "rewriting": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/Tuple/Extra.curry": "pass",
+        "src/Rewriting/CriticalPairs.curry": "pass",
+        "src/Rewriting/DefinitionalTree.curry": "pass",
+        "src/Rewriting/Files.curry": "pass",
+        "src/Rewriting/Narrowing.curry": "pass",
+        "src/Rewriting/Position.curry": "pass",
+        "src/Rewriting/Rules.curry": "pass",
+        "src/Rewriting/Strategy.curry": "pass",
+        "src/Rewriting/Substitution.curry": "pass",
+        "src/Rewriting/Term.curry": "pass",
+        "src/Rewriting/Unification.curry": "pass",
+        "src/Rewriting/UnificationSpec.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 4.617,
+      "measured_range_seconds": [
+        4.545,
+        4.724
+      ]
+    },
+    "roman": {
+      "version": "2.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/Roman.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.546,
+      "measured_range_seconds": [
+        0.539,
+        0.551
+      ]
+    },
+    "scc": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Data/SCC.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.205,
+      "measured_range_seconds": [
+        0.201,
+        0.207
+      ]
+    },
+    "searchtree-extra": {
+      "version": "1.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Control/Search/SearchTree/Generators.curry": "pass",
+        "src/Control/Search/SearchTree/Traversal.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.867,
+      "measured_range_seconds": [
+        0.861,
+        0.877
+      ]
+    },
+    "setfunction-synthesis": {
+      "version": "0.0.1",
+      "result": "exception",
+      "modules": {
+        "src/GenConvertST.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/GenNF.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/GenSetFunction.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/LiftCase.curry": "LiftCase.curry:<location> Error: Interface for module List not found | <location> | import List ( isPrefixOf | <location>",
+        "src/Lookup.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/Main.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/Options.curry": "Options.curry:<location> Error: Interface for module GetOpt not found | <location> | import GetOpt | <location> Options.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric ( readNat ) | <location> Options.curry:<location> Error: Interface for module List not found | <location> | import List ( intercalate | <location>",
+        "src/Plural.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/ST.curry": "pass",
+        "src/State.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/StateMonad.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/Synthesize.curry": "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "src/Totalize.curry": "Totalize.curry:<location> Error: Type error in application Let (map (\\(v, e) -> (v, te e)) bs) Term: (map (\\(v, e) -> (v, te e)) bs) Inferred type: [(_16, FlatCurry.Types.Expr)] Expected type: [(Prelude.Int, FlatCurry.Types.TypeExpr, FlatCurry.Types.Expr)] Types (,,) Prelude.Int and (,) are incompatible | <location> | Let bs exp -> Let (map (\\(v, e) -> (v, te e)) bs) exp | <location> Totalize.curry:<location> Error: Type error in application map (\\(v, e) -> (v, te e)) bs Term: bs Inferred type: [(Prelude.Int, FlatCurry.Types.TypeExpr, FlatCurry.Types.Expr)] Expected type: [(_16, FlatCurry.Types.Expr)] Types (,) and (,,) Prelude.Int are incompatible | <location> | Let bs exp -> Let (map (\\(v, e) -> (v, te e)) bs) exp | <location>",
+        "src/Translate.curry": "Utilities.curry:<location> Error: Interface for module List not found | <location> | import List ( nub ) | <location> Utilities.curry:<location> Error: Interface for module Integer not found | <location> | import Integer ( even | <location>",
+        "src/Utilities.curry": "Utilities.curry:<location> Error: Interface for module List not found | <location> | import List ( nub ) | <location> Utilities.curry:<location> Error: Interface for module Integer not found | <location> | import Integer ( even | <location>"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "failure_class": "5",
+      "failure_set": [
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "LiftCase.curry:<location> Error: Interface for module List not found | <location> | import List ( isPrefixOf | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "Options.curry:<location> Error: Interface for module GetOpt not found | <location> | import GetOpt | <location> Options.curry:<location> Error: Interface for module ReadNumeric not found | <location> | import ReadNumeric ( readNat ) | <location> Options.curry:<location> Error: Interface for module List not found | <location> | import List ( intercalate | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "StateMonad.curry:<location> Error: `liftM' is undefined | <location> | fmap = liftM | <location> StateMonad.curry:<location> Error: `liftM' is undefined | <location> | concatMapM f xs = liftM concat (mapM f xs) | <location>",
+        "Totalize.curry:<location> Error: Type error in application Let (map (\\(v, e) -> (v, te e)) bs) Term: (map (\\(v, e) -> (v, te e)) bs) Inferred type: [(_16, FlatCurry.Types.Expr)] Expected type: [(Prelude.Int, FlatCurry.Types.TypeExpr, FlatCurry.Types.Expr)] Types (,,) Prelude.Int and (,) are incompatible | <location> | Let bs exp -> Let (map (\\(v, e) -> (v, te e)) bs) exp | <location> Totalize.curry:<location> Error: Type error in application map (\\(v, e) -> (v, te e)) bs Term: bs Inferred type: [(Prelude.Int, FlatCurry.Types.TypeExpr, FlatCurry.Types.Expr)] Expected type: [(_16, FlatCurry.Types.Expr)] Types (,) and (,,) Prelude.Int are incompatible | <location> | Let bs exp -> Let (map (\\(v, e) -> (v, te e)) bs) exp | <location>",
+        "Utilities.curry:<location> Error: Interface for module List not found | <location> | import List ( nub ) | <location> Utilities.curry:<location> Error: Interface for module Integer not found | <location> | import Integer ( even | <location>",
+        "Utilities.curry:<location> Error: Interface for module List not found | <location> | import List ( nub ) | <location> Utilities.curry:<location> Error: Interface for module Integer not found | <location> | import Integer ( even | <location>"
+      ],
+      "first_error": "StateMonad.curry:<location> Error: `liftM' is undefined",
+      "reason": "Class 5: The pinned front end rejects sources; the inventory reproduced the same diagnostics without Sprite.",
+      "measured_seconds": 5.128,
+      "measured_range_seconds": [
+        4.956,
+        5.15
+      ]
+    },
+    "showflatcurry": {
+      "version": "4.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/ShowIntMod.curry": "pass",
+        "src/ShowFlatCurry.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 1.927,
+      "measured_range_seconds": [
+        1.841,
+        1.985
+      ]
+    },
+    "smtlib": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Language/SMTLIB/Files.curry": "pass",
+        "src/Language/SMTLIB/Goodies.curry": "pass",
+        "src/Language/SMTLIB/Parser.curry": "pass",
+        "src/Language/SMTLIB/Pretty.curry": "pass",
+        "src/Language/SMTLIB/Scanner.curry": "pass",
+        "src/Language/SMTLIB/Types.curry": "pass",
+        "src/Language/SMTLIB.curry": "pass",
+        "src/ParserComb.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.499,
+      "measured_range_seconds": [
+        2.343,
+        13.083
+      ]
+    },
+    "smtlib-solver": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Solver/SMTLIB/Internal/Interaction.curry": "pass",
+        "src/Solver/SMTLIB/Internal/Utils.curry": "pass",
+        "src/Solver/SMTLIB/Session.curry": "pass",
+        "src/Solver/SMTLIB/Types.curry": "pass",
+        "src/Solver/SMTLIB/Z3.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 15.752,
+      "measured_range_seconds": [
+        4.074,
+        15.894
+      ]
+    },
+    "socket": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Network/Socket.curry": "pass"
+      },
+      "missing_primitives": [
+        "Network.Socket.listenOnFresh",
+        "Network.Socket.prim_connectToSocket",
+        "Network.Socket.prim_listenOn",
+        "Network.Socket.prim_sClose",
+        "Network.Socket.prim_socketAccept",
+        "Network.Socket.prim_waitForSocketAccept"
+      ],
+      "resolution": [],
+      "measured_seconds": 0.157,
+      "measured_range_seconds": [
+        0.154,
+        0.162
+      ]
+    },
+    "sourceproggui": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/SourceProgGUI.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 2.475,
+      "measured_range_seconds": [
+        2.269,
+        2.525
+      ]
+    },
+    "stylechecker": {
+      "version": "2.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Check/AST/Indent/Case.curry": "pass",
+        "src/Check/AST/Indent/Class.curry": "pass",
+        "src/Check/AST/Indent/Data.curry": "pass",
+        "src/Check/AST/Indent/Deriving.curry": "pass",
+        "src/Check/AST/Indent/Do.curry": "pass",
+        "src/Check/AST/Indent/FuncRhs.curry": "pass",
+        "src/Check/AST/Indent/Guard.curry": "pass",
+        "src/Check/AST/Indent/Header.curry": "pass",
+        "src/Check/AST/Indent/IfThenElse.curry": "pass",
+        "src/Check/AST/Indent/Imports.curry": "pass",
+        "src/Check/AST/Indent/Instance.curry": "pass",
+        "src/Check/AST/Indent/Let.curry": "pass",
+        "src/Check/AST/Indent/ListTuple.curry": "pass",
+        "src/Check/AST/Indent/Where.curry": "pass",
+        "src/Check/AST/Pattern/AndOr.curry": "pass",
+        "src/Check/AST/Pattern/ConstFunc.curry": "pass",
+        "src/Check/AST/Pattern/EqualsEmptyList.curry": "pass",
+        "src/Check/AST/Pattern/EqualsTrue.curry": "pass",
+        "src/Check/AST/Pattern/IdentFunc.curry": "pass",
+        "src/Check/AST/Pattern/NotEqual.curry": "pass",
+        "src/Check/AST/Pattern/NotOrd.curry": "pass",
+        "src/Check/AST/Pattern/Print.curry": "pass",
+        "src/Check/AST/Pattern/ThenTrueElseFalse.curry": "pass",
+        "src/Check/AST/TopLevel/BlankLines.curry": "pass",
+        "src/Check/AST/TopLevel/Signatures.curry": "pass",
+        "src/Check/AST.curry": "pass",
+        "src/Check/Src/LineLength.curry": "pass",
+        "src/Check/Src/Tabs.curry": "pass",
+        "src/Check/Src/TrailingSpace.curry": "pass",
+        "src/Check/Src/WhiteSpaces.curry": "pass",
+        "src/Check/Src.curry": "pass",
+        "src/Check.curry": "pass",
+        "src/Main.curry": "pass",
+        "src/Parse/CommandLine.curry": "pass",
+        "src/Parse/Config.curry": "pass",
+        "src/Pretty/ShowOptions.curry": "pass",
+        "src/Pretty/ToJson.curry": "pass",
+        "src/Pretty/ToString.curry": "pass",
+        "src/Types.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 17.77,
+      "measured_range_seconds": [
+        16.324,
+        18.1
+      ]
+    },
+    "url": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/System/URL.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.886,
+      "measured_range_seconds": [
+        0.811,
+        0.898
+      ]
+    },
+    "url-base": {
+      "version": "0.1.0",
+      "result": "pass",
+      "modules": {
+        "src/Network/URL.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.184,
+      "measured_range_seconds": [
+        0.175,
+        0.188
+      ]
+    },
+    "verify-non-fail": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/FlatCurry/AddTypes.curry": "pass",
+        "src/FlatCurry/Build.curry": "pass",
+        "src/FlatCurry/Names.curry": "pass",
+        "src/FlatCurry/NormalizeLet.curry": "pass",
+        "src/FlatCurry/Print.curry": "pass",
+        "src/FlatCurry/Simplify.curry": "pass",
+        "src/Main.curry": "pass",
+        "src/PackageConfig.curry": "pass",
+        "src/Verify/CallTypes.curry": "pass",
+        "src/Verify/ESMT.curry": "pass",
+        "src/Verify/Files.curry": "pass",
+        "src/Verify/Helpers.curry": "pass",
+        "src/Verify/IOTypes.curry": "pass",
+        "src/Verify/NonFailConditions.curry": "pass",
+        "src/Verify/Options.curry": "pass",
+        "src/Verify/ProgInfo.curry": "pass",
+        "src/Verify/Statistics.curry": "pass",
+        "src/Verify/WithSMT.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 52.743,
+      "measured_range_seconds": [
+        47.595,
+        54.584
+      ]
+    },
+    "wl-pprint": {
+      "version": "3.0.0",
+      "result": "pass",
+      "modules": {
+        "src/Text/Pretty.curry": "pass",
+        "src/Text/PrettyImpl.curry": "pass"
+      },
+      "missing_primitives": [],
+      "resolution": [],
+      "measured_seconds": 0.28,
+      "measured_range_seconds": [
+        0.274,
+        0.285
+      ]
+    }
+  }
+}

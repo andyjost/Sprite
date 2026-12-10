@@ -23,6 +23,156 @@ spec.loader.exec_module(framework)
 
 
 class TestCPMIndex(cytest.TestCase):
+  def test_load_selection_covers_names_outside_suites(self):
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      for name, suite in [('suite', True), ('library', False)]:
+        path = root / name / '1.0.0' / 'package.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'name': name, 'version': '1.0.0',
+                                    'testsuite': suite}))
+      suites = {'packages': {'suite': {'version': '1.0.0'}}}
+      self.assertEqual([p['name'] for p in survey.select_load_packages(root, suites)],
+                       ['library'])
+
+  def test_load_record_covers_snapshot_complement(self):
+    suites = json.loads((ROOT / 'tests/data/cpm/index-expected.json').read_text())
+    loads = json.loads((ROOT / 'tests/data/cpm/load-expected.json').read_text())
+    self.assertEqual(loads['index'], suites['index'])
+    self.assertEqual(set(loads['packages']), set(suites['index']['versions']) -
+                     set(suites['packages']))
+    self.assertEqual(len(loads['packages']), 88)
+    for name, pin in loads['packages'].items():
+      self.assertEqual(pin['version'], max(loads['index']['versions'][name],
+                                          key=survey.version))
+      if pin['result'] == 'exception':
+        self.assertEqual(pin['failure_class'], '5')
+        self.assertTrue(pin['first_error'])
+
+  def test_load_network_checkout_and_deadline(self):
+    from types import SimpleNamespace
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      index = root / 'index'
+      manifest = index / 'sample/1.0.0/package.json'
+      manifest.parent.mkdir(parents=True)
+      manifest.write_text(json.dumps({'name': 'sample', 'version': '1.0.0'}))
+      pin = dict(version='1.0.0', result='pass', modules={'src/Main.curry': 'pass'},
+                 missing_primitives=[], resolution=[])
+      expected = dict(packages={'sample': pin}, index={
+          'versions': {'sample': ['1.0.0']}, 'sha256': survey.index_digest(index)})
+      args = SimpleNamespace(work=root / 'work', index=index, shard=0, shards=1,
+                             packages=None, cypm='cypm', sprite='sprite')
+      commands = []
+      def run(command, **kwargs):
+        commands.append(command)
+        if 'checkout' in command:
+          target = Path(command[command.index('-o') + 1])
+          target.mkdir(parents=True)
+          (target / 'package.json').write_text(manifest.read_text())
+        else:
+          request = json.loads(Path(kwargs['env']['SPRITE_CPM_LOAD_CHILD']).read_text())
+          self.assertEqual(request['paths'], [str(args.work / 'src/sample-1.0.0/src')])
+          Path(request['output']).write_text(json.dumps({
+              key: pin[key] for key in ('modules', 'missing_primitives')}))
+        return mock.Mock(returncode=0, stdout='', stderr='')
+      with mock.patch.dict(os.environ, {}, clear=True), \
+           mock.patch.object(survey.subprocess, 'run', side_effect=run):
+        self.assertEqual(survey.run_loads(args, expected), 0)
+      self.assertEqual(len(commands), 2)
+      self.assertIn('checkout', commands[0])
+      self.assertIn('--kill-after=5', commands[0])
+      self.assertNotIn('install', commands[0])
+      with mock.patch.dict(os.environ, {}, clear=True), \
+           mock.patch.object(survey.time, 'monotonic', side_effect=[0, 301, 301]), \
+           mock.patch.object(survey.subprocess, 'run') as child:
+        self.assertEqual(survey.run_loads(args, expected), 1)
+        child.assert_not_called()
+      result = json.loads((args.work / 'load-results.json').read_text())['sample']
+      self.assertEqual(result['resolution'], ['package time limit exceeded'])
+
+  def test_load_closure_order_and_conflicts(self):
+    leaf = {'name': 'leaf', 'version': '1.0.0'}
+    dep = {'name': 'dep', 'version': '1.0.0', 'dependencies': {'leaf': '>= 1.0.0'}}
+    root = {'name': 'root', 'version': '1.0.0', 'dependencies': {'dep': '>= 1.0.0'}}
+    catalog = {'dep': [dep], 'leaf': [leaf]}
+    closure, conflicts = survey.load_closure(root, catalog)
+    self.assertEqual([d['name'] for d in closure], ['leaf', 'dep'])
+    self.assertEqual(conflicts, [])
+    with self.assertRaisesRegex(ValueError, 'unresolved dependency: leaf'):
+      survey.load_closure(root, {'dep': [dep]})
+    dep['dependencies']['base'] = '< 2.0.0'
+    self.assertEqual(survey.load_closure(root, catalog)[1],
+                     ['dep: base < 2.0.0 excludes 3.4.0'])
+
+  def test_load_comparison_detects_every_kind_of_change(self):
+    original = dict(version='1.0.0', result='pass', modules={'src/Main.curry': 'pass'},
+                    missing_primitives=['M.external'], resolution=[])
+    self.assertEqual(survey.load_comparison(dict(original, seconds=1), original), [])
+    for field, replacement in [('version', '2.0.0'), ('result', 'exception'),
+                               ('modules', {}), ('missing_primitives', []),
+                               ('resolution', ['unresolved dependency: dep'])]:
+      self.assertEqual(survey.load_comparison(dict(original, **{field: replacement}),
+                                             original), [field])
+
+  def test_load_archive_rejects_traversal_and_ignores_links(self):
+    import io
+    import tarfile
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      data = {'name': 'sample', 'version': '1.0.0'}
+      archive = root / 'source.tar.gz'
+      with tarfile.open(archive, 'w:gz') as stream:
+        body = json.dumps(data).encode()
+        member = tarfile.TarInfo('sample/package.json')
+        member.size = len(body)
+        stream.addfile(member, io.BytesIO(body))
+        link = tarfile.TarInfo('sample/link')
+        link.type = tarfile.SYMTYPE
+        link.linkname = '../../outside'
+        stream.addfile(link)
+      extracted = survey.archive_source(archive, root / 'src', data)
+      self.assertEqual(extracted.name, 'sample')
+      self.assertFalse((extracted / 'link').exists())
+      with tarfile.open(archive, 'w:gz') as stream:
+        member = tarfile.TarInfo('../escaped')
+        member.size = 1
+        stream.addfile(member, io.BytesIO(b'x'))
+      with self.assertRaisesRegex(ValueError, 'escapes'):
+        survey.archive_source(archive, root / 'bad', data)
+      self.assertFalse((root / 'escaped').exists())
+
+  def test_load_configuration_has_cpm_getters(self):
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      data = {'name': 'sample', 'version': '1.0.0', 'configModule': 'Sample.Config',
+              'executable': {'name': 'sample'}}
+      survey.package_configuration(data, root, ['src', 'dependency'])
+      text = (root / 'src/Sample/Config.curry').read_text()
+      self.assertIn('packageVersion = "1.0.0"', text)
+      self.assertIn('getPackageLoadPath :: IO [String]', text)
+      self.assertIn('getPackageExecutable :: IO String', text)
+
+  def test_load_child_imports_private_modules_without_running_main(self):
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      source = root / 'src'
+      source.mkdir()
+      (source / 'ISS444LoadOnly.curry').write_text(
+          'module ISS444LoadOnly where\nmain = error "must not run"\n'
+          'missing :: Int\nmissing external\n')
+      output = root / 'result.json'
+      request = root / 'request.json'
+      request.write_text(json.dumps(dict(root=str(root), source_dirs=['src'],
+                                        paths=[str(source)], output=str(output))))
+      env = dict(os.environ, SPRITE_CPM_LOAD_CHILD=str(request), SPRITE_CPM_PATH='0')
+      result = subprocess.run([sys.executable, str(ROOT / 'scripts/cpm-index-run.py')],
+                              env=env, capture_output=True, text=True, timeout=60)
+      self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+      observed = json.loads(output.read_text())
+      self.assertEqual(observed['modules'], {'src/ISS444LoadOnly.curry': 'pass'})
+      self.assertEqual(observed['missing_primitives'], ['ISS444LoadOnly.missing'])
+
   def test_refused_feature_diagnostics(self):
     message = ('ERROR: CLPB.prim_neg: not supported by Sprite: PAKCS constraint solvers; '
                'they are bound to the Prolog back end of PAKCS '

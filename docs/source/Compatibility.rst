@@ -267,3 +267,88 @@ such as the functional-pattern sharing defect
 .. include:: CompatibilityTables.inc
    :start-after: begin-packages
    :end-before: end-packages
+
+Packages without a declared test suite
+--------------------------------------
+
+The scheduled load check covers the other 88 names at pinned versions in
+:download:`load-expected.json <../../tests/data/cpm/load-expected.json>`,
+using the same index snapshot. It imports source modules and executable
+mains without running goals. Loading does not establish that every
+operation works. A call to an external without a runtime primitive raises
+``EvaluationError: MODULE.FUNCTION: not implemented (no primitive in the runtime)``.
+The record lists missing primitives separately from load results.
+
+These eleven versions have class 5 exceptions under the pinned tools.
+The four front-end failures were also reproduced directly with the PAKCS
+front end. The seven base-1 packages cannot use the installed base 3.4.0.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Package
+     - Version
+     - Result
+     - Class
+     - Reason / issues
+   * - ``casc``
+     - 2.0.0
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``ccti``
+     - 0.0.1
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``clpfd-smt``
+     - 0.0.2
+     - known exception
+     - Class 5
+     - Missing List and other legacy interfaces; Parser type signature too general.
+   * - ``cpc``
+     - 0.0.1
+     - known exception
+     - Class 5
+     - Missing Char and other legacy interfaces; html dependencies require base 1.x.
+   * - ``curry2js``
+     - 2.0.0
+     - known exception
+     - Class 5
+     - Curry2JS imports the absent Char interface.
+   * - ``html``
+     - 2.1.0
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``html-cgi``
+     - 0.0.1
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``peval``
+     - 2.0.0
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``peval-noshare``
+     - 0.1.0
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``profiling-pakcs``
+     - 1.1.0
+     - known exception
+     - Class 5
+     - Requires base 1.x.
+   * - ``setfunction-synthesis``
+     - 0.0.1
+     - known exception
+     - Class 5
+     - Missing legacy interfaces, undefined liftM and a Totalize type error.
+
+Under the test overlay, an unversioned request can initially select older
+``casc`` 0.0.1, ``html`` 2.0.0, ``peval`` 1.0.0 or
+``profiling-pakcs`` 1.0.0 because their manifests omit the base bound.
+Those older selections have not been checked for successful resolution,
+installation or loading.
