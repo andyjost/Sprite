@@ -448,19 +448,23 @@ else:
           capture_output=True, text=True, env=dict(os.environ,
               SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off,jit:off'))
       self.assertEqual(child.returncode, 0, child.stderr)
-      # Without its generation, the same object is refused before mapping.
+      # Without its generation, the same object is refused before mapping:
+      # for the generation where the receipt is read first, and for its
+      # record version on Windows, where the record is read from the file
+      # before the receipt (pe.record_names).
       del receipt['compiler']
       Path(target + '.imports').write_text(json.dumps(receipt) + '\n',
           encoding='ascii')
+      expected = 'version 2' if os.name == 'nt' else 'compiler generation missing'
       script = """
 import curry, sys
 try:
   curry.load(sys.argv[1])
 except curry.LoadError as error:
-  assert 'compiler generation missing' in str(error), str(error)
+  assert %r in str(error), str(error)
 else:
   raise AssertionError('explicit loading accepted an object without a generation')
-"""
+""" % expected
       child = self.run_child([sys.executable, '-c', script, target],
           capture_output=True, text=True, env=dict(os.environ,
               SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off,jit:off'))
