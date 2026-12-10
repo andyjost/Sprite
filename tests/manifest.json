@@ -2737,7 +2737,7 @@
         "measured_on_cores": 4,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 797,
-        "tests": 23
+        "tests": 26
       }
     },
     "unit_primitives_unsafe.py": {
