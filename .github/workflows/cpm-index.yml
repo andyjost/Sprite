@@ -43,6 +43,12 @@ jobs:
               sys.exit('CPM index expectations are incomplete; finish the survey before enabling CI.')
           shard = int(os.environ['CPM_INDEX_SHARD'])
           packages = [pin for pin in expected['packages'].values() if pin['shard'] == shard]
+          with open('tests/data/cpm/load-expected.json') as stream:
+              loads = json.load(stream)
+          if not loads.get('complete', False):
+              sys.exit('CPM load expectations are incomplete.')
+          packages += [pin for i, (_, pin) in enumerate(sorted(loads['packages'].items()))
+                       if i % 8 == shard]
           seconds = sum(pin['measured_seconds'] for pin in packages)
           if not packages or seconds > 90 * 60:
               sys.exit('CPM shard exceeds its measured 90-minute package budget.')
@@ -137,11 +143,24 @@ jobs:
             --index "$HOME/.cpm/index" --work object-root/cpm-index \
             --expected tests/data/cpm/index-expected.json \
             --shard ${{ matrix.shard }} --shards 8 --csv CPM-INDEX.csv
+      - name: Load pinned packages without suites
+        if: always()
+        run: |
+          pakcs_home="$HOME/pakcs-$PAKCS_VERSION"
+          export HOME="$RUNNER_TEMP/sprite-cpm-home"
+          export PYTHONPATH="$GITHUB_WORKSPACE/install/python"
+          install/bin/python scripts/cpm-index-run.py --cypm "$pakcs_home/bin/cypm" \
+            --sprite "$GITHUB_WORKSPACE/install/curry/bin/curry" \
+            --index "$HOME/.cpm/index" --work object-root/cpm-load \
+            --expected tests/data/cpm/load-expected.json \
+            --shard ${{ matrix.shard }} --shards 8
       - name: Upload results and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: cpm-index-${{ matrix.shard }}
           path: |
+            object-root/cpm-load/*.json
+            object-root/cpm-load/*.log
             CPM-INDEX.csv
             object-root/cpm-index/*.log
