@@ -17,6 +17,25 @@ from curry.backends.cxx import curryrtbindings as curryrt
 SOURCE = Path('data/curry/libprims2').resolve()
 
 class TestPrimitivesIO(cytest.TestCase):
+  _eager_library_ready = False
+
+  def prepare_eager_library(self):
+    if type(self)._eager_library_ready:
+      return
+    # Windows stage leaves the library JIT cache cold. Compiling Prelude's
+    # 1622 functions exceeded 120 s there; allow 300 s for this one setup.
+    # The shadowing children still have 120 s for import and evaluation.
+    script = """
+print('cold eager library compilation: Prelude', flush=True)
+import curry
+curry.import_('Prelude')
+"""
+    child = self.run_child([sys.executable, '-c', script], timeout=300,
+        capture_output=True, text=True, env=dict(os.environ,
+            SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:all,jit:eager,jit_backend:auto'))
+    self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+    type(self)._eager_library_ready = True
+
   def run_child(self, command, timeout=120, **kwargs):
     if command[:2] == [sys.executable, '-c']:
       # Arm before imports, and leave time for the dump before the parent
@@ -553,6 +572,8 @@ assert curry.eval(M.getCurrentDirectory).one() == 'sentinel'
       if config.cxx_tool():
         cases.append(('all', 'eager', 'cxx'))
       for mode, jit, backend in cases:
+        if jit == 'eager' and backend == 'auto':
+          self.prepare_eager_library()
         for repeat in range(2):
           child = self.run_child([sys.executable, '-c', script, tmp],
               capture_output=True, text=True, env=dict(os.environ,
@@ -584,6 +605,8 @@ assert curry.eval(M.showAnyTerm(0)).one() == 'sentinel'
       if config.cxx_tool():
         cases.append(('all', 'eager', 'cxx'))
       for mode, jit, backend in cases:
+        if jit == 'eager' and backend == 'auto':
+          self.prepare_eager_library()
         for repeat in range(2):
           child = self.run_child([sys.executable, '-c', script, tmp],
               capture_output=True, text=True, env=dict(os.environ,
