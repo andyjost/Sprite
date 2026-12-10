@@ -517,7 +517,7 @@
         "measured_on_cores": 4,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 107,
-        "tests": 19
+        "tests": 28
       }
     },
     "unit_cpm_launchers.py": {
