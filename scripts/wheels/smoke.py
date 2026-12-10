@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from unittest.mock import patch
 
 
 def main():
@@ -24,18 +26,13 @@ def main():
     print('Selected compiler:', selected)
     print('Discovered compiler:', discovered)
     assert selected == discovered, (selected, discovered)
-  from curry.lib import Prelude
-  from curry.backends.cxx.toolchain import Cpp2So
   if 'SPRITE_INTERPRETER_FLAGS' not in os.environ:
     # The default of every platform; the workflow runs this script again
     # with interpret:off after it compiled the program.
     assert curry.flags['interpret'] == 'new', curry.flags
   assert curry.config.cxx_compiler(), 'Missing build compiler record'
-  prelude = Path(curry.config.prefix()) / 'curry/lib/.curry' / curry.config.intermediate_subdir() / ('Prelude' + curry.config.module_object_suffix())
-  assert prelude.is_file(), prelude
-  assert Cpp2So(curry._interpreter_).stamp_is_current(str(prelude))
-  from curry.objects.handle import getHandle
-  assert getHandle(Prelude).icurry.metadata.get('cxx.shlib') is not None
+  check_library(curry)
+  from curry.lib import Prelude
   assert list(curry.eval(Prelude.id(42))) == [42]
   if args.jit:
     check_jit(curry)
@@ -56,6 +53,64 @@ def main():
       classes = Path(directory) / 'Classes.curry'
       classes.write_text(CLASSES)
       expect(classes, '"3False[Red,Green]"')
+
+
+def check_library(curry):
+  """Load every shipped image unchanged, and every shipped compiled object."""
+  from curry.backends.cxx import image
+  from curry.backends.cxx.toolchain import Cpp2So
+  from curry.interpreter import Interpreter
+  from curry.objects.handle import getHandle
+  start = time.monotonic()
+  library = Path(curry.config.system_curry_path())
+  sources = sorted(source for source in library.rglob('*.curry') if source.is_file())
+  names = ['.'.join(source.relative_to(library).with_suffix('').parts)
+      for source in sources]
+  assert set(names) == set(curry.config.syslibs()), 'shipped library inventory differs'
+  assert names, 'no shipped library modules'
+  products = [source.parent / '.curry' / curry.config.intermediate_subdir()
+      / source.stem for source in sources]
+  images = [product.with_suffix('.img') for product in products]
+  digests = [image.digest(str(path)) for path in images]
+  assert all(digests), 'missing shipped library image'
+
+  # An AOT load need not attach the image. Use a separate interpreter for
+  # images, before mapping any objects. _encode is shared by both image
+  # writers (including private and deferred publication): refusing it catches
+  # even an identical-byte rebuild, which a file hash alone would miss.
+  interp = Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+  interp.path = [str(library)]
+  with patch.object(image, '_encode',
+      side_effect=AssertionError('shipped library image rebuilt')):
+    for name, path, digest in zip(names, images, digests):
+      module = interp._import_(name)
+      generation = getHandle(module).icurry._loaded_generation
+      assert generation.image and Path(generation.image).samefile(path), name
+      assert generation.product_digest('image') == digest, name
+      assert image.digest(str(path)) == digest, name
+  interp.reset()
+  print('Shipped library: %d images loaded unchanged (interpret:all)' % len(names))
+
+  # All current wheel platforms ship objects, including Windows DLLs.
+  # Require the full inventory: absence must not silently turn this into an
+  # image-only check. Check stamps before import so interpret:off cannot
+  # repair a stale object and disguise a packaging error.
+  objects = [Path(str(product) + curry.config.module_object_suffix())
+      for product in products]
+  step = Cpp2So(curry._interpreter_)
+  for name, path in zip(names, objects):
+    assert path.is_file(), 'missing shipped library object: ' + name
+    assert step.stamp_is_current(str(path), [str(library)]), \
+        'stale shipped library object: ' + name
+  with patch.object(Cpp2So, '__call__',
+      side_effect=AssertionError('shipped library object rebuilt')):
+    for name, path in zip(names, objects):
+      module = curry.import_(name, path=[str(library)])
+      shlib = getHandle(module).icurry.metadata.get('cxx.shlib')
+      assert shlib is not None, 'shipped library object not mapped: ' + name
+      assert Path(shlib.sofilename()).samefile(path), name
+  print('Shipped library: %d objects current and mapped (interpret:%s); %.3f s' % (
+      len(names), curry.flags['interpret'], time.monotonic() - start))
 
 
 def check_jit(curry):
