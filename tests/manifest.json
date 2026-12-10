@@ -2390,6 +2390,36 @@
         "tests": 9
       }
     },
+    "unit_issue439.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 153,
+        "tests": 8
+      }
+    },
+    "unit_issue440.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 121,
+        "tests": 5
+      }
+    },
+    "unit_issue440b.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 122,
+        "tests": 3
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
