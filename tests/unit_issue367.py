@@ -138,6 +138,8 @@ class TestSourcePaths(PathCase):
     self.write()
     # :reload intentionally refuses interpret:off; test its supported mode.
     self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule forbids mapping both PathRepl versions in one process.
+    # Under interpret:off new interprets the edited source instead of compiling it.
     curry.reset(interpret='new', jit='off')
     repl = REPL([':load', self.argument()])
     self.assertEqual(curry.eval(repl.module.answer).one(), 7)

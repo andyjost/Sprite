@@ -896,6 +896,8 @@ readOld = prim_readGlobalT (GlobalT "CPM.counter")
 
   def test_named_globals_are_interpreter_owned(self):
     from curry.interpreter import Interpreter
+    # The one-object rule forbids mapping these Data.Global variants in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     flags = {'interpret': 'all', 'jit': 'off'}
     first, second = Interpreter(flags=flags), Interpreter(flags=flags)
     a, b = (interp.compile(NAMED_GLOBALS) for interp in (first, second))
