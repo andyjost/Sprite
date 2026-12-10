@@ -8,6 +8,10 @@ import sys
 import unittest
 
 
+# The Windows CRT uses US DST rules and does not parse POSIX rule suffixes.
+DST_ZONE = 'EST5EDT' if sys.platform == 'win32' else 'EST5EDT,M3.2.0,M11.1.0'
+
+
 SOURCE = '''import Data.Time
 clock :: Int -> ClockTime
 clock n = read ("CTime (" ++ show n ++ ")")
@@ -32,11 +36,13 @@ fixed = map (clockTimeToInt . toClockTime)
 months :: [Int]
 months = map clockTimeToInt
   [addMonths 1 (clock 1706659200), addMonths (-1) (clock 1709251200),
-   addMonths 13 (clock 1673740800)]
+   addMonths 13 (clock 1673740800),
+   addMonths 1 (clock 1710053999), addMonths 1 (clock 1710054000)]
 years :: [Int]
 years = map clockTimeToInt
   [addYears 1 (clock 1709164800), addYears (-1) (clock 1709164800),
-   addYears 4 (clock 951782400)]
+   addYears 4 (clock 951782400),
+   addYears 1 (clock 1710053999), addYears 1 (clock 1710054000)]
 comparisons :: [String]
 comparisons = map show
   [compareCalendarTime (CalendarTime 1970 1 1 5 30 0 19800)
@@ -44,7 +50,9 @@ comparisons = map show
    compareCalendarTime (CalendarTime 2024 11 3 1 30 0 (-14400))
                        (CalendarTime 2024 11 3 1 30 0 (-18000)),
    compareCalendarTime (CalendarTime 1970 1 1 0 0 1 0)
-                       (CalendarTime 1970 1 1 0 0 0 0)]
+                       (CalendarTime 1970 1 1 0 0 0 0),
+   compareCalendarTime (CalendarTime 2024 3 10 1 59 59 (-18000))
+                       (CalendarTime 2024 3 10 3 0 0 (-14400))]
 '''
 
 CHILD_SETUP = '''
@@ -81,20 +89,26 @@ class TestIssue439(cytest.TestCase):
 
   def test_utc_round_trip(self):
     # UTC arithmetic also works before the epoch, beyond 2038, and at year 0.
+    # Include both sides of the spring gap and the two fall 01:30 instants.
     seconds = [-62167219200, -2203891200, -1, 0, 951782400, 1709251199,
+               1710053999, 1710054000, 1730611800, 1730615400,
                2147483648, 4107542400]
-    result = self.run_zone('UTC0', [(str(n), 'utcRoundTrip', [n]) for n in seconds])
-    self.assertEqual(result, {str(n): n for n in seconds})
+    requests = [(str(n), 'utcRoundTrip', [n]) for n in seconds]
+    for zone in ('UTC0', 'IST-5:30', DST_ZONE):
+      with self.subTest(zone=zone):
+        self.assertEqual(self.run_zone(zone, requests), {str(n): n for n in seconds})
 
   def test_calendar_arithmetic(self):
     requests = [(name, name, []) for name in ('fixed', 'months', 'years', 'comparisons')]
     expected = {
         'fixed': [-1, 951782400, 0, 12600, 1730611800, 1730615400],
-        'months': [1709337600, 1706745600, 1707955200],
-        'years': [1740787200, 1677628800, 1078012800],
-        'comparisons': ['EQ', 'LT', 'GT']}
+        'months': [1709337600, 1706745600, 1707955200, 1712732399, 1712732400],
+        'years': [1740787200, 1677628800, 1078012800, 1741589999, 1741590000],
+        'comparisons': ['EQ', 'LT', 'GT', 'LT']}
     # The same carried offsets must win in every host zone.
-    for zone in ('UTC0', 'IST-5:30'):
+    # Month/year additions use UTC dates on both sides of the March DST change:
+    # 2024-03-10 06:59:59 and 07:00:00 become April 10 and March 10, 2025.
+    for zone in ('UTC0', 'IST-5:30', DST_ZONE):
       with self.subTest(zone=zone):
         self.assertEqual(self.run_zone(zone, requests), expected)
 
@@ -147,9 +161,7 @@ print(json.dumps(result))
     self.assertEqual(result, [utc, local, utc])
 
   def test_local_dst(self):
-    # The Windows CRT uses US DST rules and does not parse POSIX rule suffixes.
-    zone = 'EST5EDT' if sys.platform == 'win32' else 'EST5EDT,M3.2.0,M11.1.0'
-    self.check_local(zone, {
+    self.check_local(DST_ZONE, {
         1710053999: [2024, 3, 10, 1, 59, 59, -18000],
         1710054000: [2024, 3, 10, 3, 0, 0, -14400],
         1730611800: [2024, 11, 3, 1, 30, 0, -14400],
