@@ -306,15 +306,15 @@ def verify_saved_imports(interp, filename):
       if Cpp2So(interp).stamp_is_current(filename, check_source=False):
         return witness
       raise exceptions.LoadError('missing saved dependency record')
+    witness = _import_witness(interp, record['imports'])
+    if record['imports'] != _saved_snapshot(interp, record['imports']):
+      raise exceptions.LoadError('saved object dependencies changed; save it again')
     if record.get('compiler') != compiler.FORMAT_VERSION:
       reason = ('compiler generation missing' if 'compiler' not in record else
           'compiler generation %s does not match %s'
               % (record['compiler'], compiler.FORMAT_VERSION))
       raise exceptions.LoadError(
           'saved object dependencies changed; save it again (%s)' % reason)
-    witness = _import_witness(interp, record['imports'])
-    if record['imports'] != _saved_snapshot(interp, record['imports']):
-      raise exceptions.LoadError('saved object dependencies changed; save it again')
     return witness
   except exceptions.LoadError as error:
     error.saved_dependencies_changed = True

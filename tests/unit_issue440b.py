@@ -7,12 +7,48 @@ import subprocess
 import sys
 import tempfile
 from unittest import mock
+import unittest
+from curry import config
 
 
 class TestIssue440B(cytest.TestCase):
+  def test_save_tests_skip_without_compiler(self):
+    import runpy
+    with mock.patch.object(config, 'cxx_tool', return_value=None):
+      cls = runpy.run_path(__file__)['TestIssue440B']
+    suite = unittest.TestSuite(cls(name) for name in (
+        'test_saved_object_generation', 'test_saved_program_generation'))
+    result = unittest.TestResult()
+    with mock.patch.object(cls, 'check_saved_generation', side_effect=AssertionError('needs compiler')):
+      suite.run(result)
+    self.assertEqual(len(result.skipped), 2, result.failures + result.errors)
+
+  def test_image_import_refusal_precedes_generation(self):
+    from curry.backends.cxx import compiler, image
+    facts = dict(source='source', route='route', budget=0, registry=[],
+        wrappers=[], refusals=1, compiler=compiler.FORMAT_VERSION)
+    header = dict(facts, compiler=compiler.FORMAT_VERSION - 1, imports={'Dependency': 'old'})
+    with mock.patch.object(image, 'read', return_value=header), \
+        mock.patch.object(image, '_facts', return_value=facts):
+      with self.assertRaisesRegex(ValueError, '^stale module image imports$'):
+        image._check(None, 'source', 'image', imports={'Dependency': 'new'})
+
+  def test_saved_dependency_refusal_precedes_generation(self):
+    from curry.interpreter import loadsave
+    import curry
+    record = dict(imports={'Dependency': 'old'})
+    with mock.patch.object(loadsave, '_saved_record', return_value=record), \
+        mock.patch.object(loadsave, '_import_witness', return_value={}), \
+        mock.patch.object(loadsave, '_saved_snapshot', return_value={'Dependency': 'new'}):
+      with self.assertRaisesRegex(curry.LoadError,
+          '^saved object dependencies changed; save it again$'):
+        loadsave.verify_saved_imports(None, 'object')
+
+  @unittest.skipUnless(config.cxx_tool() is not None, 'saving needs a C++ compiler')
   def test_saved_object_generation(self):
     self.check_saved_generation(program=False)
 
+  @unittest.skipUnless(config.cxx_tool() is not None, 'saving needs a C++ compiler')
   def test_saved_program_generation(self):
     self.check_saved_generation(program=True)
 

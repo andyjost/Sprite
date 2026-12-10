@@ -235,10 +235,12 @@ def _check(interp, source, path, imports=None, registry=None):
   header = read(path)
   # Check local facts before resolving any dependency of an old source.
   facts = _facts(interp, source, {}, registry)
-  if any(header.get(k) != facts[k] for k in ('source', 'route', 'budget', 'registry', 'wrappers', 'refusals', 'compiler')):
+  if any(header.get(k) != facts[k] for k in ('source', 'route', 'budget', 'registry', 'wrappers', 'refusals')):
     raise ValueError('stale module image')
   if imports is not None and header['imports'] != imports:
     raise ValueError('stale module image imports')
+  if header.get('compiler') != facts['compiler']:
+    raise ValueError('stale module image')
   return header
 
 
