@@ -343,14 +343,13 @@ def load_closure(data, catalog):
   return list(reversed(active)), sorted(conflicts)
 
 
-def sanitize_source(root):
+def sanitize_source(root, removed):
   """Remove links and special entries without following them or reading files."""
   if not root.exists() and not root.is_symlink():
-    return []
+    return
   if not stat.S_ISDIR(root.lstat().st_mode):
     raise ValueError('unsafe package tree: root is not a directory')
   pending = [root]
-  removed = []
   while pending:
     for path in sorted(pending.pop().iterdir()):
       info = path.lstat()
@@ -361,14 +360,13 @@ def sanitize_source(root):
         removed.append(path.relative_to(root).as_posix())
         print('source containment: removed non-regular entry ' +
               removed[-1], flush=True)
-  return sorted(removed)
 
 
 def archive_source(archive, destination, data, removed=None):
   """Copy only regular archive members; never execute package hooks."""
   import tarfile
   removed = [] if removed is None else removed
-  removed.extend(sanitize_source(destination))
+  sanitize_source(destination, removed)
   destination.mkdir(parents=True, exist_ok=True)
   with tarfile.open(archive) as stream:
     for member in stream:
@@ -385,7 +383,7 @@ def archive_source(archive, destination, data, removed=None):
       else:
         removed.append(Path(member.name).as_posix())
         print('source containment: removed non-regular entry ' + member.name, flush=True)
-  removed.extend(sanitize_source(destination))
+  sanitize_source(destination, removed)
   manifests = sorted(destination.rglob('package.json'), key=lambda p: len(p.parts))
   if not manifests or overlay.read_package(manifests[0], False) != data:
     raise ValueError('archive manifest differs from pinned index')
@@ -487,26 +485,28 @@ def run_loads(args, expected):
           continue
         destination = args.work / 'src' / identity
         removed = []
-        if archives:
-          sources[identity] = archive_source(Path(archives) / (identity + '.tar.gz'),
-                                             destination, item, removed)
-        else:
-          destination.parent.mkdir(parents=True, exist_ok=True)
-          command = [args.cypm, '-d', 'CURRYBIN=' + str(Path(args.sprite).resolve()),
-                     '-d', 'REPOSITORYPATH=' + str(index), 'checkout',
-                     item['name'], item['version'], '-o', str(destination)]
-          remaining = max(1, int(300 - (time.monotonic() - started)))
-          result = subprocess.run(['timeout', '--kill-after=5', str(remaining), *command],
-                                  capture_output=True, text=True)
-          with (args.work / (name + '-acquire.log')).open('a') as log:
-            log.write(normalize_failure(result.stdout + result.stderr) + '\n')
-          if result.returncode:
-            raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
-          removed.extend(sanitize_source(destination))
-          sources[identity] = destination
-        if removed:
-          row.setdefault('acquisition', []).append(dict(
-              package=identity, result='sanitized', removed=sorted(set(removed))))
+        try:
+          if archives:
+            sources[identity] = archive_source(Path(archives) / (identity + '.tar.gz'),
+                                               destination, item, removed)
+          else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            command = [args.cypm, '-d', 'CURRYBIN=' + str(Path(args.sprite).resolve()),
+                       '-d', 'REPOSITORYPATH=' + str(index), 'checkout',
+                       item['name'], item['version'], '-o', str(destination)]
+            remaining = max(1, int(300 - (time.monotonic() - started)))
+            result = subprocess.run(['timeout', '--kill-after=5', str(remaining), *command],
+                                    capture_output=True, text=True)
+            with (args.work / (name + '-acquire.log')).open('a') as log:
+              log.write(normalize_failure(result.stdout + result.stderr) + '\n')
+            if result.returncode:
+              raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
+            sanitize_source(destination, removed)
+            sources[identity] = destination
+        finally:
+          if removed:
+            row.setdefault('acquisition', []).append(dict(
+                package=identity, result='sanitized', removed=sorted(set(removed))))
       def root(item):
         return sources[item['name'] + '-' + item['version']]
       def paths(item):
@@ -539,9 +539,14 @@ def run_loads(args, expected):
       row.update(result='exception', resolution=[str(error)])
     except Exception as error:
       row.update(result='infrastructure', resolution=[normalize_failure(str(error))])
-    if row['resolution']:
+    if row.get('acquisition') or row['resolution']:
       with (args.work / (name + '.log')).open('a') as log:
-        log.write('\n'.join(row['resolution']) + '\n')
+        for record in row.get('acquisition', []):
+          for path in record['removed']:
+            log.write(record['package'] + ': source containment: removed non-regular entry ' +
+                      path + '\n')
+        if row['resolution']:
+          log.write('\n'.join(row['resolution']) + '\n')
     row['seconds'] = round(time.monotonic() - started, 3)
     rows[name] = row
     changed = load_comparison(row, pin)

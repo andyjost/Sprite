@@ -160,6 +160,80 @@ class TestCPMIndex(cytest.TestCase):
         self.assertEqual(row['acquisition'][0]['result'], 'sanitized')
         self.assertIn('src/Config.curry', row['acquisition'][0]['removed'])
 
+  def test_load_removals_survive_archive_manifest_refusal(self):
+    self.check_load_removals_after_failure('archive', filesystem_error=False)
+
+  def test_load_removals_survive_sanitizer_error(self):
+    for acquisition in ('network', 'archive'):
+      with self.subTest(acquisition=acquisition):
+        self.check_load_removals_after_failure(acquisition, filesystem_error=True)
+
+  def check_load_removals_after_failure(self, acquisition, filesystem_error):
+    import io
+    import tarfile
+    from types import SimpleNamespace
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      index = root / 'index'
+      data = dict(name='sample', version='1.0.0', configModule='Config')
+      manifest = index / 'sample/1.0.0/package.json'
+      manifest.parent.mkdir(parents=True)
+      manifest.write_text(json.dumps(data))
+      expected = dict(packages={'sample': dict(version='1.0.0', result='pass',
+          modules={}, missing_primitives=[], resolution=[])}, index={
+          'versions': {'sample': ['1.0.0']}, 'sha256': survey.index_digest(index)})
+      args = SimpleNamespace(work=root / 'work', index=index, shard=0, shards=1,
+                             packages=None, cypm='cypm', sprite='sprite')
+      destination = args.work / 'src/sample-1.0.0'
+      (destination / 'src').mkdir(parents=True)
+      outside = root / 'outside'
+      outside.write_text('untouched')
+      link = destination / 'src/Config.curry'
+      try:
+        link.symlink_to(outside)
+      except OSError:
+        self.skipTest('symlinks unavailable')
+      later = destination / 'src/later'
+      later.write_text('untouched')
+      environment = {}
+      if acquisition == 'archive':
+        environment['SPRITE_CPM_ARCHIVES'] = str(root)
+        with tarfile.open(root / 'sample-1.0.0.tar.gz', 'w:gz') as stream:
+          body = json.dumps(dict(data, version='2.0.0')).encode()
+          member = tarfile.TarInfo('package.json')
+          member.size = len(body)
+          stream.addfile(member, io.BytesIO(body))
+      original_unlink = Path.unlink
+      def unlink(path, *args, **kwargs):
+        if filesystem_error and path == later:
+          raise OSError('containment removal failed')
+        return original_unlink(path, *args, **kwargs)
+      if filesystem_error:
+        later.unlink()
+        later.symlink_to(outside)
+      with mock.patch.dict(os.environ, environment, clear=True), \
+           mock.patch.object(survey.subprocess, 'run',
+                             return_value=mock.Mock(returncode=0, stdout='', stderr='')) as run, \
+           mock.patch.object(Path, 'unlink', unlink), \
+           mock.patch.object(survey, 'package_configuration') as configure:
+        self.assertEqual(survey.run_loads(args, expected), 1)
+      configure.assert_not_called()
+      self.assertEqual(run.call_count, int(acquisition == 'network'))
+      row = json.loads((args.work / 'load-results.json').read_text())['sample']
+      failure = ('containment removal failed' if filesystem_error else
+                 'archive manifest differs from pinned index')
+      self.assertEqual(row['result'], 'infrastructure' if filesystem_error else 'exception')
+      self.assertEqual(row['resolution'], [failure])
+      self.assertFalse(link.is_symlink())
+      self.assertEqual(outside.read_text(), 'untouched')
+      if filesystem_error:
+        self.assertTrue(later.is_symlink())
+      self.assertEqual(row.get('acquisition'), [dict(package='sample-1.0.0',
+          result='sanitized', removed=['src/Config.curry'])])
+      log = (args.work / 'sample.log').read_text()
+      self.assertIn(failure, log)
+      self.assertIn('source containment: removed non-regular entry src/Config.curry', log)
+
   def test_load_closure_order_and_conflicts(self):
     leaf = {'name': 'leaf', 'version': '1.0.0'}
     dep = {'name': 'dep', 'version': '1.0.0', 'dependencies': {'leaf': '>= 1.0.0'}}
