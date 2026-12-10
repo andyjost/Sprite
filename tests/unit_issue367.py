@@ -172,6 +172,8 @@ class TestSourcePaths(PathCase):
     self.link()
     # Loading an object intentionally refuses interpret:all.
     self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule allows PathSaved's saved object after an interpreted import.
+    # Under interpret:off new interprets PathSaved first; load then maps its saved object.
     curry.reset(interpret='new', jit='off')
     module = curry.import_(self.write())
     path = os.path.join('link', '..', 'Saved' + config.module_object_suffix())
