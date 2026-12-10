@@ -68,7 +68,8 @@ class TestCPMIndex(cytest.TestCase):
         commands.append(command)
         if 'checkout' in command:
           target = Path(command[command.index('-o') + 1])
-          target.mkdir(parents=True)
+          # CPM uses cp -pR: it does not create the destination's parent.
+          target.mkdir()
           (target / 'package.json').write_text(manifest.read_text())
         else:
           request = json.loads(Path(kwargs['env']['SPRITE_CPM_LOAD_CHILD']).read_text())
@@ -90,6 +91,74 @@ class TestCPMIndex(cytest.TestCase):
         child.assert_not_called()
       result = json.loads((args.work / 'load-results.json').read_text())['sample']
       self.assertEqual(result['resolution'], ['package time limit exceeded'])
+
+  def test_load_containment_before_configuration_for_both_paths(self):
+    import io
+    import tarfile
+    from types import SimpleNamespace
+    for acquisition in ('network', 'archive'):
+      with self.subTest(acquisition=acquisition), tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        index = root / 'index'
+        data = dict(name='sample', version='1.0.0', configModule='Config')
+        manifest = index / 'sample/1.0.0/package.json'
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps(data))
+        expected = dict(packages={'sample': dict(version='1.0.0', result='pass',
+            modules={}, missing_primitives=[], resolution=[])}, index={
+            'versions': {'sample': ['1.0.0']}, 'sha256': survey.index_digest(index)})
+        args = SimpleNamespace(work=root / 'work', index=index, shard=0, shards=1,
+                               packages=None, cypm='cypm', sprite='sprite')
+        outside = root / 'outside'
+        outside.write_text('untouched')
+        probe = root / 'symlink-probe'
+        try:
+          probe.symlink_to(outside)
+        except OSError:
+          self.skipTest('symlinks unavailable')
+        probe.unlink()
+        destination = args.work / 'src/sample-1.0.0'
+        def unsafe_tree():
+          (destination / 'src').mkdir(parents=True)
+          (destination / 'src/Config.curry').symlink_to(outside)
+          (destination / 'linked-directory').symlink_to(root, target_is_directory=True)
+          (destination / 'dangling').symlink_to(root / 'absent')
+          os.link(outside, destination / 'hardlink')
+          if hasattr(os, 'mkfifo'):
+            os.mkfifo(destination / 'pipe')
+        environment = {}
+        if acquisition == 'archive':
+          # Also check a reused destination before extraction reads or writes it.
+          unsafe_tree()
+          environment['SPRITE_CPM_ARCHIVES'] = str(root)
+          with tarfile.open(root / 'sample-1.0.0.tar.gz', 'w:gz') as stream:
+            for name, content in [('package.json', json.dumps(data)),
+                                  ('src/Config.curry', 'module Config where\n')]:
+              member = tarfile.TarInfo(name)
+              body = content.encode()
+              member.size = len(body)
+              stream.addfile(member, io.BytesIO(body))
+        def run(command, **kwargs):
+          if 'checkout' in command:
+            unsafe_tree()
+            (destination / 'package.json').write_text(json.dumps(data))
+          else:
+            self.assertEqual(outside.read_text(), 'untouched')
+            self.assertFalse((destination / 'src/Config.curry').is_symlink())
+            self.assertFalse((destination / 'linked-directory').is_symlink())
+            self.assertFalse((destination / 'dangling').is_symlink())
+            self.assertFalse((destination / 'hardlink').exists())
+            self.assertFalse((destination / 'pipe').exists())
+            request = json.loads(Path(kwargs['env']['SPRITE_CPM_LOAD_CHILD']).read_text())
+            Path(request['output']).write_text(json.dumps(dict(modules={}, missing_primitives=[])))
+          return mock.Mock(returncode=0, stdout='', stderr='')
+        with mock.patch.dict(os.environ, environment, clear=True), \
+             mock.patch.object(survey.subprocess, 'run', side_effect=run):
+          self.assertEqual(survey.run_loads(args, expected), 0)
+        self.assertEqual(outside.read_text(), 'untouched')
+        row = json.loads((args.work / 'load-results.json').read_text())['sample']
+        self.assertEqual(row['acquisition'][0]['result'], 'sanitized')
+        self.assertIn('src/Config.curry', row['acquisition'][0]['removed'])
 
   def test_load_closure_order_and_conflicts(self):
     leaf = {'name': 'leaf', 'version': '1.0.0'}

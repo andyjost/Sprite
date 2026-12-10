@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -342,9 +343,32 @@ def load_closure(data, catalog):
   return list(reversed(active)), sorted(conflicts)
 
 
-def archive_source(archive, destination, data):
+def sanitize_source(root):
+  """Remove links and special entries without following them or reading files."""
+  if not root.exists() and not root.is_symlink():
+    return []
+  if not stat.S_ISDIR(root.lstat().st_mode):
+    raise ValueError('unsafe package tree: root is not a directory')
+  pending = [root]
+  removed = []
+  while pending:
+    for path in sorted(pending.pop().iterdir()):
+      info = path.lstat()
+      if stat.S_ISDIR(info.st_mode):
+        pending.append(path)
+      elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        path.unlink()
+        removed.append(path.relative_to(root).as_posix())
+        print('source containment: removed non-regular entry ' +
+              removed[-1], flush=True)
+  return sorted(removed)
+
+
+def archive_source(archive, destination, data, removed=None):
   """Copy only regular archive members; never execute package hooks."""
   import tarfile
+  removed = [] if removed is None else removed
+  removed.extend(sanitize_source(destination))
   destination.mkdir(parents=True, exist_ok=True)
   with tarfile.open(archive) as stream:
     for member in stream:
@@ -358,6 +382,10 @@ def archive_source(archive, destination, data):
         content = stream.extractfile(member).read()
         if not target.exists() or target.read_bytes() != content:
           target.write_bytes(content)
+      else:
+        removed.append(Path(member.name).as_posix())
+        print('source containment: removed non-regular entry ' + member.name, flush=True)
+  removed.extend(sanitize_source(destination))
   manifests = sorted(destination.rglob('package.json'), key=lambda p: len(p.parts))
   if not manifests or overlay.read_package(manifests[0], False) != data:
     raise ValueError('archive manifest differs from pinned index')
@@ -458,9 +486,12 @@ def run_loads(args, expected):
         if identity in sources:
           continue
         destination = args.work / 'src' / identity
+        removed = []
         if archives:
-          sources[identity] = archive_source(Path(archives) / (identity + '.tar.gz'), destination, item)
+          sources[identity] = archive_source(Path(archives) / (identity + '.tar.gz'),
+                                             destination, item, removed)
         else:
+          destination.parent.mkdir(parents=True, exist_ok=True)
           command = [args.cypm, '-d', 'CURRYBIN=' + str(Path(args.sprite).resolve()),
                      '-d', 'REPOSITORYPATH=' + str(index), 'checkout',
                      item['name'], item['version'], '-o', str(destination)]
@@ -471,7 +502,11 @@ def run_loads(args, expected):
             log.write(normalize_failure(result.stdout + result.stderr) + '\n')
           if result.returncode:
             raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
+          removed.extend(sanitize_source(destination))
           sources[identity] = destination
+        if removed:
+          row.setdefault('acquisition', []).append(dict(
+              package=identity, result='sanitized', removed=sorted(set(removed))))
       def root(item):
         return sources[item['name'] + '-' + item['version']]
       def paths(item):

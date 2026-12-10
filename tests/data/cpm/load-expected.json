@@ -1434,17 +1434,7 @@
       "modules": {
         "src/Language/Curry/Distribution.curry": "pass"
       },
-      "missing_primitives": [
-        "Language.Curry.Distribution.baseVersion",
-        "Language.Curry.Distribution.curryCompiler",
-        "Language.Curry.Distribution.curryCompilerMajorVersion",
-        "Language.Curry.Distribution.curryCompilerMinorVersion",
-        "Language.Curry.Distribution.curryCompilerRevisionVersion",
-        "Language.Curry.Distribution.curryRuntime",
-        "Language.Curry.Distribution.curryRuntimeMajorVersion",
-        "Language.Curry.Distribution.curryRuntimeMinorVersion",
-        "Language.Curry.Distribution.installDir"
-      ],
+      "missing_primitives": [],
       "resolution": [],
       "measured_seconds": 0.708,
       "measured_range_seconds": [
