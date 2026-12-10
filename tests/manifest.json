@@ -2450,6 +2450,16 @@
         "tests": 6
       }
     },
+    "unit_issue442.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 211,
+        "tests": 1
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
@@ -2727,7 +2737,7 @@
         "measured_on_cores": 4,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 797,
-        "tests": 22
+        "tests": 23
       }
     },
     "unit_primitives_unsafe.py": {
