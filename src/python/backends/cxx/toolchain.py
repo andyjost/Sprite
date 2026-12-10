@@ -471,7 +471,7 @@ def input_record(interp, source):
     recorded = None
   # Cache admission checks this against the destination. Ordinary products
   # may keep another location, as private snapshots and saved modules do.
-  return dict(source=recorded,
+  return dict(source=recorded, compiler=compiler.FORMAT_VERSION,
       filename=compiler._source_file_name(source) if source is not None else None,
       registry=registered_names(source),
       wrappers=primitive_wrapper_names(source, interp, generation),
@@ -481,9 +481,19 @@ def source_record(filename):
   _findcurry.verify_loaded_product(filename)
   try:
     with open(filename, encoding='utf-8') as stream:
-      for line in itertools.islice(stream, 16):
+      lines = list(itertools.islice(stream, 16))
+      for line in lines:
         if line.startswith('// INPUT: '):
-          return json.loads(line[len('// INPUT: '):])
+          record = json.loads(line[len('// INPUT: '):])
+          # Older generated C++ records its generation in FORMAT alone.
+          # Carry that proof into the object stamp from the same input bytes.
+          if isinstance(record, dict) and 'compiler' not in record:
+            for header in lines:
+              match = FORMAT_PAT.match(header)
+              if match:
+                record['compiler'] = int(match.group(1))
+                break
+          return record
   except (OSError, ValueError):
     pass
   return None
@@ -511,7 +521,10 @@ def source_is_stale(file_in, currypath=None, interp=None):
   provenance, including a file written before that provenance was recorded.
   '''
   _findcurry.verify_loaded_product(file_in, interp)
-  return not input_current(source_record(file_in), file_in, interp) or \
+  # The input receipt is copied into the object stamp when compiling.
+  record = source_record(file_in)
+  return not isinstance(record, dict) or record.get('compiler') != compiler.FORMAT_VERSION or \
+      not input_current(record, file_in, interp) or \
       format_version(file_in) != compiler.FORMAT_VERSION or not \
       _interfaces.objects_current(source_interfaces(file_in),
           _interfaces.search_path(file_in, currypath))
@@ -1040,6 +1053,11 @@ class Cpp2So(object):
     _findcurry.verify_loaded_product(self.stampfile(sofile), self.interp)
     accepted = self.accepted_digests()
     digest, path, recorded, record = self._read_stamp_records(sofile)
+    # Generation is independent of the header digest and source freshness.
+    # In particular, a tidy runtime-only installation has neither headers
+    # nor generated C++ from which to recover the emitter's generation.
+    if not isinstance(record, dict) or record.get('compiler') != compiler.FORMAT_VERSION:
+      return False
     if check_source and not input_current(record, sofile, self.interp, registry):
       return False
     if (accepted and digest not in accepted) or path is None:

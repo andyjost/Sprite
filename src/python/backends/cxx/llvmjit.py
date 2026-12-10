@@ -599,7 +599,7 @@ def _abi_digest():
 def _cache_key(jit, header):
   import llvmlite
   from .image import VERSION
-  facts = [header['name'], header['body'], _abi_digest(),
+  facts = [header['name'], header['body'], header['compiler'], _abi_digest(),
       llvmlite.__version__, VERSION,
       list(jit.llvm.llvm_version_info), str(jit.llvm.get_host_cpu_name()), jit.triple]
   return hashlib.sha256(json.dumps(facts, sort_keys=True).encode('ascii')).hexdigest()
