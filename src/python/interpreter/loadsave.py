@@ -262,11 +262,13 @@ def _saved_snapshot(interp, names):
 def record_saved_imports(interp, module, filename):
   """Keep dependency provenance beside the unmodified linked object."""
   import json
+  from ..backends.cxx import compiler
   from ..backends.cxx.toolchain import Cpp2So
   names = Cpp2So._read_stamp_records(filename)[2]
   if names is None:
     names = handle.getHandle(module).icurry.imports
-  record = dict(version=1, imports=_saved_snapshot(interp, names),
+  record = dict(version=1, compiler=compiler.FORMAT_VERSION,
+      imports=_saved_snapshot(interp, names),
       identity=_saved_snapshot(interp, [module.__name__])[module.__name__])
   from .. import cache
   cache.write_file(filename + SAVED_IMPORTS_SUFFIX, json.dumps(record, sort_keys=True) + '\n')
@@ -292,6 +294,7 @@ def _import_witness(interp, names):
 
 def verify_saved_imports(interp, filename):
   """Refuse incompatible saved code and return its pre-check witness."""
+  from ..backends.cxx import compiler
   try:
     record = _saved_record(filename)
     if record is None:
@@ -303,6 +306,12 @@ def verify_saved_imports(interp, filename):
       if Cpp2So(interp).stamp_is_current(filename, check_source=False):
         return witness
       raise exceptions.LoadError('missing saved dependency record')
+    if record.get('compiler') != compiler.FORMAT_VERSION:
+      reason = ('compiler generation missing' if 'compiler' not in record else
+          'compiler generation %s does not match %s'
+              % (record['compiler'], compiler.FORMAT_VERSION))
+      raise exceptions.LoadError(
+          'saved object dependencies changed; save it again (%s)' % reason)
     witness = _import_witness(interp, record['imports'])
     if record['imports'] != _saved_snapshot(interp, record['imports']):
       raise exceptions.LoadError('saved object dependencies changed; save it again')
