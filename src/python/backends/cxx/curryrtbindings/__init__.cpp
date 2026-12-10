@@ -342,6 +342,76 @@ namespace
     }
   };
 
+#ifndef _WIN32
+  // A ticket joins this intrusive list in the same native critical section
+  // as open, and leaves it in the same section as close. Neither section may
+  // call Python or acquire the GIL: fork can be waiting with the GIL held.
+  // Python before-fork callbacks can raise without cancelling fork, so they
+  // cannot provide this exclusion or own its release.
+  struct ProductDescriptor
+  {
+    int number = -1;
+    ProductDescriptor * next = nullptr;
+    ProductDescriptor ** previous = nullptr;
+    static pthread_mutex_t mutex;
+    static ProductDescriptor * head;
+    static void prepare() { pthread_mutex_lock(&mutex); }
+    static void parent() { pthread_mutex_unlock(&mutex); }
+    static void child()
+    {
+      while(head)
+      {
+        auto item = head;
+        head = item->next;
+        // Do not unlock the shared open description. Close only our copy.
+        ::close(item->number);
+        item->number = -1;
+        item->previous = nullptr;
+        item->next = nullptr;
+      }
+      pthread_mutex_unlock(&mutex);
+    }
+    static void register_fork()
+    {
+      static int const error = pthread_atfork(prepare, parent, child);
+      if(error) throw std::system_error(error, std::generic_category());
+    }
+    int open(char const * name, int flags)
+    {
+      prepare();
+      number = ::open(name, flags, 0666);
+      int const error = errno;
+      if(number >= 0)
+      {
+        next = head;
+        previous = &head;
+        if(next) next->previous = &next;
+        head = this;
+      }
+      parent();
+      errno = error;
+      return number;
+    }
+    int close()
+    {
+      prepare();
+      *previous = next;
+      if(next) next->previous = previous;
+      int const result = ::close(number);
+      int const error = errno;
+      number = -1;
+      previous = nullptr;
+      next = nullptr;
+      parent();
+      errno = error;
+      return result;
+    }
+    ~ProductDescriptor() { if(number >= 0) close(); }
+  };
+  pthread_mutex_t ProductDescriptor::mutex = PTHREAD_MUTEX_INITIALIZER;
+  ProductDescriptor * ProductDescriptor::head = nullptr;
+#endif
+
   // Product ownership must be retired without Python bytecode between the
   // individual stores. Two enclosing finally clauses may call this ticket;
   // the second call also covers a failure before the first call commits.
@@ -354,12 +424,14 @@ namespace
     pybind11::object entry;
     ProductUsers * users;
     int fd = -1;
+#ifndef _WIN32
+    ProductDescriptor file;
+#endif
     int close_error = 0, close_signal = 0;
     int fail_once = 0;
     bool done = false, counted = false, acquired = false, waited = false;
     int entry_signal = 0, entry_step = 0;
     std::atomic<int> waiting{0};
-    size_t wait_returns = 0;
     ProductLockExit(long long pid, pybind11::object path,
         pybind11::object mutex, pybind11::object registry,
         pybind11::object locks, pybind11::object descriptors)
@@ -400,7 +472,6 @@ namespace
         try { result = lock.acquire(true, entry_wait_timeout); }
         catch(...) { waiting.store(0); throw; }
         waiting.store(0);
-        ++wait_returns;
         if(result) return;
         if(PyErr_CheckSignals() < 0) throw pybind11::error_already_set();
       }
@@ -496,7 +567,7 @@ namespace
       {
         {
           py::gil_scoped_release unlocked;
-          number = ::open(PyBytes_AS_STRING(name.ptr()), flags, 0666);
+          number = file.open(PyBytes_AS_STRING(name.ptr()), flags);
           error = errno;
         }
         if(number >= 0 || error != EINTR) break;
@@ -555,7 +626,7 @@ namespace
 #ifdef _WIN32
         close_result = ::_close(fd);
 #else
-        close_result = ::close(fd);
+        close_result = file.close();
 #endif
         close_errno = errno;
         PyEval_RestoreThread(thread);
@@ -590,6 +661,9 @@ namespace
   void register_host_locks(pybind11::module_ mod)
   {
     namespace py = pybind11;
+#ifndef _WIN32
+    ProductDescriptor::register_fork();
+#endif
     py::object locking = py::module_::import("curry.utility.locking");
     py::object drain = locking.attr("_drain");
     drain_logs = drain.release().ptr();
@@ -611,9 +685,6 @@ namespace
       .def_readonly("_descriptor", &ProductLockExit::fd)
       .def_property_readonly("_waiting", [](ProductLockExit & self)
         { return self.waiting.load(); })
-      .def_readonly("_wait_returns", &ProductLockExit::wait_returns)
-      .def_property_readonly("_wait_timeout", [](ProductLockExit &)
-        { return entry_wait_timeout; })
       .def("open", &ProductLockExit::open)
       .def("_signal_at_entry", [](ProductLockExit & self, int step, int sig)
         { self.entry_step = step; self.entry_signal = sig; })

@@ -5,8 +5,8 @@ import curry
 from curry import cache, config, toolchain
 from curry.toolchain import _curry2icurry, _filenames, _frontend, _interfaces, _productcache, _system
 from curry.utility.binding import binding
-from unittest import expectedFailure, mock
-import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading
+from unittest import mock
+import contextlib, contextvars, importlib, json, os, re, shutil, sqlite3, tempfile, threading, unittest
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
 
@@ -676,10 +676,11 @@ class TestSlot(cytest.TestCase):
           self.assertEqual(cache.Curry2ICurryCache.stats,
               dict(stats, miss=stats['miss'] + 2))
 
-  @expectedFailure # #422
   def test_issue417_quoted_input_path_relocation(self):
-    # The base rebinds the unquoted header but leaves the old directory and
-    # module filename in the unpositioned quoted input path on another line.
+    # #422: front ends 3.1.0 and 2.0.0 stop at the input failure or the
+    # positioned program error; the probed I/O reports are never cached.
+    # This constructed combination pins the existing behavior, not a report
+    # either front end emitted: only the positioned input path is rebound.
     stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first data')
     report = (first.file_in + ':2:3 Error: undefined in Interactive_3\n'
@@ -694,9 +695,65 @@ class TestSlot(cytest.TestCase):
     second = self.slot('Interactive_4', text='f=x\n', subdir='second data')
     self.assertEqual(cache.Curry2ICurryCache.stats,
         {'hit': stats['hit'] + 1, 'miss': stats['miss'] + 1})
-    expected = report.replace(first.file_in, second.file_in).replace(
+    expected = report.replace(first.file_in + ':2:3',
+        second.file_in + ':2:3').replace(
         'undefined in Interactive_3', 'undefined in Interactive_4')
     self.assertEqual(second.error, expected)
+
+  def assert_frontend_failure_not_cached(self, kind, reports):
+    # Reports observed with front ends 3.1.0 and 2.0.0, for anonymous text
+    # and module files. Keep their whitespace, including width-based wraps;
+    # substitute paths only. No OS permission tricks are needed to pin the
+    # cache's decision on these actual diagnostics on every platform.
+    for index, report in enumerate(reports):
+      with self.subTest(kind=kind, variant=index):
+        source = 'main = True\n-- issue422 %s %d\n' % (kind, index)
+        stats = dict(cache.Curry2ICurryCache.stats)
+        first = self.slot('Interactive_3', text=source, subdir='first data')
+        stderr = report.format(input=first.file_in, target=first.file_in[:-6],
+            product=os.path.join(os.path.dirname(first.file_in), '.curry'))
+        self.assertFalse(cache.is_program_error(stderr))
+        err = curry.CompileError(stderr)
+        err.stderr = stderr
+        first.update_error(err)
+        self.assertEqual(rows(self.cachefile), [])
+        second = self.slot('Interactive_4', text=source, subdir='second data')
+        self.assertIsNone(second.error)
+        self.assertEqual(cache.Curry2ICurryCache.stats,
+            dict(stats, miss=stats['miss'] + 2))
+
+  def test_issue422_missing_import_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('missing_import', [
+        '\n{input}:2:8-2:16 Error:\n'
+        '    Interface for module Absent422 not found\n'
+        '   | \n 2 | import Absent422\n   |        ^^^^^^^^^\n'])
+
+  def test_issue422_unreadable_source_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('unreadable', [
+        '\nError:\n    Missing file: {input}\n',
+        '\nError:\n    Missing file:\n    {input}\n'])
+
+  def test_issue422_removed_source_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('removed', [
+        '\nError:\n    Missing file "{target}"\n',
+        '\nError:\n    Missing\n    file\n    "{target}"\n'])
+
+  def test_issue422_source_directory_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('directory', [
+        '\nError:\n    Missing file "{target}"\n',
+        '\nError:\n    Missing\n    file\n    "{target}"\n'])
+
+  def test_issue422_unwritable_products_are_not_cached(self):
+    self.assert_frontend_failure_not_cached('unwritable', [
+        'curry-frontend: {product}/pakcs-3.10.0/Interactive_3.icurry: '
+        'withFile: permission denied (Permission denied)\n',
+        'pakcs-frontend: {product}/pakcs-3.4.1/Interactive_3.icurry: '
+        'openFile: permission denied (Permission denied)\n'])
+
+  def test_issue422_modification_time_failure_is_not_cached(self):
+    self.assert_frontend_failure_not_cached('mtime', [
+        '\nError:\n    Could not inspect modification time of file\n'
+        '    "{input}"\n'])
 
   def test_issue417_quoted_header_boundaries_windows(self):
     import ntpath
@@ -1117,6 +1174,87 @@ class TestSlot(cytest.TestCase):
     first.db.commit()
     self.assertIsNone(self.slot('T', text='f=x\n', subdir='third').error)
 
+  def test_issue429_position_spellings_keep_foreign_paths(self):
+    # Message.ppAs/Span.ppCompactSpan and Position.ppPosition, including
+    # their column-zero forms. Foreign files may share the input's basename.
+    for position in (':2:1', ':2:1-3:4', ':2', ':2-3', ', line 2.1', ', line 2'):
+      with self.subTest(position=position):
+        first = self.slot('Interactive_4293', text='f=x\n', subdir='one')
+        foreign = write(os.path.join(self.tmpdir, 'foreign files',
+            'Interactive_4293.curry'), 'f=x\n')
+        report = (first.file_in + ':2:1 Error: duplicate\n    '
+            + first.file_in + position + '\n    ' + foreign + position + '\n')
+        error = curry.CompileError(report)
+        error.stderr = report
+        first.update_error(error)
+        second = self.slot('Interactive_4294', text='f=x\n', subdir='two')
+        self.assertEqual(second.error, report.replace(first.file_in, second.file_in))
+
+  def test_issue429_complete_position_delimiters(self):
+    # The five rows of the position inventory; exercise all range endpoints.
+    # Comma positions retain this branch's delimiter rule.
+    rows = [
+        ((':2',), True), ((':2:3',), True)
+      , ((':2-4', ':2:3-4', ':2-4:5', ':2:3-4:5'), True)
+      , ((', line 2',), False), ((', line 2.3',), False)
+      ]
+    endings = ('', ' message', ': Error:', ': Warning:', "'", '"', ')', ',')
+    continuations = ('/Dep.curry', '\\Dep.curry', '.backup', 'x')
+    for positions, colon_end in rows:
+      for position in positions:
+        # One more component than this spelling permits, with no digit
+        # backtracking to a shorter position.
+        extra = ':6:7' if position in (':2', ':2-4', ':2:3-4') else ':6'
+        for ending in endings + continuations + (extra,):
+          recognized = ending in endings and (not ending.startswith(':') or colon_end)
+          with self.subTest(position=position, ending=ending):
+            first = self.slot('M', text='f=x\n', subdir='one')
+            reference = first.file_in + position + ending
+            with self.subTest(operation='scan'):
+              self.assertEqual(
+                  [reference[a:b] for a, b in cache.positioned_paths(reference)],
+                  [first.file_in] if recognized else [])
+            header = first.file_in + ':1:1 Error: duplicate\n'
+            report = header + reference + '\n'
+            error = curry.CompileError(report)
+            error.stderr = report
+            first.update_error(error)
+            second = self.slot('M', text='f=x\n', subdir='two')
+            expected = header.replace(first.file_in, second.file_in)
+            expected += (reference.replace(first.file_in, second.file_in)
+                if recognized else reference) + '\n'
+            with self.subTest(operation='rebind'):
+              self.assertEqual(second.error, expected)
+
+  def test_issue429_notes_shorten_comma_positions(self):
+    for position in (', line 2.1', ', line 2'):
+      with self.subTest(position=position):
+        path = write(os.path.join(self.tmpdir, 'source files', 'M.curry'), '')
+        error = curry.CompileError('M.curry:1:1 Error: duplicate\n    '
+            + path + position + '\n')
+        self.assertEqual(error.__notes__, ['    M.curry' + position])
+
+  def test_issue429_colon_directory_is_not_a_position(self):
+    if os.name == 'nt':
+      self.skipTest('a colon is not a Windows filename character')
+    for suffix in (':23', ':23:45'):
+      with self.subTest(suffix=suffix):
+        # Compile the foreign file directly: the front end splits -i paths
+        # at colons. Store its real error under the importing slot's identity.
+        own = os.path.join(self.tmpdir, 'one', 'M.curry')
+        foreign = write(os.path.join(own + suffix, 'Dep.curry'),
+            'module Dep where\nf = missing\n')
+        with cache_file(enabled=False), self.assertRaises(curry.CompileError) as cm:
+          toolchain.curry2icurry(foreign, list(curry.path), quiet=True)
+        first = self.slot('M', text='import Dep\n-- ' + suffix, subdir='one')
+        first.update_error(cm.exception)
+        replay = self.slot('M', text='import Dep\n-- ' + suffix, subdir='two').error
+        self.assertIsNotNone(replay)
+        with cache_file(enabled=False), self.assertRaises(curry.CompileError) as fresh:
+          toolchain.curry2icurry(foreign, list(curry.path), quiet=True)
+        self.assertIn(foreign, replay)
+        self.assertEqual(replay, fresh.exception.report)
+
   def test_anonymous_error_keeps_foreign_paths(self):
     stats = dict(cache.Curry2ICurryCache.stats)
     first = self.slot('Interactive_3', text='f=x\n', subdir='first')
@@ -1422,6 +1560,118 @@ class TestSlot(cytest.TestCase):
 
 class TestCompile(cytest.TestCase):
   '''The cache under curry.compile and the toolchain, with the front end.'''
+
+  def test_issue429_body_positions_match_fresh_report(self):
+    cases = [
+        ('f x = x\nf x y = x\n', 'different arities')
+      , ('f = \\x x -> x\n', 'more than one in pattern')
+      , ('data T = A | A\n', 'Multiple definitions')
+      , ('data T = T { f :: Bool }\nf = True\n', 'Multiple declarations')
+      , ('f :: Bool\nf :: Bool\nf = True\n', 'type signature')
+      , ('infixl 5 +++\ninfixr 6 +++\nx +++ y = x\n', 'fixity declaration')
+      ]
+    for index, (source, phrase) in enumerate(cases):
+      with self.subTest(source=source):
+        reports = self.issue429_reports(source, index)
+        self.assertIn(phrase, reports[0])
+        self.assertIn(', line ', reports[0])
+        self.assertEqual(reports[1], reports[2])
+
+  @unittest.skipIf(config.frontend_version() == '2.0.0',
+      'front end 2.0.0 stops at the arity error before warning on the dependency')
+  def test_issue429_shadowing_warning_beside_error(self):
+    dependency = ('{-# OPTIONS_FRONTEND -Wname-shadowing #-}\n'
+        'module Shadow429 where\nf x = let x = True in x\n')
+    # Normal caching silences warnings. Enable this real front-end printer
+    # while retaining the cache route, to exercise a mixed diagnostic stream.
+    with mock.patch.object(_frontend, 'QUIET_FLAGS',
+        ['--no-verb', '-W', 'none', '-W', 'name-shadowing']):
+      reports = self.issue429_reports(
+          'import Shadow429\nf x = x\nf x y = x\n', 10, dependency)
+    self.assertIn('Warning:', reports[0])
+    self.assertIn('Shadowing symbol', reports[0])
+    self.assertEqual(reports[1], reports[2])
+
+  @unittest.skipIf(config.frontend_version() == '2.0.0',
+      'front end 2.0.0 stops at the arity error before warning on the dependency')
+  def test_issue429_position_like_dependency_directories(self):
+    for suffix in (', line 23', ', line 23.45'):
+      with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as root, cache_file():
+        first = os.path.join(root, 'one', 'M.curry')
+        depdir = first + suffix
+        dependency = ('{-# OPTIONS_FRONTEND -Wname-shadowing #-}\n'
+            'module Shadow429 where\n'
+            'f x = let x = True in x\n')
+        foreign = write(os.path.join(depdir, 'Shadow429.curry'), dependency)
+        reports = []
+        with mock.patch.object(_frontend, 'QUIET_FLAGS',
+            ['--no-verb', '-W', 'none', '-W', 'name-shadowing']), frontend_calls() as calls:
+          for turn, directory in enumerate(('one', 'two', 'two')):
+            path = write(os.path.join(root, directory, 'M.curry'),
+                'module M where\nimport Shadow429\nf x = x\nf x y = x\n')
+            with contextlib.ExitStack() as stack:
+              if turn == 2:
+                shutil.rmtree(os.path.join(depdir, '.curry'), ignore_errors=True)
+                stack.enter_context(cache_file(enabled=False))
+              with self.assertRaises(curry.CompileError) as cm:
+                toolchain.curry2icurry(path, [depdir] + list(curry.path), quiet=True)
+              reports.append(cm.exception.report)
+            self.assertEqual(len(calls), (1, 1, 2)[turn])
+        self.assertIn('Shadowing symbol', reports[0])
+        self.assertIn(foreign, reports[1])
+        self.assertEqual(reports[1], reports[2])
+
+  def test_issue429_source_previews_stay_literal(self):
+    for position in (':23:45', ', line 23.45'):
+      with self.subTest(position=position):
+        def source(first):
+          return 'f = missing -- ' + first + position + '\n'
+        reports = self.issue429_reports(source, 21)
+        preview = next(line for line in reports[0].splitlines()
+            if '| f = missing -- ' in line)
+        self.assertIn(preview, reports[1])
+        self.assertEqual(reports[1], reports[2])
+
+  def issue429_reports(self, source, index, dependency=None):
+    # Fix only the source directory so replay and fresh have identical paths;
+    # the front end and its report are real, and call counts prove the hit.
+    with tempfile.TemporaryDirectory() as root, cache_file():
+      first = os.path.join(root, 'one', 'input',
+          'Interactive_429%d1.curry' % index)
+      if callable(source):
+        source = source(first)
+      depdir = os.path.join(root, 'dependency')
+      if dependency:
+        write(os.path.join(depdir, 'Shadow429.curry'), dependency)
+      reports = []
+      mkdtemp = tempfile.mkdtemp
+      with frontend_calls() as calls:
+        for turn, (directory, suffix) in enumerate(
+            [('one', '1'), ('two', '2'), ('two', '2')]):
+          folder = os.path.join(root, directory)
+          os.makedirs(folder, exist_ok=True)
+          def source_directory(*args, **kwds):
+            if kwds.get('prefix') == 'sprite-':
+              target = os.path.join(folder, 'input')
+              os.mkdir(target)
+              return target
+            return mkdtemp(*args, **kwds)
+          if turn == 2 and dependency:
+            # A fresh dependency emits its warning again, as on the first run.
+            shutil.rmtree(os.path.join(depdir, '.curry'))
+          with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.chdir(folder))
+            stack.enter_context(mock.patch.object(tempfile, 'mkdtemp', source_directory))
+            if dependency:
+              curry.path.insert(0, depdir)
+              stack.callback(curry.path.remove, depdir)
+            if turn == 2:
+              stack.enter_context(cache_file(enabled=False))
+            with self.assertRaises(curry.CompileError) as cm:
+              curry.compile(source, name='Interactive_429%d%s' % (index, suffix))
+            reports.append(cm.exception.report)
+          self.assertEqual(len(calls), (1, 1, 2)[turn])
+      return reports
 
   def test_converter_retries_changed_source_until_settled(self):
     if config.curry2icurry_tool() != 'frontend':

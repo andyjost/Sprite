@@ -33,24 +33,16 @@ _descriptors = set()
 
 def _after_fork():
   global _registry_lock, _locks, _local, _descriptors
-  _registry_lock.release()
-  # Close the child copies without unlocking the parent's open description.
-  for fd in _descriptors:
-    os.close(fd)
+  # Native ticket tracking has already closed every inherited descriptor,
+  # including one whose Python registration was still in progress. Forget
+  # inherited thread locks without acquiring or releasing any of them.
   _registry_lock = _SpriteLock()
   _locks = {}
   _local = threading.local()
   _descriptors = set()
 
-def _before_fork():
-  _registry_lock.acquire()
-
-def _parent_after_fork():
-  _registry_lock.release()
-
 if hasattr(os, 'register_at_fork'):
-  os.register_at_fork(before=_before_fork,
-    after_in_parent=_parent_after_fork, after_in_child=_after_fork)
+  os.register_at_fork(after_in_child=_after_fork)
 
 def lockfile(filename):
   '''
