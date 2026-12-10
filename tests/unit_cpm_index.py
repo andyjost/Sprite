@@ -189,12 +189,15 @@ class TestCPMIndex(cytest.TestCase):
       outside = root / 'outside'
       outside.write_text('untouched')
       link = destination / 'src/Config.curry'
+      later = destination / 'src/later'
       try:
         link.symlink_to(outside)
+        if filesystem_error:
+          later.symlink_to(outside)
       except OSError:
         self.skipTest('symlinks unavailable')
-      later = destination / 'src/later'
-      later.write_text('untouched')
+      if not filesystem_error:
+        later.write_text('untouched')
       environment = {}
       if acquisition == 'archive':
         environment['SPRITE_CPM_ARCHIVES'] = str(root)
@@ -203,18 +206,17 @@ class TestCPMIndex(cytest.TestCase):
           member = tarfile.TarInfo('package.json')
           member.size = len(body)
           stream.addfile(member, io.BytesIO(body))
-      original_unlink = Path.unlink
-      def unlink(path, *args, **kwargs):
-        if filesystem_error and path == later:
+      removal = 'source containment: removed non-regular entry src/Config.curry'
+      def report_removal(*args, **kwargs):
+        # The notification follows unlink and the append to the removal list.
+        # Avoid OS removal details and comparing resolved paths with aliases.
+        if filesystem_error and args == (removal,):
           raise OSError('containment removal failed')
-        return original_unlink(path, *args, **kwargs)
-      if filesystem_error:
-        later.unlink()
-        later.symlink_to(outside)
+        return print(*args, **kwargs)
       with mock.patch.dict(os.environ, environment, clear=True), \
            mock.patch.object(survey.subprocess, 'run',
                              return_value=mock.Mock(returncode=0, stdout='', stderr='')) as run, \
-           mock.patch.object(Path, 'unlink', unlink), \
+           mock.patch.object(survey, 'print', report_removal, create=True), \
            mock.patch.object(survey, 'package_configuration') as configure:
         self.assertEqual(survey.run_loads(args, expected), 1)
       configure.assert_not_called()
