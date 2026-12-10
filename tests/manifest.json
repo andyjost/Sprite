@@ -517,7 +517,7 @@
         "measured_on_cores": 4,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 107,
-        "tests": 19
+        "tests": 30
       }
     },
     "unit_cpm_launchers.py": {
@@ -2458,6 +2458,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 211,
         "tests": 1
+      }
+    },
+    "unit_issue443.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 177,
+        "tests": 2
       }
     },
     "unit_jit.py": {
