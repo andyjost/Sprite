@@ -18,6 +18,15 @@ SOURCE = Path('data/curry/libprims2').resolve()
 
 class TestPrimitivesIO(cytest.TestCase):
   def run_child(self, command, timeout=120, **kwargs):
+    if command[:2] == [sys.executable, '-c']:
+      # Arm before imports, and leave time for the dump before the parent
+      # kills the child. The watchdog works on Windows too, without signals,
+      # and remains armed through interpreter shutdown.
+      command = list(command)
+      command[2] = (
+          'import faulthandler; '
+          'faulthandler.dump_traceback_later(%r, repeat=True)\n'
+          % (timeout * 5 / 6)) + command[2]
     # Unused stdin must be closed: a compiler or child must not wait on the
     # test runner's inherited pipe. communicate drains both output pipes.
     data = kwargs.pop('input', None)
@@ -53,6 +62,43 @@ class TestPrimitivesIO(cytest.TestCase):
     with self.assertRaisesRegex(AssertionError, 'child started'):
       self.run_child([sys.executable, '-c', script], timeout=1,
                      capture_output=True, text=True)
+
+  def test_child_timeout_reports_thread_stacks(self):
+    # Trigger the watchdog synchronously, then inject the parent's timeout
+    # after collecting the real child output. No scheduling race decides
+    # whether the dump beats the parent's kill.
+    setup = """
+import faulthandler, threading
+ready = threading.Event()
+def waiting_worker():
+  ready.set()
+  threading.Event().wait()
+threading.Thread(target=waiting_worker, daemon=True).start()
+assert ready.wait(30)
+def arm_timeout(delay, repeat=False):
+  assert delay == 100 and repeat
+  faulthandler.dump_traceback()
+faulthandler.dump_traceback_later = arm_timeout
+"""
+    popen = subprocess.Popen
+    def launch(command, **kwargs):
+      command = list(command)
+      command[2] = setup + command[2]
+      child = popen(command, **kwargs)
+      communicate = child.communicate
+      def expire(input=None, timeout=None):
+        child.communicate = communicate
+        stdout, stderr = communicate(input=input, timeout=30)
+        self.assertEqual(child.returncode, 0, stdout + stderr)
+        raise subprocess.TimeoutExpired(command, timeout, stdout, stderr)
+      child.communicate = expire
+      return child
+    with unittest.mock.patch.object(subprocess, 'Popen', side_effect=launch):
+      with self.assertRaisesRegex(AssertionError, 'child timed out') as raised:
+        self.run_child([sys.executable, '-c', 'pass'],
+                       capture_output=True, text=True)
+    self.assertIn('in waiting_worker', str(raised.exception))
+    self.assertIn('in arm_timeout', str(raised.exception))
 
   def test_child_timeout_with_descendant_holding_output(self):
     with tempfile.TemporaryDirectory() as directory:
