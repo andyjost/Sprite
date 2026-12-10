@@ -242,10 +242,11 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # The GIL entries usually take 51 to 66 minutes; 3.14t with LLVM (#342)
-    # takes 68 to 112 minutes. Run 48494110776 shows a slow-runner factor of
-    # 1.62. The limits of 150 minutes with the GIL and 180 without keep at
-    # least 25 percent free at the observed and projected durations (#287).
+    # In the seven runs of master up to 48494110776 the entries with the GIL
+    # took 51 to 66 minutes, and 87 and 88 on a slow runner; 3.14t with LLVM
+    # (#342) took 68 to 112. That run shows a slow-runner factor of 1.62. The
+    # limits of 150 minutes with the GIL and 180 without keep at least 25
+    # percent free at these and at the projected durations (#287).
     timeout-minutes: ${{ matrix.timeout || 150 }}
     continue-on-error: ${{ matrix.experimental }}
     strategy:
