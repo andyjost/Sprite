@@ -242,10 +242,12 @@ jobs:
     name: python versions (${{ matrix.python }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    # The entries took 45 to 53 minutes in run 47442494107. The entry without
-    # the GIL has the LLVM JIT installed and took 72.5 minutes there; its own
-    # limit keeps the margin of #287 (#342).
-    timeout-minutes: ${{ matrix.timeout || 90 }}
+    # In the seven runs of master up to 48494110776 the entries with the GIL
+    # took 51 to 66 minutes, and 87 and 88 on a slow runner; 3.14t with LLVM
+    # (#342) took 68 to 112. That run shows a slow-runner factor of 1.62. The
+    # limits of 150 minutes with the GIL and 180 without keep at least 25
+    # percent free at these and at the projected durations (#287).
+    timeout-minutes: ${{ matrix.timeout || 150 }}
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -256,7 +258,7 @@ jobs:
           - { python: '3.13', experimental: false }
           - { python: '3.14', experimental: false }
           - { python: '3.15', experimental: false }
-          - { python: '3.14t', experimental: false, llvm: true, timeout: 120 }
+          - { python: '3.14t', experimental: false, llvm: true, timeout: 180 }
     steps:
       - name: Disable the GIL on the free-threaded lane
         if: matrix.python == '3.14t'
