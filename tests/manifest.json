@@ -3200,6 +3200,16 @@
         "tests": 9
       }
     },
+    "unit_wheel_smoke.py": {
+      "cxx": {
+        "duration_s": 4.5,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 116,
+        "tests": 3
+      }
+    },
     "unit_windows_aot.py": {
       "cxx": {
         "duration_s": 6.5,
