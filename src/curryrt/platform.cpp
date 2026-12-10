@@ -110,12 +110,15 @@ namespace curryrt { namespace platform {
       auto wide = widen(path);
       // Both loader APIs append .dll to a filename without a dot. A final
       // dot requests the exact filename; dots in parent directories do not
-      // count. GetModuleHandleExW also requires backslash path separators.
-      for(auto & c: wide) if(c == L'/') c = L'\\';
-      auto const slash = wide.find_last_of(L'\\');
+      // count. Preserve existing extensions exactly as supplied to Windows.
+      auto const slash = wide.find_last_of(L"\\/");
       auto const base = slash == std::wstring::npos ? 0 : slash + 1;
       if(base < wide.size() && wide.find(L'.', base) == std::wstring::npos)
+      {
+        // GetModuleHandleExW requires backslashes for the adjusted path.
+        for(auto & c: wide) if(c == L'/') c = L'\\';
         wide += L'.';
+      }
       return wide;
     }
   }

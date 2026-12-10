@@ -68,7 +68,10 @@ for index, filename in enumerate(('saved', 'saved.object', 'saved.dll')):
   loaded = curry.load(path)
   assert curry.eval(loaded.value).one() is True
   assert probe.query(encoded) == 3, 'both native path queries must find the object'
-  assert probe.query(path.as_posix().encode('utf-8')) == 3
+  # Only extensionless Windows paths get separator normalization. Suffixed
+  # paths keep the original Windows API behavior, including separator rules.
+  if filename == 'saved' or sys.platform != 'win32':
+    assert probe.query(path.as_posix().encode('utf-8')) == 3
   assert curry.load(path) is loaded
   child = subprocess.run([sys.executable, '-c',
       "import curry; m = curry.load(%r); print(curry.eval(m.value).one())" % str(path)],

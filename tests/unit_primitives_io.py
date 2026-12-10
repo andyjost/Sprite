@@ -17,10 +17,20 @@ from curry.backends.cxx import curryrtbindings as curryrt
 SOURCE = Path('data/curry/libprims2').resolve()
 
 class TestPrimitivesIO(cytest.TestCase):
-  _eager_library_ready = False
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    cache = tempfile.TemporaryDirectory(prefix='sprite-shadowing-jit-')
+    cls.addClassCleanup(cache.cleanup)
+    cls._eager_library_cache = cache.name
+    cls._eager_library_ready = False
+    cls._eager_library_failure = None
 
   def prepare_eager_library(self):
-    if type(self)._eager_library_ready:
+    cls = type(self)
+    if cls._eager_library_failure is not None:
+      self.fail(cls._eager_library_failure)
+    if cls._eager_library_ready:
       return
     # Windows stage leaves the library JIT cache cold. Compiling Prelude's
     # 1622 functions exceeded 120 s there; allow 300 s for this one setup.
@@ -30,11 +40,36 @@ print('cold eager library compilation: Prelude', flush=True)
 import curry
 curry.import_('Prelude')
 """
-    child = self.run_child([sys.executable, '-c', script], timeout=300,
-        capture_output=True, text=True, env=dict(os.environ,
-            SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:all,jit:eager,jit_backend:auto'))
-    self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
-    type(self)._eager_library_ready = True
+    # Refused local replacement publishes privately. The reader takes the
+    # same-key union of local and private objects, so all these children must
+    # use the same private root (and image/flags), even if setup exits zero.
+    env = dict(os.environ, SPRITE_JIT_CACHE=cls._eager_library_cache,
+        SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:all,jit:eager,jit_backend:auto')
+    verify = """
+print('verify eager library cache: Prelude', flush=True)
+import curry
+from curry.backends.cxx import llvmjit
+from unittest import mock
+with mock.patch.object(llvmjit._Batch, 'emit',
+    side_effect=AssertionError('Prelude cache verification attempted compilation')):
+  curry.import_('Prelude')
+if llvmjit.available():
+  stats = llvmjit.statistics()
+  assert stats['functions'] == 0 and stats['linked'] > 0, stats
+"""
+    try:
+      child = self.run_child([sys.executable, '-c', script], timeout=300,
+          capture_output=True, text=True, env=env)
+      self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+      # One fresh process reads, verifies and links the cached objects through
+      # the real eager loader. No LLVM compilation is allowed; bound it at 60 s.
+      child = self.run_child([sys.executable, '-c', verify], timeout=60,
+          capture_output=True, text=True, env=env)
+      self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+    except (AssertionError, OSError, subprocess.SubprocessError) as error:
+      cls._eager_library_failure = str(error)
+      self.fail(cls._eager_library_failure)
+    cls._eager_library_ready = True
 
   def run_child(self, command, timeout=120, **kwargs):
     if command[:2] == [sys.executable, '-c']:
@@ -552,7 +587,61 @@ if sys.argv[2] == 'exit':
         self.assertFalse(renamed.is_symlink())
         self.assertTrue(target.is_dir())
 
+  def test_refused_local_publication_is_ready_in_next_child(self):
+    from curry.backends.cxx import llvmjit
+    if not llvmjit.available():
+      self.skipTest('persistent LLVM objects need a supported JIT')
+    # This preparation also serves the later shadowing cases: Windows must
+    # not pay for a second cold Prelude compilation in the same file.
+    harness = self
+    run_child = harness.run_child
+    environments = []
+    # Hide only the local Prelude cache to force a cold compilation without
+    # touching the installation. Refuse its replacement on every platform,
+    # like unit_jit_cache's sharing-violation tests; private writes stay real.
+    inject = """
+import os
+from pathlib import Path
+from unittest import mock
+from curry.backends.cxx import llvmjit
+read_cache = llvmjit._read_cache
+replace = os.replace
+refused = []
+def read(path, *args, **kwargs):
+  if Path(path).name == 'Prelude.jit':
+    raise FileNotFoundError('cold local Prelude cache')
+  return read_cache(path, *args, **kwargs)
+def publish(source, target):
+  if Path(target).name == 'Prelude.jit':
+    refused.append(target)
+    raise PermissionError('sharing violation')
+  return replace(source, target)
+llvmjit._read_cache = read
+os.replace = publish
+"""
+    def launch(command, **kwargs):
+      environments.append(kwargs['env'])
+      command = list(command)
+      first = len(environments) == 1
+      command[2] = inject + ('' if first else
+          "llvmjit._Batch.emit = mock.Mock(side_effect=AssertionError('Prelude recompiled'))\n") + command[2]
+      if first:
+        command[2] += "\nassert refused, 'local replacement was not attempted'\n"
+        command[2] += "assert llvmjit.statistics()['functions'] > 0\n"
+      return run_child(command, **kwargs)
+    environment = dict(os.environ)
+    environment.pop('SPRITE_JIT_CACHE', None)
+    with unittest.mock.patch.dict(os.environ, environment, clear=True), \
+         unittest.mock.patch.object(harness, 'run_child', side_effect=launch):
+      harness.prepare_eager_library()
+      child = harness.run_child([sys.executable, '-c',
+          "import curry; curry.import_('Prelude'); print('fresh child reused Prelude')"],
+          env=environments[0], capture_output=True, text=True, timeout=60)
+    self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+    self.assertIn('fresh child reused Prelude', child.stdout)
+
   def test_shadowing_directory(self):
+    self.prepare_eager_library()
     script = """
 import curry
 import sys
@@ -572,16 +661,16 @@ assert curry.eval(M.getCurrentDirectory).one() == 'sentinel'
       if config.cxx_tool():
         cases.append(('all', 'eager', 'cxx'))
       for mode, jit, backend in cases:
-        if jit == 'eager' and backend == 'auto':
-          self.prepare_eager_library()
         for repeat in range(2):
           child = self.run_child([sys.executable, '-c', script, tmp],
               capture_output=True, text=True, env=dict(os.environ,
+                  SPRITE_JIT_CACHE=type(self)._eager_library_cache,
                   SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:%s,jit:%s,jit_backend:%s'
                       % (mode, jit, backend)))
           self.assertEqual(child.returncode, 0, child.stderr)
 
   def test_shadowing_unsafe_wrappers(self):
+    self.prepare_eager_library()
     script = """
 import curry
 import sys
@@ -605,11 +694,10 @@ assert curry.eval(M.showAnyTerm(0)).one() == 'sentinel'
       if config.cxx_tool():
         cases.append(('all', 'eager', 'cxx'))
       for mode, jit, backend in cases:
-        if jit == 'eager' and backend == 'auto':
-          self.prepare_eager_library()
         for repeat in range(2):
           child = self.run_child([sys.executable, '-c', script, tmp],
               capture_output=True, text=True, env=dict(os.environ,
+                  SPRITE_JIT_CACHE=type(self)._eager_library_cache,
                   SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:%s,jit:%s,jit_backend:%s'
                       % (mode, jit, backend)))
           self.assertEqual(child.returncode, 0, child.stderr)
@@ -701,6 +789,37 @@ else:
               SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off'),
           capture_output=True, text=True)
       self.assertEqual(child.returncode, 23, child.stderr)
+
+class TestEagerLibraryPreparation(cytest.TestCase):
+  def harness(self):
+    # Keep readiness and class cleanups separate from the shadowing tests.
+    class Preparation(TestPrimitivesIO):
+      pass
+    Preparation.setUpClass()
+    self.addCleanup(Preparation.doClassCleanups)
+    return Preparation()
+
+  def test_failed_preparation_is_not_retried(self):
+    harness = self.harness()
+    with unittest.mock.patch.object(harness, 'run_child',
+        side_effect=AssertionError('setup child failed')) as child:
+      for repeat in range(2):
+        with self.assertRaisesRegex(AssertionError, '^setup child failed$'):
+          harness.prepare_eager_library()
+    self.assertEqual(child.call_count, 1)
+    self.assertFalse(type(harness)._eager_library_ready)
+
+  def test_failed_verification_is_not_ready_or_retried(self):
+    harness = self.harness()
+    with unittest.mock.patch.object(harness, 'run_child', side_effect=[
+        subprocess.CompletedProcess([], 0, '', ''),
+        AssertionError('verification child failed')]) as child:
+      for repeat in range(2):
+        with self.assertRaisesRegex(AssertionError, '^verification child failed$'):
+          harness.prepare_eager_library()
+    self.assertEqual(child.call_count, 2)
+    self.assertFalse(type(harness)._eager_library_ready)
+
 
 if __name__ == '__main__':
   unittest.main()
