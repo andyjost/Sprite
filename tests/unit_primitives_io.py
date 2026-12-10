@@ -328,8 +328,10 @@ class TestPrimitivesIO(cytest.TestCase):
       # This synthetic object has no imports. Supply its dependency record
       # so the load reaches the legacy record-version check.
       import hashlib, json
-      Path(target + '.imports').write_text(json.dumps(dict(
-          version=1, imports={}, identity=hashlib.sha256(Path(target).read_bytes()).hexdigest())) + '\n',
+      from curry.backends.cxx import compiler
+      receipt = dict(version=1, compiler=compiler.FORMAT_VERSION, imports={},
+          identity=hashlib.sha256(Path(target).read_bytes()).hexdigest())
+      Path(target + '.imports').write_text(json.dumps(receipt) + '\n',
           encoding='ascii')
       # Format 20 used record version 2. Rejection precedes any slot binding.
       # A fresh process has no previously mapped module with this name.
@@ -341,6 +343,23 @@ except curry.LoadError as error:
   assert 'version 2' in str(error), str(error)
 else:
   raise AssertionError('explicit loading accepted an old-format object')
+"""
+      child = self.run_child([sys.executable, '-c', script, target],
+          capture_output=True, text=True, env=dict(os.environ,
+              SPRITE_INTERPRETER_FLAGS='backend:cxx,interpret:off,jit:off'))
+      self.assertEqual(child.returncode, 0, child.stderr)
+      # Without its generation, the same object is refused before mapping.
+      del receipt['compiler']
+      Path(target + '.imports').write_text(json.dumps(receipt) + '\n',
+          encoding='ascii')
+      script = """
+import curry, sys
+try:
+  curry.load(sys.argv[1])
+except curry.LoadError as error:
+  assert 'compiler generation missing' in str(error), str(error)
+else:
+  raise AssertionError('explicit loading accepted an object without a generation')
 """
       child = self.run_child([sys.executable, '-c', script, target],
           capture_output=True, text=True, env=dict(os.environ,
