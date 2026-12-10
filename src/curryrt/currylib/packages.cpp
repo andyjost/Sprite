@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <thread>
 #include <cmath>
@@ -307,6 +308,93 @@ namespace
     catch(std::exception const & error)
     {
       C->set_error(nullptr, error.what(), ErrorKind::evaluation);
+      return E_ERROR;
+    }
+  }
+
+  Node * calendar_seconds(Node * const * fields)
+  {
+    // Invert utc_step's March-first Gregorian eras. Use Curry integers so
+    // intermediate products and calendar fields cannot overflow a machine Int.
+    auto month = integer_binary('-', fields[1], int_(3));
+    auto year = integer_binary('+', fields[0], integer_binary('d', month, int_(12)));
+    auto era = integer_binary('d', year, int_(400));
+    auto yoe = std::stoi(integer_string(integer_binary('m', year, int_(400))));
+    auto moy = std::stoi(integer_string(integer_binary('m', month, int_(12))));
+    auto days = integer_binary('+', integer_binary('*', era, int_(146097)),
+        int_(365 * yoe + yoe / 4 - yoe / 100 + (153 * moy + 2) / 5 - 719469));
+    days = integer_binary('+', days, fields[2]);
+    auto hours = integer_binary('+', integer_binary('*', days, int_(24)), fields[3]);
+    auto minutes = integer_binary('+', integer_binary('*', hours, int_(60)), fields[4]);
+    auto seconds = integer_binary('+', integer_binary('*', minutes, int_(60)), fields[5]);
+    return integer_binary('-', seconds, fields[6]);
+  }
+
+  tag_type clock_step(RuntimeState * rts, Configuration * C)
+  {
+    Cursor root = C->cursor();
+    try
+    {
+      auto calendar = data_node(root[0].target);
+      if(calendar->info != package_constructor(rts, "Data.Time", "CalendarTime"))
+        throw std::runtime_error("Data.Time: expected CalendarTime");
+      auto ctor = package_constructor(rts, "Data.Time", "CTime");
+      if(!ctor) throw std::runtime_error("Data.Time.CTime is not loaded");
+      GcClamp clamp;
+      Node * fields[7];
+      for(size_t i = 0; i < 7; ++i)
+        fields[i] = data_node(calendar->successor_node(i));
+      root->forward_to(Node::create(ctor, calendar_seconds(fields)));
+      return T_FWD;
+    }
+    catch(std::exception const & error)
+    {
+      C->set_error(nullptr, error.what(), ErrorKind::evaluation);
+      return E_ERROR;
+    }
+  }
+
+  tag_type calendar_step(RuntimeState * rts, Configuration * C)
+  {
+    Cursor root = C->cursor();
+    try
+    {
+      auto clock = data_node(root[0].target);
+      if(clock->info != package_constructor(rts, "Data.Time", "CTime"))
+        throw std::runtime_error("Data.Time: expected CTime");
+      auto seconds_node = data_node(clock->successor_node(0));
+      auto seconds = std::stoll(integer_string(seconds_node));
+      auto stamp = static_cast<std::time_t>(seconds);
+      if(static_cast<long long>(stamp) != seconds)
+        throw std::runtime_error("Data.Time.toCalendarTime: clock time is out of range");
+      // Refresh TZ for each call and keep the result out of libc's shared
+      // storage, which native callers can use outside Sprite's heap gate.
+      std::tm value{};
+#if defined(_WIN32)
+      _tzset();
+      if(localtime_s(&value, &stamp) != 0)
+#else
+      tzset();
+      if(!localtime_r(&stamp, &value))
+#endif
+        throw std::runtime_error("Data.Time.toCalendarTime: clock time is out of range");
+      auto ctor = package_constructor(rts, "Data.Time", "CalendarTime");
+      if(!ctor) throw std::runtime_error("Data.Time.CalendarTime is not loaded");
+      GcClamp clamp;
+      Node * fields[] = {int_(static_cast<long long>(value.tm_year) + 1900),
+          int_(value.tm_mon + 1), int_(value.tm_mday), int_(value.tm_hour),
+          int_(value.tm_min), int_(value.tm_sec), int_(0)};
+      // Interpret the local fields as UTC and subtract the original instant.
+      // This preserves sub-hour offsets without nonstandard tm extensions.
+      fields[6] = integer_binary('-', calendar_seconds(fields), seconds_node);
+      root->forward_to(io(Node::create(ctor, fields[0], fields[1], fields[2],
+          fields[3], fields[4], fields[5], fields[6])));
+      return T_FWD;
+    }
+    catch(std::exception const & error)
+    {
+      C->set_error(Node::create(ioerror_info(rts, IO_ERROR), build_curry_string(error.what())),
+          std::string("i/o error: ") + error.what(), ErrorKind::io);
       return E_ERROR;
     }
   }
@@ -705,6 +793,12 @@ namespace
     static InfoTable const utc(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
         "prim_toUTCTime", "p", utc_step, nullptr);
     Module::register_primitive("Data.Time.prim_toUTCTime", &utc);
+    static InfoTable const calendar(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT | F_MONADIC,
+        "prim_toCalendarTime", "p", calendar_step, nullptr);
+    Module::register_primitive("Data.Time.prim_toCalendarTime", &calendar);
+    static InfoTable const clock(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
+        "prim_toClockTime", "p", clock_step, nullptr);
+    Module::register_primitive("Data.Time.prim_toClockTime", &clock);
     static InfoTable const show(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
         "prim_showTerm", "p", readshow_step, nullptr);
     static InfoTable const reads(T_FUNC, 2, sizeof(Node2), F_STATIC_OBJECT,
