@@ -166,6 +166,8 @@ class TestLoadedSource(NoticeCase):
 
   def test_repl_load_edit_is_silent(self):
     self.addCleanup(curry.reset, **dict(curry.flags))
+    # The one-object rule forbids mapping both fixture versions in one process.
+    # Under interpret:off new interprets the edited source instead of compiling it.
     curry.reset(interpret='new', jit='off')
     session = REPL([':load', str(self.root / (self.name + '.curry'))])
     self.write(2)

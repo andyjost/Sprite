@@ -202,6 +202,8 @@ class TestStubModules(cytest.TestCase):
       curry.compile('f = )')
 
   def test_reset_text_and_stales_terms(self):
+    # The one-object rule forbids mapping both StubReload texts in one process.
+    # Under interpret:off this case runs interpreted and so does not exercise compiled code.
     curry.reset(interpret='all', jit='off')
     M = curry.compile('f :: Int\nf = 1', name='StubReload')
     old = M.f
@@ -414,6 +416,8 @@ class TestStubModules(cytest.TestCase):
       self.assertEqual(curry.eval(curry.import_('StubPathOrder').f).one(), 1)
 
   def test_reset_reads_edited_source(self):
+    # The one-object rule forbids mapping both Coin versions in one process.
+    # Under interpret:off new interprets Coin without a current object, including after the edit.
     curry.reset(interpret='new')
     with tempfile.TemporaryDirectory() as work:
       source = Path(work) / 'Coin.curry'
