@@ -60,6 +60,8 @@ from curry.backends.cxx import tiered, toolchain, curryrtbindings as curryrt
 from curry.objects.handle import getHandle
 from curry.toolchain import _findcurry
 root = Path(%r)
+# The one-object rule forbids mapping different Leaf objects across a reset.
+# Under interpret:off new falls back to interpretation when the replacement object conflicts with the mapped generation.
 curry.reset(interpret='new', jit='off', inline_budget=0)
 curry.path.insert(0, str(root / '1'))
 leaf = curry.import_('Leaf')
@@ -240,6 +242,8 @@ import curry, os, warnings
 from pathlib import Path
 from curry import cache
 from curry.toolchain import _findcurry, _productcache
+# The one-object rule forbids mapping both Data.Char versions in one process.
+# Under interpret:off new and all interpret the edited source without a current object.
 curry.reset(interpret=%r, jit='off')
 curry.path.insert(0, %r)
 source = Path(%r)
@@ -472,6 +476,8 @@ assert curry.show(curry.eval(curry.import_('Probe').goal).one()) == %r
         code = r"""
 import curry, subprocess, sys
 from pathlib import Path
+# The one-object rule forbids mapping both Leaf versions in one process.
+# Under interpret:off new and all interpret the edited source without a current object.
 curry.reset(interpret=%r, jit='off')
 curry.path.insert(0, %r)
 source = Path(%r)
@@ -688,6 +694,8 @@ from curry.backends.cxx import image
 from curry import cache
 from curry.toolchain import _findcurry, _filenames, _interfaces, _productcache
 logging.basicConfig(level=logging.WARNING)
+# The one-object rule forbids mapping installed and replacement Data.Char objects.
+# Under interpret:off all interprets; new loads current objects and falls back to interpretation on a mapping conflict.
 curry.reset(interpret=%r, jit='off')
 root = %r
 copy_first = %r
@@ -774,6 +782,8 @@ else:
 import curry, json, os, subprocess, sys
 from pathlib import Path
 from curry.toolchain import _findcurry, _filenames
+# The one-object rule allows these snapshot loads because neither maps an object.
+# Under interpret:off new interprets the private snapshot before and after the reset.
 curry.reset(interpret='new', jit='off')
 curry.path.insert(0, %r)
 module = curry.import_('Control.SetFunctions')
