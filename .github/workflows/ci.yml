@@ -438,16 +438,41 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      # GMP for the front end, GNU coreutils for the timeout command of the
-      # test scripts, GNU make for the thin wrapper; the gnubin directories
-      # give the tools their GNU names.
+      # GMP serves the front end; GNU make and GNU time serve the build and tests.
+      # arm64 gets coreutils from Homebrew; Intel builds and caches the pinned
+      # source because Homebrew has no Intel bottle (#445).
       - name: Install the Homebrew packages
         run: |
           set -euxo pipefail
-          brew install gmp coreutils make gnu-time
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          if [ "${{ matrix.arch }}" = x86_64 ]; then
+            HOMEBREW_NO_INSTALL_UPGRADE=1 brew install gmp make gnu-time
+          else
+            brew install gmp coreutils make gnu-time
+            echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          fi
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           echo "$(brew --prefix gnu-time)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Restore GNU coreutils
+        if: matrix.arch == 'x86_64'
+        id: coreutils
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/sprite-coreutils
+          key: coreutils-macos-x86_64-${{ hashFiles('.github/scripts/install-coreutils-macos.sh') }}
+      - name: Build GNU coreutils
+        if: matrix.arch == 'x86_64' && steps.coreutils.outputs.cache-hit != 'true'
+        run: .github/scripts/install-coreutils-macos.sh "$HOME/sprite-coreutils"
+      - name: Save GNU coreutils
+        if: matrix.arch == 'x86_64' && steps.coreutils.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/sprite-coreutils
+          key: coreutils-macos-x86_64-${{ hashFiles('.github/scripts/install-coreutils-macos.sh') }}
+      - name: Use GNU coreutils
+        if: matrix.arch == 'x86_64'
+        run: |
+          "$HOME/sprite-coreutils/bin/timeout" --version | head -n 1
+          echo "$HOME/sprite-coreutils/bin" >> "$GITHUB_PATH"
       - name: Restore the Curry front end
         id: frontend
         uses: actions/cache@v4
