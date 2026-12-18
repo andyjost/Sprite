@@ -462,10 +462,8 @@ def load_comparison(actual, wanted):
 
 
 def load_limit_reached(returncode, started):
-  # timeout can kill its own process group during KILL escalation (-9, or
-  # 137 through a shell). Check elapsed time so an early memory/signal kill
-  # keeps its infrastructure classification. The command budget is rounded
-  # down to whole seconds.
+  # Count KILL escalation (-9 or shell 137) from one second before the limit,
+  # allowing for the command budget rounded down to whole seconds.
   return returncode == 124 or (returncode in (-9, 137) and
       time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1)
 
@@ -473,18 +471,24 @@ def load_limit_reached(returncode, started):
 def load_progress(log):
   pending, passed = {}, None
   try:
-    lines = log.read_text().splitlines() if log else []
-  except FileNotFoundError:
-    lines = []
+    text = log.read_text(encoding='utf-8', errors='replace') if log else ''
+    if '\ufffd' in text:
+      return None, None
+    lines = text.splitlines()
+  except (OSError, UnicodeError):
+    return None, None
   for line in lines:
     start = re.fullmatch(r'module start: (.+\.curry)', line)
-    result = re.fullmatch(r'module result: (.+\.curry) (.+)', line)
     if start:
       pending[start[1]] = None
-    elif result and result[1] in pending:
-      del pending[result[1]]
-      if result[2] == 'pass':
-        passed = result[1]
+    else:
+      for module in reversed(pending):
+        prefix = 'module result: ' + module + ' '
+        if line.startswith(prefix):
+          del pending[module]
+          if line[len(prefix):] == 'pass':
+            passed = module
+          break
   return next(reversed(pending), None), passed
 
 
@@ -591,20 +595,27 @@ def run_loads(args, expected):
       row.update(result='timeout', timeout=record, resolution=[str(error)])
       time_limits.append(name)
       print(name + ': ' + detail, flush=True)
-      with (args.work / (name + '.log')).open('a') as log:
-        log.write(detail + '\n')
+      try:
+        with (args.work / (name + '.log')).open('a') as log:
+          log.write(detail + '\n')
+      except (OSError, UnicodeError):
+        pass
     except ValueError as error:
       row.update(result='exception', resolution=[str(error)])
     except Exception as error:
       row.update(result='infrastructure', resolution=[normalize_failure(str(error))])
     if row.get('acquisition') or row['resolution']:
-      with (args.work / (name + '.log')).open('a') as log:
-        for record in row.get('acquisition', []):
-          for path in record['removed']:
-            log.write(record['package'] + ': source containment: removed non-regular entry ' +
-                      path + '\n')
-        if row['resolution']:
-          log.write('\n'.join(row['resolution']) + '\n')
+      try:
+        with (args.work / (name + '.log')).open('a') as log:
+          for record in row.get('acquisition', []):
+            for path in record['removed']:
+              log.write(record['package'] + ': source containment: removed non-regular entry ' +
+                        path + '\n')
+          if row['resolution']:
+            log.write('\n'.join(row['resolution']) + '\n')
+      except (OSError, UnicodeError):
+        if row['result'] != 'timeout':
+          raise
     row['seconds'] = round(time.monotonic() - started, 3)
     rows[name] = row
     changed = load_comparison(row, pin)

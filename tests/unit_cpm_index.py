@@ -92,7 +92,7 @@ class TestCPMIndex(cytest.TestCase):
       result = json.loads((args.work / 'load-results.json').read_text())['sample']
       self.assertEqual(result['resolution'], ['package time limit exceeded'])
 
-  def check_load_limit(self, phase=None, code=124, late=True, missing=False, empty=False):
+  def check_load_limit(self, phase=None, code=124, late=True, missing=False, empty=False, unreadable=False, invalid=False, append_error=False):
     import io
     from contextlib import redirect_stdout
     from types import SimpleNamespace
@@ -129,8 +129,10 @@ class TestCPMIndex(cytest.TestCase):
           if empty:
             kwargs['stdout'].seek(0)
             kwargs['stdout'].truncate()
-          if missing:
-            Path(kwargs['stdout'].name).unlink()
+          if invalid:
+            kwargs['stdout'].flush()
+            kwargs['stdout'].buffer.write(b'\xff')
+            kwargs['stdout'].buffer.flush()
           if phase == 'load':
             elapsed[0] = 905 if late else 10
             return mock.Mock(returncode=code)
@@ -140,10 +142,25 @@ class TestCPMIndex(cytest.TestCase):
           Path(request['output']).write_text(json.dumps({
               key: pin[key] for key in ('modules', 'missing_primitives')}))
         return mock.Mock(returncode=0, stdout='', stderr='')
+      original_read = Path.read_text
+      original_open = Path.open
+      def read(path, *a, **kw):
+        if path == args.work / 'sample.log':
+          if missing:
+            raise FileNotFoundError('simulated missing log')
+          if unreadable:
+            raise PermissionError('simulated unreadable log')
+        return original_read(path, *a, **kw)
+      def open_log(path, *a, **kw):
+        if append_error and path == args.work / 'sample.log' and a == ('a',):
+          raise PermissionError('simulated append failure')
+        return original_open(path, *a, **kw)
       summary = io.StringIO()
       with mock.patch.dict(os.environ, {}, clear=True), \
            mock.patch.object(survey.time, 'monotonic', side_effect=lambda: elapsed[0]), \
            mock.patch.object(survey.subprocess, 'run', side_effect=run), \
+           mock.patch.object(Path, 'read_text', read), \
+           mock.patch.object(Path, 'open', open_log), \
            redirect_stdout(summary):
         status = survey.run_loads(args, expected)
       row = json.loads((args.work / 'load-results.json').read_text())['sample']
@@ -156,8 +173,8 @@ class TestCPMIndex(cytest.TestCase):
         self.assertEqual(row['result'], 'timeout')
         self.assertEqual(row['timeout'], dict(phase=phase,
             package='dep-1.0.0' if phase == 'fetch' else 'sample-1.0.0',
-            limit_seconds=900, **({'last_passed_module': None if missing or empty else 'src/First.curry',
-                'module_in_progress': None if missing or empty else 'src/Pending.curry'}
+            limit_seconds=900, **({'last_passed_module': None if missing or empty or unreadable or invalid else 'src/First.curry',
+                'module_in_progress': None if missing or empty or unreadable or invalid else 'src/Pending.curry'}
                                   if phase == 'load' else {})))
         self.assertIn('CPM loads: 1 packages, 1 differences, 1 time limits (sample), '
                       '0 other differences', summary.getvalue())
@@ -187,6 +204,23 @@ class TestCPMIndex(cytest.TestCase):
 
   def test_load_limit_missing_log(self):
     self.check_load_limit('load', missing=True)
+
+  def test_load_limit_undecodable_log(self):
+    self.check_load_limit('load', invalid=True)
+
+  def test_load_limit_unreadable_log(self):
+    self.check_load_limit('load', unreadable=True)
+
+  def test_load_limit_append_error(self):
+    self.check_load_limit('load', append_error=True)
+
+  def test_load_progress_result_messages(self):
+    with tempfile.TemporaryDirectory() as work:
+      log = Path(work) / 'load.log'
+      for message in ('cannot read B.curry now', ''):
+        with self.subTest(message=message):
+          log.write_text('module start: A.curry\nmodule result: A.curry ' + message + '\n')
+          self.assertEqual(survey.load_progress(log), (None, None))
 
   def test_load_limit_empty_log(self):
     self.check_load_limit('load', empty=True)
