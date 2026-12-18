@@ -23,6 +23,13 @@ import sys
 import time
 
 
+# Fetch and load together: at least three times the slowest CI load check.
+# On 2026-12-10/15, cpm-manage completed in 262.945 s; currydoc took
+# 246.112 s and was cut off at 299.557 s under the old 300 s limit.
+# A hanging load is reported only after this longer limit.
+LOAD_PACKAGE_SECONDS = 900
+
+
 spec = importlib.util.spec_from_file_location('overlay', Path(__file__).with_name('cpm-test-overlay.py'))
 overlay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(overlay)
@@ -467,20 +474,23 @@ def run_loads(args, expected):
   sources = {}
   rows = {}
   differences = []
+  time_limits = []
   for number, (name, pin) in enumerate(sorted(expected['packages'].items())):
     if number % args.shards != args.shard or (args.packages and name not in args.packages):
       continue
     started = time.monotonic()
     data = next(d for d in catalog[name] if d['version'] == pin['version'])
     row = dict(version=data['version'], result='pass', modules={}, missing_primitives=[], resolution=[])
+    phase, identity = 'fetch', name + '-' + data['version']
+    load_log = None
     try:
       if not fits(data.get('dependencies', {}).get('base', '')):
         raise ValueError('base requirement excludes 3.4.0: ' + data['dependencies']['base'])
       closure, row['resolution'] = load_closure(data, catalog)
       for item in [data] + closure:
-        if time.monotonic() - started >= 300:
-          raise TimeoutError('package time limit exceeded')
         identity = item['name'] + '-' + item['version']
+        if time.monotonic() - started >= LOAD_PACKAGE_SECONDS:
+          raise TimeoutError('package time limit exceeded')
         if identity in sources:
           continue
         destination = args.work / 'src' / identity
@@ -494,11 +504,14 @@ def run_loads(args, expected):
             command = [args.cypm, '-d', 'CURRYBIN=' + str(Path(args.sprite).resolve()),
                        '-d', 'REPOSITORYPATH=' + str(index), 'checkout',
                        item['name'], item['version'], '-o', str(destination)]
-            remaining = max(1, int(300 - (time.monotonic() - started)))
+            remaining = max(1, int(LOAD_PACKAGE_SECONDS - (time.monotonic() - started)))
             result = subprocess.run(['timeout', '--kill-after=5', str(remaining), *command],
                                     capture_output=True, text=True)
             with (args.work / (name + '-acquire.log')).open('a') as log:
               log.write(normalize_failure(result.stdout + result.stderr) + '\n')
+            if result.returncode == 124 or (result.returncode == 137 and
+                time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1):
+              raise TimeoutError('package time limit exceeded')
             if result.returncode:
               raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
             sanitize_source(destination, removed)
@@ -507,6 +520,7 @@ def run_loads(args, expected):
           if removed:
             row.setdefault('acquisition', []).append(dict(
                 package=identity, result='sanitized', removed=sorted(set(removed))))
+      phase, identity = 'load', name + '-' + data['version']
       def root(item):
         return sources[item['name'] + '-' + item['version']]
       def paths(item):
@@ -523,18 +537,36 @@ def run_loads(args, expected):
       request_path.write_text(json.dumps(request))
       environment = dict(os.environ, SPRITE_CPM_LOAD_CHILD=str(request_path),
                          SPRITE_CPM_PATH='0', SPRITE_CACHE_FILE='', SPRITE_FRONTEND_WARNINGS='0')
-      if time.monotonic() - started >= 300:
+      load_log = args.work / (name + '.log')
+      load_log.write_text('')
+      if time.monotonic() - started >= LOAD_PACKAGE_SECONDS:
         raise TimeoutError('package time limit exceeded')
-      with (args.work / (name + '.log')).open('w') as log:
-        remaining = max(1, int(300 - (time.monotonic() - started)))
+      with load_log.open('w') as log:
+        remaining = max(1, int(LOAD_PACKAGE_SECONDS - (time.monotonic() - started)))
         result = subprocess.run(['timeout', '--kill-after=5', str(remaining), 'prlimit', '--as=4000000000',
                                  sys.executable, str(Path(__file__).resolve())],
                                 stdout=log, stderr=subprocess.STDOUT, env=environment)
+      if result.returncode == 124 or (result.returncode == 137 and
+          time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1):
+        raise TimeoutError('package time limit exceeded')
       if result.returncode:
         raise RuntimeError('load process exit ' + str(result.returncode))
       row.update(json.loads(output.read_text()))
       if any(value != 'pass' for value in row['modules'].values()):
         row['result'] = 'exception'
+    except TimeoutError as error:
+      record = dict(phase=phase, package=identity, limit_seconds=LOAD_PACKAGE_SECONDS)
+      detail = 'time limit: ' + phase + ' ' + identity
+      if phase == 'load':
+        passed = re.findall(r'^(.+\.curry) pass$', load_log.read_text() if load_log else '',
+                            re.MULTILINE)
+        record['last_passed_module'] = passed[-1] if passed else None
+        detail += '; last passed module: ' + (record['last_passed_module'] or 'none')
+      row.update(result='timeout', timeout=record, resolution=[str(error)])
+      time_limits.append(name)
+      print(name + ': ' + detail, flush=True)
+      with (args.work / (name + '.log')).open('a') as log:
+        log.write(detail + '\n')
     except ValueError as error:
       row.update(result='exception', resolution=[str(error)])
     except Exception as error:
@@ -554,7 +586,11 @@ def run_loads(args, expected):
       differences.append(name + ': ' + ', '.join(changed))
     print(name, row['result'], row['seconds'], 'changed: ' + ', '.join(changed), flush=True)
     (args.work / 'load-results.json').write_text(json.dumps(rows, indent=2) + '\n')
-  print('CPM loads: %d packages, %d differences' % (len(rows), len(differences)), flush=True)
+  summary = 'CPM loads: %d packages, %d differences' % (len(rows), len(differences))
+  if time_limits:
+    summary += ', %d time limits (%s), %d other differences' % (
+        len(time_limits), ', '.join(time_limits), len(differences) - len(time_limits))
+  print(summary, flush=True)
   return int(bool(differences))
 
 
