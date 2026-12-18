@@ -92,7 +92,7 @@ class TestCPMIndex(cytest.TestCase):
       result = json.loads((args.work / 'load-results.json').read_text())['sample']
       self.assertEqual(result['resolution'], ['package time limit exceeded'])
 
-  def check_load_limit(self, phase=None, code=124):
+  def check_load_limit(self, phase=None, code=124, late=True, missing=False, empty=False):
     import io
     from contextlib import redirect_stdout
     from types import SimpleNamespace
@@ -117,14 +117,22 @@ class TestCPMIndex(cytest.TestCase):
       def run(command, **kwargs):
         if 'checkout' in command:
           if phase == 'fetch' and command[command.index('checkout') + 1] == 'dep':
+            elapsed[0] = 905 if late else 10
             return mock.Mock(returncode=code, stdout='', stderr='')
           target = Path(command[command.index('-o') + 1])
           target.mkdir()
         else:
           # A successful import before a diagnostic and an unfinished module.
-          kwargs['stdout'].write('src/First.curry pass\ncompiler diagnostic\n')
-          kwargs['stdout'].write('src/Broken.curry error\n')
+          kwargs['stdout'].write('module start: src/First.curry\nmodule result: src/First.curry pass\ncompiler diagnostic\n')
+          kwargs['stdout'].write('module start: src/Broken.curry\nmodule result: src/Broken.curry error\nmodule start: src/Pending.curry\n')
+          kwargs['stdout'].write('diagnostic Other.curry pass\n')
+          if empty:
+            kwargs['stdout'].seek(0)
+            kwargs['stdout'].truncate()
+          if missing:
+            Path(kwargs['stdout'].name).unlink()
           if phase == 'load':
+            elapsed[0] = 905 if late else 10
             return mock.Mock(returncode=code)
           self.assertGreater(int(command[2]), 300)
           elapsed[0] = 350
@@ -141,10 +149,15 @@ class TestCPMIndex(cytest.TestCase):
       row = json.loads((args.work / 'load-results.json').read_text())['sample']
       if phase:
         self.assertEqual(status, 1)
+        if code == -9 and not late:
+          self.assertEqual(row['result'], 'infrastructure')
+          self.assertNotIn('timeout', row)
+          return
         self.assertEqual(row['result'], 'timeout')
         self.assertEqual(row['timeout'], dict(phase=phase,
             package='dep-1.0.0' if phase == 'fetch' else 'sample-1.0.0',
-            limit_seconds=900, **({'last_passed_module': 'src/First.curry'}
+            limit_seconds=900, **({'last_passed_module': None if missing or empty else 'src/First.curry',
+                'module_in_progress': None if missing or empty else 'src/Pending.curry'}
                                   if phase == 'load' else {})))
         self.assertIn('CPM loads: 1 packages, 1 differences, 1 time limits (sample), '
                       '0 other differences', summary.getvalue())
@@ -159,6 +172,24 @@ class TestCPMIndex(cytest.TestCase):
 
   def test_load_limit_reports_last_passed_module(self):
     self.check_load_limit('load')
+
+  def test_fetch_killed_at_deadline(self):
+    self.check_load_limit('fetch', -9)
+
+  def test_load_killed_at_deadline(self):
+    self.check_load_limit('load', -9)
+
+  def test_fetch_killed_early(self):
+    self.check_load_limit('fetch', -9, late=False)
+
+  def test_load_killed_early(self):
+    self.check_load_limit('load', -9, late=False)
+
+  def test_load_limit_missing_log(self):
+    self.check_load_limit('load', missing=True)
+
+  def test_load_limit_empty_log(self):
+    self.check_load_limit('load', empty=True)
 
   def test_load_over_old_limit_passes(self):
     self.check_load_limit()

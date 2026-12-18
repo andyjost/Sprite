@@ -439,6 +439,7 @@ def load_child(request):
       relative = source.relative_to(root).as_posix()
       if any(part.startswith('.') for part in source.relative_to(root).parts):
         continue
+      print('module start:', relative, flush=True)
       try:
         module = curry.import_(str(source))
         icy = inspect.geticurry(module)
@@ -449,7 +450,7 @@ def load_child(request):
       except Exception as error:
         report = str(getattr(error, 'report', error))
         modules[relative] = normalize_failure(report)
-      print(relative, modules[relative], flush=True)
+      print('module result:', relative, modules[relative], flush=True)
   result = {'modules': modules, 'missing_primitives': sorted(missing)}
   Path(request['output']).write_text(json.dumps(result, indent=2) + '\n')
 
@@ -458,6 +459,33 @@ def load_comparison(actual, wanted):
   """All observed changes, including missing modules or improvements, need review."""
   keys = ('version', 'result', 'modules', 'missing_primitives', 'resolution')
   return [key for key in keys if actual.get(key) != wanted.get(key)]
+
+
+def load_limit_reached(returncode, started):
+  # timeout can kill its own process group during KILL escalation (-9, or
+  # 137 through a shell). Check elapsed time so an early memory/signal kill
+  # keeps its infrastructure classification. The command budget is rounded
+  # down to whole seconds.
+  return returncode == 124 or (returncode in (-9, 137) and
+      time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1)
+
+
+def load_progress(log):
+  pending, passed = {}, None
+  try:
+    lines = log.read_text().splitlines() if log else []
+  except FileNotFoundError:
+    lines = []
+  for line in lines:
+    start = re.fullmatch(r'module start: (.+\.curry)', line)
+    result = re.fullmatch(r'module result: (.+\.curry) (.+)', line)
+    if start:
+      pending[start[1]] = None
+    elif result and result[1] in pending:
+      del pending[result[1]]
+      if result[2] == 'pass':
+        passed = result[1]
+  return next(reversed(pending), None), passed
 
 
 def run_loads(args, expected):
@@ -509,8 +537,7 @@ def run_loads(args, expected):
                                     capture_output=True, text=True)
             with (args.work / (name + '-acquire.log')).open('a') as log:
               log.write(normalize_failure(result.stdout + result.stderr) + '\n')
-            if result.returncode == 124 or (result.returncode == 137 and
-                time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1):
+            if load_limit_reached(result.returncode, started):
               raise TimeoutError('package time limit exceeded')
             if result.returncode:
               raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
@@ -546,8 +573,7 @@ def run_loads(args, expected):
         result = subprocess.run(['timeout', '--kill-after=5', str(remaining), 'prlimit', '--as=4000000000',
                                  sys.executable, str(Path(__file__).resolve())],
                                 stdout=log, stderr=subprocess.STDOUT, env=environment)
-      if result.returncode == 124 or (result.returncode == 137 and
-          time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1):
+      if load_limit_reached(result.returncode, started):
         raise TimeoutError('package time limit exceeded')
       if result.returncode:
         raise RuntimeError('load process exit ' + str(result.returncode))
@@ -558,10 +584,10 @@ def run_loads(args, expected):
       record = dict(phase=phase, package=identity, limit_seconds=LOAD_PACKAGE_SECONDS)
       detail = 'time limit: ' + phase + ' ' + identity
       if phase == 'load':
-        passed = re.findall(r'^(.+\.curry) pass$', load_log.read_text() if load_log else '',
-                            re.MULTILINE)
-        record['last_passed_module'] = passed[-1] if passed else None
-        detail += '; last passed module: ' + (record['last_passed_module'] or 'none')
+        current, passed = load_progress(load_log)
+        record.update(module_in_progress=current, last_passed_module=passed)
+        detail += '; module in progress: ' + (current or 'none')
+        detail += '; last passed module: ' + (passed or 'none')
       row.update(result='timeout', timeout=record, resolution=[str(error)])
       time_limits.append(name)
       print(name + ': ' + detail, flush=True)
