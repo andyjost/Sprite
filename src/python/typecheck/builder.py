@@ -237,6 +237,15 @@ def symbol_map(interp):
         if symbols:
           for symbol in symbols.values():
             table[id(symbol.info)] = symbol
+    # A private Python marker retains unknown's type and Python display,
+    # including when held unevaluated in a returned partial application.
+    # This is metadata only: the node keeps its private descriptor, which
+    # is never registered in a Curry module or emitted by the compiler.
+    prelude = modules.get('Prelude')
+    if prelude is not None:
+      unknown = getattr(prelude, '.symbols').get('unknown')
+      if unknown is not None:
+        table[id(interp.backend.fundamental_symbols.PythonFree)] = unknown
     cache = interp._info_symbols = (names, table)
   return cache[1]
 
@@ -979,7 +988,7 @@ class TypedBuilder:
   @native_metadata
   def _free_node(self, problem, spec):
     '''
-    The shared node of a free marker: a call of ``Prelude.unknown`` applied
+    The shared node of a free marker: a private allocator applied
     to the ``Data`` dictionary of its type, made at the first occurrence of
     the marker under this interpreter and reused at every later one.  See
     :class:`expressions.expressions.free`.
@@ -989,7 +998,7 @@ class TypedBuilder:
     if node is None:
       selected = problem.free_dictionary(spec)
       dictionary = self.dict_node(selected)
-      node = self._mknode(_raw_symbol(self.prelude, 'unknown'), dictionary)
+      node = self._mknode(self.fsyms.PythonFree, dictionary)
       if marker is not None:
         marker._dictionary_modules = self._dict_modules[selected]
         marker._share(self.interp, node)

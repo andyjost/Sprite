@@ -9,7 +9,7 @@ parameter, with a branch for ``K``, is replaced by the body of the branch,
 with the fields for the pattern variables (O3).  Every argument, field, or
 local expression that the body uses more than once is bound to a fresh
 variable of the caller's block first, so that it is built once (call-time
-choice); a free variable of the body is a fresh free variable of the caller.
+choice); free declarations stay in their original function.
 The results are rewritten again, with the saturation of apply chains, so the
 dictionary chain of a class method on a constant dictionary resolves: x /= y
 on Int is not (eqInt x y).  Each function records the body it had before the
@@ -26,6 +26,7 @@ the optimized program with the unoptimized one, on both backends; under
 interpret 'off' the unoptimized one compiles on its first use (issue #102).
 '''
 import cytest # from ./lib; must be first
+from unittest import mock
 from cytest.classnames import operation_names
 from curry import config, icurry, toolchain
 from curry.icurry import analysis, types
@@ -34,7 +35,7 @@ from curry.toolchain import plans
 from curry.toolchain._loadcurry import loadicurry
 from unit_optimize import ModuleTestCase, call, function, ifcalls
 from unit_optimize_applies import applies, known_applies
-import curry, os
+import copy, curry, os
 
 def passkey():
   return '%s.opt.inline_calls' % curry.flags['backend']
@@ -68,6 +69,56 @@ def external(name, arity):
 
 class TestInlineAnalysis(cytest.TestCase):
   '''The shapes, the recursion test, and the inliner on hand-built ICurry.'''
+
+  def test_case_free_allocation_stays_in_callee(self):
+    for outside_branch in (False, True):
+      branch = types.IConsBranch('M.K', 0, types.IBlock(
+          [] if outside_branch else [types.IFreeDecl(2)], [],
+          types.IReturn(types.IVar(2))))
+      callee = function('allocate', 1, [(1, [0])],
+                        types.ICaseCons(1, [branch]))
+      if outside_branch:
+        callee.body.block.vardecls += (types.IFreeDecl(2),)
+      caller = function('caller', 0, [], types.IReturn(types.IFCall(
+          'M.allocate', [types.ICCall('M.K', [])])))
+      module = types.IModule('M', [], [], [callee, caller])
+      self.assertEqual(analysis.Inliner({'M': module}, 100).rewrite(caller), 0)
+      self.assertEqual(freedecls(caller), [])
+      self.assertEqual(ifcalls(caller), ['M.allocate'])
+
+  def test_free_declaration_origins(self):
+    # A removed declaration cannot pay for one copied from a callee.
+    for change in ('replace', 'move', 'duplicate', 'new_branch'):
+      with self.subTest(change=change):
+        declaration = types.IFreeDecl(2)
+        left = types.IBlock([declaration], [], types.IReturn(types.IVar(2)))
+        right = types.IBlock([], [], types.IReturn(lit(0)))
+        main = function('main', 1, [(1, [0])], types.ICaseCons(1, [
+            types.IConsBranch('Prelude.True', 0, left),
+            types.IConsBranch('Prelude.False', 0, right)]))
+        original = copy.deepcopy(main.body)
+        inliner = analysis.Inliner({}, 100)
+        def rewrite(block):
+          if change == 'replace':
+            left.vardecls = (types.IFreeDecl(2),)
+          elif change == 'move':
+            left.vardecls, right.vardecls = (), (declaration,)
+          elif change == 'duplicate':
+            right.vardecls = (declaration,)
+          else:
+            block.stmt = types.ICaseCons(1, [types.IConsBranch('M.New', 0,
+                types.IBlock([types.IFreeDecl(3)], [], types.IReturn(lit(0))))])
+        with mock.patch.object(inliner, 'block', side_effect=rewrite):
+          self.assertEqual(inliner.rewrite(main), 0)
+        self.assertEqual(main.body, original)
+
+  def test_unknown_calls_can_be_exposed(self):
+    wrapper = function('wrapper', 0, [], types.IReturn(
+        types.IFCall('Prelude.unknown', [])))
+    caller = function('caller', 0, [], call('wrapper'))
+    module = types.IModule('M', [], [], [wrapper, caller])
+    self.assertEqual(analysis.Inliner({'M': module}, 100).rewrite(caller), 1)
+    self.assertEqual(result_of(caller), types.IFCall('Prelude.unknown', []))
 
   def test_node_count(self):
     '''A variable counts nothing; every node built counts one.'''
@@ -662,16 +713,16 @@ class TestInlineShapes(InlineTestCase):
     self.assertEqual(self.values(module, 'useApp'), [6])
 
   def test_free_variable(self):
-    '''A free variable of the body is a fresh free variable of the caller.'''
+    '''A free-variable allocation stays inside the original call.'''
     name = self.write('Inline', INLINE)
     fn = self.optimized(name).functions
     use = fn['useFree']
     decls = freedecls(use)
-    self.assertEqual(len(decls), 1)
-    self.assertNotIn('%s.freeVal' % name, ifcalls(use))
-    # The let variable of the caller is bound to the free variable.
+    self.assertEqual(len(decls), 0)
+    self.assertIn('%s.freeVal' % name, ifcalls(use))
+    # The let variable still shares the allocating call.
     self.assertEqual(
-        fresh_assigns(use), [types.IVarAssign(1, types.IVar(decls[0].vid))]
+        fresh_assigns(use), [types.IVarAssign(1, types.IFCall(name + '.freeVal', []))]
       )
     self.assertEqual(analysis.inline_shape(fn['freeVal']).frees, [1])
 

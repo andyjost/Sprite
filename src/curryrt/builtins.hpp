@@ -97,6 +97,9 @@ namespace curryrt
   static constexpr tag_type T_TRUE  = T_CTOR + 1;
   static constexpr tag_type T_UNIT  = T_CTOR;
 
+  // Python-only allocator. It has no module entry or Curry symbol name.
+  extern CURRYRT_DATA InfoTable const PythonFree_Info;
+
   extern CURRYRT_DATA Node * Fail;
   extern CURRYRT_DATA Node * False;
   extern CURRYRT_DATA Node * Nil;

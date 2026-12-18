@@ -17,6 +17,23 @@
 
 using namespace curryrt;
 
+namespace
+{
+  tag_type python_free_step(RuntimeState * rts, Configuration * C)
+  {
+    C->cursor()->forward_to(rts->freshvar());
+    return T_FWD;
+  }
+}
+
+namespace curryrt
+{
+  // Retain the dictionary slot and historical graph display. Identity, not
+  // this display name, distinguishes the marker from Prelude.unknown.
+  InfoTable const PythonFree_Info(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
+      "unknown", "p", python_free_step, nullptr);
+}
+
 extern "C"
 {
   extern Node Fail_Node_;

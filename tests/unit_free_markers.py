@@ -1,7 +1,7 @@
 '''
 Free variables and choices made from Python: issue #33, item Y1 of the typed
-boundary (#50).  ``curry.free('x1')`` is one shared node per marker, a call of
-``Prelude.unknown``, so the runtime creates the variable with a fresh id;
+boundary (#50).  ``curry.free('x1')`` is one shared node per marker, a private
+runtime allocator, so the runtime creates the variable with a fresh id;
 ``curry.choice`` is a call of ``Prelude.?``; and ``RuntimeState.set_goal``
 registers the free variables a goal already holds, behind a counter of the
 free variables made outside an evaluation.  So a marker reused in a second
@@ -30,7 +30,7 @@ def interpreter_state():
 def create_variable(marker):
   '''
   Evaluates ``id marker`` once, so that the node of the marker is a free
-  variable with a fresh id (the step of ``unknown`` forwarded it), and
+  variable with a fresh id (the allocator step forwarded it), and
   returns that node.  The variable is created, not narrowed: it has no
   generator and no binding.
   '''
@@ -58,7 +58,7 @@ class TestFreeMarkers(cytest.TestCase):
 
   def test_one_node_per_marker(self):
     '''
-    One marker is one node, a call of Prelude.unknown, in one expression and
+    One marker is one private allocator node, in one expression and
     across expressions.  Two markers are two nodes.
     '''
     P = curry.import_('Prelude')
@@ -68,6 +68,7 @@ class TestFreeMarkers(cytest.TestCase):
     self.assertIs(first, second)
     self.assertIsNot(first, third)
     self.assertIs(cytest.raw.expr(x, typed=True), first)
+    self.assertIsNot(first.info, P.unknown.info)
     self.assertEqual(first.info.name, P.unknown.info.name)
     self.assertRegex(str(first), r'^unknown ')
 

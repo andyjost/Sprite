@@ -273,9 +273,10 @@ def inline_calls(interp, ifun, imodule, modules=None, budget=None):
   bound first to a fresh variable of the caller's block, so that it is built
   once (call-time choice); a variable, a literal, or a static string is
   written at every use; an expression used once is written there; one that
-  is not used is dropped.  A free variable of the body is a fresh free
-  variable of the caller's block.  An ``apply`` whose head the rewrites
-  expose is saturated as saturate_applies does.  The result of a rewrite is
+  is not used is dropped. A rewrite that introduces or moves a free
+  declaration keeps the original body, preserving its capsule boundary.
+  An ``apply`` whose head the rewrites expose is saturated as
+  saturate_applies does.  The result of a rewrite is
   rewritten again, so a chain of small functions resolves to its end: after
   saturation, inlining, the known-constructor rule and the alias pass,
   ``x /= y`` on Int is ``not (eqInt x y)``.  An alias function keeps its
