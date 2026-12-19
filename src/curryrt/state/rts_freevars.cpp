@@ -142,6 +142,13 @@ namespace curryrt
     , Variable const * inductive = nullptr
     )
   {
+    // A first read may copy a cycle, but cannot repeat binding substitution
+    // forever without reading a variable again.  Avoid scanning every suffix
+    // of an acyclic chain.  Forks inherit the read IDs because even a decided
+    // choice can replace its configuration.  Historical IDs only request a
+    // check: all bindings, guards and decisions below are read afresh.
+    if(C->binding_reads.insert(gid).second)
+      return false;
     Variable position;
     if(inductive)
       position = *inductive;

@@ -74,6 +74,7 @@ namespace curryrt
       , residuals(obj.residuals)
       , escape_all(obj.escape_all)
       , forced_rotate(obj.forced_rotate)
+      , binding_reads(obj.binding_reads)
     { gc_configuration_created(); }
 
     ~Configuration() { gc_configuration_destroyed(); }
@@ -115,6 +116,10 @@ namespace curryrt
     // way to the root; the record is made once.  A clone starts with its
     // own flag.
     bool              failure_recorded = false;
+    // IDs of bindings demanded along this alternative, including its parent.
+    // This is only a trigger for a fresh cycle check, never a cached answer.
+    // It owns no graph pointers and gives the collector no additional roots.
+    std::unordered_set<xid_type> binding_reads;
     // The number of rewrite steps taken for this configuration.  Steps of a
     // nested set-function evaluation count as well.  See
     // RuntimeState::count_step.
