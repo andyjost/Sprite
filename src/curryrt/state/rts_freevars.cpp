@@ -132,6 +132,69 @@ namespace curryrt
     return NodeU{x}.free->genexpr;
   }
 
+  // A demanded binding can return to its own variable through a decided
+  // choice (#448).  Copying it then repeats the same demand forever.  Look
+  // only through transparent cells and choices this queue owns; do not
+  // evaluate a function or descend into a constructor.  In particular, an
+  // unused binding remains lazy.
+  static bool fail_self_binding(
+      RuntimeState * rts, Configuration * C, xid_type gid, Node * binding
+    , Variable const * inductive = nullptr
+    )
+  {
+    Variable position;
+    if(inductive)
+      position = *inductive;
+    bool boxed = !position.guards.empty();
+    for(auto const & frame: C->scan.frames())
+      boxed = boxed || (frame.cur.kind == 'p'
+          && frame.cur->info->tag == T_SETGRD);
+    std::unordered_set<Node *> seen;
+    while(seen.insert(binding).second)
+    {
+      switch(binding->info->tag)
+      {
+        case T_FWD:
+          binding = NodeU{binding}.fwd->target;
+          break;
+        case T_SETGRD:
+          position.guards.push_back(NodeU{binding}.setgrd->set);
+          boxed = true;
+          binding = NodeU{binding}.setgrd->value;
+          break;
+        case T_CHOICE:
+        {
+          ChoiceNode * choice = NodeU{binding}.choice;
+          // An enclosing decision alone cannot justify changing a shared
+          // capsule.  Let the ordinary copy/pull-tab escape and split it
+          // first, including when these guards have not seen the choice.
+          if(!rts->owns_decision(C, choice->cid)
+              || rts->choice_escapes(C, choice->cid)
+              || (boxed && rts->in_recursive_call()
+                  && !rts->Q()->decided(choice->cid)))
+            return false;
+          ChoiceState const lr = rts->read_fp(C, choice->cid);
+          if(lr == UNDETERMINED)
+            return false;
+          binding = lr == LEFT ? choice->lhs : choice->rhs;
+          break;
+        }
+        case T_FREE:
+          if(C->grp_id(obj_id(binding)) != gid)
+            return false;
+          // Keep both the demand's guards and the binding's guards.  Move
+          // only the private root: forwarding the shared redex to failure
+          // would also fail readers with a different binding or decision.
+          rts->record_failure(C, &position);
+          *C->root = Fail;
+          return true;
+        default:
+          return false;
+      }
+    }
+    return false;
+  }
+
   tag_type RuntimeState::replace_freevar(Configuration * C, Cursor root)
   {
     assert(C->cursor()->info->tag == T_FREE);
@@ -143,6 +206,8 @@ namespace curryrt
     Node * node = this->get_binding(C, gid, &level);
     if(node && level)
       return this->diverge(level, gid, node);
+    if(node && fail_self_binding(this, C, gid, node))
+      return E_RESTART;
     if(!node && this->is_narrowed(C, gid))
     {
       node = this->get_generator(C, gid);
@@ -216,6 +281,8 @@ namespace curryrt
     {
       if(level)
         return this->diverge(level, gid, binding);
+      if(fail_self_binding(this, C, gid, binding, inductive))
+        return E_RESTART;
       C->scan.push(inductive);
       Node * copy = C->scan.copy_spine(C->root, binding);
       if(this->checker)
