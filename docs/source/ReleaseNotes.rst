@@ -5,6 +5,9 @@ Release Notes
 Unreleased
 ==========
 
+Demanded non-strict self-bindings hidden by further bindings and decided
+choices now fail instead of repeating (#448).
+
 A process keeps one compiled object for each module name for its whole life.
 A loaded module stays as it is. If the process has already mapped its
 compiled object, importing different compiled bytes under that name in
