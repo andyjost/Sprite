@@ -85,12 +85,148 @@ class TestCPMIndex(cytest.TestCase):
       self.assertIn('--kill-after=5', commands[0])
       self.assertNotIn('install', commands[0])
       with mock.patch.dict(os.environ, {}, clear=True), \
-           mock.patch.object(survey.time, 'monotonic', side_effect=[0, 301, 301]), \
+           mock.patch.object(survey.time, 'monotonic', side_effect=[0, 901, 901]), \
            mock.patch.object(survey.subprocess, 'run') as child:
         self.assertEqual(survey.run_loads(args, expected), 1)
         child.assert_not_called()
       result = json.loads((args.work / 'load-results.json').read_text())['sample']
       self.assertEqual(result['resolution'], ['package time limit exceeded'])
+
+  def check_load_limit(self, phase=None, code=124, late=True, missing=False, empty=False, unreadable=False, invalid=False, append_error=False):
+    import io
+    from contextlib import redirect_stdout
+    from types import SimpleNamespace
+    with tempfile.TemporaryDirectory() as work:
+      root = Path(work)
+      index = root / 'index'
+      manifests = [dict(name='sample', version='1.0.0',
+                        dependencies={'dep': '>= 1.0.0'}),
+                   dict(name='dep', version='1.0.0')]
+      for data in manifests:
+        path = index / data['name'] / '1.0.0/package.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(data))
+      pin = dict(version='1.0.0', result='pass', modules={'src/Main.curry': 'pass'},
+                 missing_primitives=[], resolution=[])
+      expected = dict(packages={'sample': pin}, index={
+          'versions': {d['name']: ['1.0.0'] for d in manifests},
+          'sha256': survey.index_digest(index)})
+      args = SimpleNamespace(work=root / 'work', index=index, shard=0, shards=1,
+                             packages=None, cypm='cypm', sprite='sprite')
+      elapsed = [0]
+      def run(command, **kwargs):
+        if 'checkout' in command:
+          if phase == 'fetch' and command[command.index('checkout') + 1] == 'dep':
+            elapsed[0] = 905 if late else 10
+            return mock.Mock(returncode=code, stdout='', stderr='')
+          target = Path(command[command.index('-o') + 1])
+          target.mkdir()
+        else:
+          # A successful import before a diagnostic and an unfinished module.
+          kwargs['stdout'].write('module start: src/First.curry\nmodule result: src/First.curry pass\ncompiler diagnostic\n')
+          kwargs['stdout'].write('module start: src/Broken.curry\nmodule result: src/Broken.curry error\nmodule start: src/Pending.curry\n')
+          kwargs['stdout'].write('diagnostic Other.curry pass\n')
+          if empty:
+            kwargs['stdout'].seek(0)
+            kwargs['stdout'].truncate()
+          if invalid:
+            kwargs['stdout'].flush()
+            kwargs['stdout'].buffer.write(b'\xff')
+            kwargs['stdout'].buffer.flush()
+          if phase == 'load':
+            elapsed[0] = 905 if late else 10
+            return mock.Mock(returncode=code)
+          self.assertGreater(int(command[2]), 300)
+          elapsed[0] = 350
+          request = json.loads(Path(kwargs['env']['SPRITE_CPM_LOAD_CHILD']).read_text())
+          Path(request['output']).write_text(json.dumps({
+              key: pin[key] for key in ('modules', 'missing_primitives')}))
+        return mock.Mock(returncode=0, stdout='', stderr='')
+      original_read = Path.read_text
+      original_open = Path.open
+      def read(path, *a, **kw):
+        if path == args.work / 'sample.log':
+          if missing:
+            raise FileNotFoundError('simulated missing log')
+          if unreadable:
+            raise PermissionError('simulated unreadable log')
+        return original_read(path, *a, **kw)
+      def open_log(path, *a, **kw):
+        if append_error and path == args.work / 'sample.log' and a == ('a',):
+          raise PermissionError('simulated append failure')
+        return original_open(path, *a, **kw)
+      summary = io.StringIO()
+      with mock.patch.dict(os.environ, {}, clear=True), \
+           mock.patch.object(survey.time, 'monotonic', side_effect=lambda: elapsed[0]), \
+           mock.patch.object(survey.subprocess, 'run', side_effect=run), \
+           mock.patch.object(Path, 'read_text', read), \
+           mock.patch.object(Path, 'open', open_log), \
+           redirect_stdout(summary):
+        status = survey.run_loads(args, expected)
+      row = json.loads((args.work / 'load-results.json').read_text())['sample']
+      if phase:
+        self.assertEqual(status, 1)
+        if code == -9 and not late:
+          self.assertEqual(row['result'], 'infrastructure')
+          self.assertNotIn('timeout', row)
+          return
+        self.assertEqual(row['result'], 'timeout')
+        self.assertEqual(row['timeout'], dict(phase=phase,
+            package='dep-1.0.0' if phase == 'fetch' else 'sample-1.0.0',
+            limit_seconds=900, **({'last_passed_module': None if missing or empty or unreadable or invalid else 'src/First.curry',
+                'module_in_progress': None if missing or empty or unreadable or invalid else 'src/Pending.curry'}
+                                  if phase == 'load' else {})))
+        self.assertIn('CPM loads: 1 packages, 1 differences, 1 time limits (sample), '
+                      '0 other differences', summary.getvalue())
+      else:
+        self.assertEqual(status, 0)
+        self.assertEqual(row['seconds'], 350)
+        self.assertNotIn('timeout', row)
+        self.assertIn('CPM loads: 1 packages, 0 differences', summary.getvalue())
+
+  def test_load_limit_during_dependency_fetch(self):
+    self.check_load_limit('fetch')
+
+  def test_load_limit_reports_last_passed_module(self):
+    self.check_load_limit('load')
+
+  def test_fetch_killed_at_deadline(self):
+    self.check_load_limit('fetch', -9)
+
+  def test_load_killed_at_deadline(self):
+    self.check_load_limit('load', -9)
+
+  def test_fetch_killed_early(self):
+    self.check_load_limit('fetch', -9, late=False)
+
+  def test_load_killed_early(self):
+    self.check_load_limit('load', -9, late=False)
+
+  def test_load_limit_missing_log(self):
+    self.check_load_limit('load', missing=True)
+
+  def test_load_limit_undecodable_log(self):
+    self.check_load_limit('load', invalid=True)
+
+  def test_load_limit_unreadable_log(self):
+    self.check_load_limit('load', unreadable=True)
+
+  def test_load_limit_append_error(self):
+    self.check_load_limit('load', append_error=True)
+
+  def test_load_progress_result_messages(self):
+    with tempfile.TemporaryDirectory() as work:
+      log = Path(work) / 'load.log'
+      for message in ('cannot read B.curry now', ''):
+        with self.subTest(message=message):
+          log.write_text('module start: A.curry\nmodule result: A.curry ' + message + '\n')
+          self.assertEqual(survey.load_progress(log), (None, None))
+
+  def test_load_limit_empty_log(self):
+    self.check_load_limit('load', empty=True)
+
+  def test_load_over_old_limit_passes(self):
+    self.check_load_limit()
 
   def test_load_containment_before_configuration_for_both_paths(self):
     import io
