@@ -43,13 +43,39 @@ python :: Bool -> IO Bool
 python x = readGlobalT (globalT "Closed.python" (pinAlias x))
 direct :: IO Bool
 direct = readGlobalT (globalT "Closed.direct" (pinAlias unknown))
+decorate :: Bool -> (Bool, Bool)
+decorate x = (x, True)
+mixedInitial :: (Bool, Bool)
+mixedInitial = decorate initial
+mixedGoal :: IO (Bool, Bool)
+mixedGoal = readGlobalT (globalT "Closed.mixed" mixedInitial)
 '''
 
 
 def check_globals(budget, case, interpret):
   import curry
   curry.reset(inline_budget=budget, interpret=interpret, jit='off', checker=True)
-  module = curry.compile(GLOBALS)
+  if case == 'mixedGoal':
+    from unittest import mock
+    from curry.icurry import analysis
+    from unit_optimize import ifcalls
+    rewrite = analysis.Inliner.rewrite
+    inspected = []
+    def inspect(inliner, function):
+      count = rewrite(inliner, function)
+      if function.name == 'mixedInitial':
+        calls = ifcalls(function)
+        assert function.modulename + '.initial' in calls, calls
+        assert (function.modulename + '.decorate' in calls) == (budget == 0), calls
+        assert inliner.fallbacks == 0, inliner.fallbacks
+        inspected.append(True)
+      return count
+    with mock.patch.object(analysis.Inliner, 'rewrite', inspect):
+      module = curry.compile(GLOBALS)
+    # A zero budget can skip the inliner pass entirely.
+    assert inspected or budget == 0
+  else:
+    module = curry.compile(GLOBALS)
   if case in ('python', 'anonymous', 'realized'):
     variable = curry.anonymous if case == 'anonymous' else curry.free('x', type='Bool')
     if case == 'realized':
@@ -74,7 +100,8 @@ def check_globals(budget, case, interpret):
     else:
       raise AssertionError('caller variable must be rejected')
   else:
-    assert curry.eval(goal).one() is True
+    expected = (True, True) if case == 'mixedGoal' else True
+    assert curry.eval(goal).one() == expected
 
 
 class TestIssue275(cytest.TestCase):
@@ -119,3 +146,6 @@ class TestIssue275(cytest.TestCase):
 
   def test_realized_python_variable(self):
     self.check_budgets('realized')
+
+  def test_mixed_callees(self):
+    self.check_budgets('mixedGoal')

@@ -10,12 +10,13 @@ curry.interpreter.optimize.inline_calls):
     budget counts the nodes the body builds: calls, partial applications,
     constructors, choices, and literals; a variable is a reference and
     counts nothing.  A body may bind local variables (a ``let`` or ``where``
-    that is not recursive) and declare free variables.
+    that is not recursive). A body declaring free variables stays a call.
 
   * A call ``g (K a b)`` of a non-recursive function whose body is one case
     on that parameter, with a branch for ``K``, is replaced by the body of
-    the branch (CaseBody).  The fields of the constructor take the places of
-    the pattern variables.
+    the branch (CaseBody), unless the body or selected branch declares free
+    variables. The fields of the constructor take the places of the pattern
+    variables.
 
   * A class default applied to a closed instance dictionary is expanded
     up to CASE_LIMIT, independently of the small-expression budget.  A
@@ -633,6 +634,8 @@ class Inliner(object):
     if not _allocations_preserved(before, _allocation_sites(block)):
       # Moving a declaration from a callee can cross a capsule boundary.
       # Check the complete rewrite, including newly saturated applications.
+      # The inliner never moves an existing declaration into a replacement
+      # block. A pass that did would need this guard extended.
       ifun.body.block = original
       self.symbols = symbols
       self.count = 0
@@ -733,6 +736,9 @@ class Inliner(object):
     if shape is None:
       return None
     if isinstance(shape, ExpressionBody):
+      # Refuse only this substitution; other calls in the caller can inline.
+      if shape.frees:
+        return None
       known_default = ifun.name.startswith('_def#') and any(
           constant_dictionary(arg) for arg in expr.exprs)
       if shape.size > self.budget and not (known_default and shape.size <= CASE_LIMIT):
@@ -753,6 +759,8 @@ class Inliner(object):
         return None
       branch = shape.branches.get(arg.symbolname)
       if branch is None or len(arg.exprs) != branch.arity:
+        return None
+      if shape.frees or branch.frees:
         return None
       if branch.size > CASE_LIMIT:
         return None

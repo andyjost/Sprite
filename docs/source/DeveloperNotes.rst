@@ -1314,6 +1314,14 @@ free variable raises ``EvaluationError`` naming the key. A second definition
 of a key must give the same initial value or raise the same error (#266,
 owner decision of 2026-11-08). One ground value is stored, no value fails,
 and multiple values raise an error naming the key.
+A free variable of a term built from Python uses a private runtime descriptor.
+A Curry call of ``Prelude.unknown`` is an ordinary call, evaluated where it
+stands, including inside the initializer. The inliner keeps a call whose
+inlining would bring a free-variable declaration into the caller, so the
+result of a program with ``Data.Global`` does not depend on the inline budget.
+A function value storing a Python-built variable no longer compares equal
+to one storing a call of ``unknown``. The compiler generation is 35;
+products of generation 34 are made again at the first import (#275).
 ``GlobalVariable`` remains unimplemented and ``global-variables`` is a known
 exception: written for PAKCS 2.x, with no implementation in PAKCS
 3.10.0 and no reference semantics.

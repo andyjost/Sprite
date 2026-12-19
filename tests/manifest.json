@@ -1142,12 +1142,12 @@
     },
     "unit_free_markers.py": {
       "cxx": {
-        "duration_s": 1.0,
+        "duration_s": 3.0,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 136,
-        "tests": 17
+        "peak_rss_mb": 145,
+        "tests": 18
       }
     },
     "unit_free_threading.py": {
@@ -1682,9 +1682,9 @@
     },
     "unit_issue266.py": {
       "cxx": {
-        "duration_s": 24.0,
+        "duration_s": 16.5,
         "failures": 0,
-        "measured_on_cores": 4,
+        "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 273,
         "tests": 13
@@ -1698,6 +1698,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 114,
         "tests": 8
+      }
+    },
+    "unit_issue275.py": {
+      "cxx": {
+        "duration_s": 65.5,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 260,
+        "tests": 12
       }
     },
     "unit_issue285.py": {
@@ -2662,12 +2672,12 @@
     },
     "unit_optimize_inline.py": {
       "cxx": {
-        "duration_s": 4.0,
+        "duration_s": 6.0,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 180,
-        "tests": 31
+        "peak_rss_mb": 242,
+        "tests": 34
       }
     },
     "unit_optimize_perfcomp.py": {

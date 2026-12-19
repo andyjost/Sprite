@@ -43,6 +43,23 @@ def create_variable(marker):
 class TestFreeMarkers(cytest.TestCase):
   '''``curry.free`` through ``cytest.raw.expr`` and ``curry.eval``.'''
 
+  def test_function_capture_comparison(self):
+    curry.reset(inline_budget=0, interpret='all', jit='off')
+    P = curry.import_('Prelude')
+    x = curry.free('x', type='Bool')
+    def capture():
+      return curry.eval(curry.term(P.const(x), type='Bool -> Bool')).one()
+    def unknown():
+      return curry.eval(curry.parse(
+          '(const (unknown :: Bool)) :: Bool -> Bool')).one()
+    first, same = capture(), capture()
+    ordinary, other = unknown(), unknown()
+    self.assertNotEqual(first, ordinary)
+    self.assertEqual(first, same)
+    self.assertEqual(hash(first), hash(same))
+    self.assertEqual(ordinary, other)
+    self.assertEqual(hash(ordinary), hash(other))
+
   def test_issue33_goal(self):
     '''The goal of #33, xs ++ [3] =:= [1,2,3] &> xs, gives [1, 2].'''
     P = curry.import_('Prelude')

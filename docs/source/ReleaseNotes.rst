@@ -188,6 +188,16 @@ running long past its turn in a fair search with time rotation, because the
 nested evaluation took the signal that ends a turn. The outer search now
 sees that signal when the nested evaluation ends (#294).
 
+A free variable of a term built from Python is marked by a private runtime
+descriptor. A call of ``Prelude.unknown`` written in Curry is an ordinary
+call, evaluated where it stands, including inside a global initializer.
+The inliner keeps a call whose inlining would bring a free-variable
+declaration into the caller, so the result of a program with ``Data.Global``
+does not depend on the inline budget. A function value storing a Python-built
+variable no longer compares equal to one storing a call of ``unknown``.
+The compiler generation is 35; products of generation 34 are made again at
+the first import (#275).
+
 0.9.0a3 (2026-11-10)
 ====================
 

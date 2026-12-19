@@ -79,12 +79,16 @@ class TestInlineAnalysis(cytest.TestCase):
                         types.ICaseCons(1, [branch]))
       if outside_branch:
         callee.body.block.vardecls += (types.IFreeDecl(2),)
-      caller = function('caller', 0, [], types.IReturn(types.IFCall(
-          'M.allocate', [types.ICCall('M.K', [])])))
-      module = types.IModule('M', [], [], [callee, caller])
-      self.assertEqual(analysis.Inliner({'M': module}, 100).rewrite(caller), 0)
+      other = function('other', 0, [], types.IReturn(lit(7)))
+      caller = function('caller', 0, [], types.IReturn(pair(types.IFCall(
+          'M.allocate', [types.ICCall('M.K', [])]), types.IFCall('M.other', []))))
+      module = types.IModule('M', [], [], [callee, other, caller])
+      inliner = analysis.Inliner({'M': module}, 100)
+      self.assertEqual(inliner.rewrite(caller), 1)
+      self.assertEqual(inliner.fallbacks, 0)
       self.assertEqual(freedecls(caller), [])
       self.assertEqual(ifcalls(caller), ['M.allocate'])
+      self.assertEqual(result_of(caller).exprs[1], lit(7))
 
   def test_free_declaration_origins(self):
     # A removed declaration cannot pay for one copied from a callee.
@@ -98,7 +102,11 @@ class TestInlineAnalysis(cytest.TestCase):
             types.IConsBranch('Prelude.False', 0, right)]))
         original = copy.deepcopy(main.body)
         inliner = analysis.Inliner({}, 100)
+        inliner.symbols = {'M.original'}
         def rewrite(block):
+          inliner.count = 7
+          inliner.symbols.add('M.changed')
+          right.stmt = types.IReturn(lit(99))
           if change == 'replace':
             left.vardecls = (types.IFreeDecl(2),)
           elif change == 'move':
@@ -110,6 +118,9 @@ class TestInlineAnalysis(cytest.TestCase):
                 types.IBlock([types.IFreeDecl(3)], [], types.IReturn(lit(0))))])
         with mock.patch.object(inliner, 'block', side_effect=rewrite):
           self.assertEqual(inliner.rewrite(main), 0)
+        self.assertEqual(inliner.fallbacks, 1)
+        self.assertEqual(inliner.count, 0)
+        self.assertEqual(inliner.symbols, {'M.original'})
         self.assertEqual(main.body, original)
 
   def test_unknown_calls_can_be_exposed(self):
