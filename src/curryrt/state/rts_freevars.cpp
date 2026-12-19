@@ -132,11 +132,11 @@ namespace curryrt
     return NodeU{x}.free->genexpr;
   }
 
-  // A demanded binding can return to its own variable through a decided
-  // choice (#448).  Copying it then repeats the same demand forever.  Look
-  // only through transparent cells and choices this queue owns; do not
-  // evaluate a function or descend into a constructor.  In particular, an
-  // unused binding remains lazy.
+  // A demanded binding can return to its own variable through decided
+  // choices and further bindings (#448).  Copying it then repeats the same
+  // demand forever.  Look only through transparent cells, local bindings
+  // and choices this queue owns; do not evaluate a function or descend into
+  // a constructor.  In particular, an unused binding remains lazy.
   static bool fail_self_binding(
       RuntimeState * rts, Configuration * C, xid_type gid, Node * binding
     , Variable const * inductive = nullptr
@@ -180,14 +180,27 @@ namespace curryrt
           break;
         }
         case T_FREE:
-          if(C->grp_id(obj_id(binding)) != gid)
-            return false;
+        {
+          xid_type const next_gid = C->grp_id(obj_id(binding));
+          if(next_gid != gid)
+          {
+            // Read the same equivalence class and store as replace_freevar:
+            // this configuration's map, including its queue's absorbed
+            // bindings.  An enclosing binding that still needs divergence
+            // must take the ordinary read path before it can be followed.
+            size_t level = 0;
+            binding = rts->get_binding(C, next_gid, &level);
+            if(!binding || level)
+              return false;
+            break;
+          }
           // Keep both the demand's guards and the binding's guards.  Move
           // only the private root: forwarding the shared redex to failure
           // would also fail readers with a different binding or decision.
           rts->record_failure(C, &position);
           *C->root = Fail;
           return true;
+        }
         default:
           return false;
       }
