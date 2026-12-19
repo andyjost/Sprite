@@ -22,6 +22,10 @@ from .results import Bindings, Results
 
 _QUALIFIER = re.compile(r"(?<![A-Za-z0-9_'.])(?:[A-Z][A-Za-z0-9_']*\.)+(?=[A-Z])")
 
+# Only construction, conversion and type inference write term storage.
+# Keep the builtin writer so these paths also support slotted subclasses.
+_write_term = object.__setattr__
+
 def unqualify(text):
   return _QUALIFIER.sub('', text)
 
@@ -231,46 +235,54 @@ class Term:
   # Record fields can shadow public metadata. Internal readers use the
   # dotted slot, which no Curry field can name, in the existing dictionary.
 
+  def __setattr__(self, name, value):
+    raise AttributeError('a Curry term is immutable')
+
+  def __delattr__(self, name):
+    raise AttributeError('a Curry term is immutable')
+
   @property
   def _signature(self):
     value = self._signature_value
     if callable(value):
-      value = self._signature_value = value()
+      value = value()
+      _write_term(self, '_signature_value', value)
     return value
 
   @_signature.setter
   def _signature(self, value):
-    self._signature_value = value
+    _write_term(self, '_signature_value', value)
 
   @property
   def _defaulted(self):
     value = self._defaulted_value
     if callable(value):
-      value = self._defaulted_value = value()
+      value = value()
+      _write_term(self, '_defaulted_value', value)
     return value
 
   @_defaulted.setter
   def _defaulted(self, value):
-    self._defaulted_value = value
+    _write_term(self, '_defaulted_value', value)
 
   @entry
   def __init__(self, interp, form, symbol=None, args=(), annotation=None):
     check_live(form)
-    self._interp = interp
-    self._session = interp._session
-    self._form = form
-    setattr(self, '.symbol', symbol)
-    self._args = tuple(args)
-    self._annotation = annotation
-    self._operator_modules = operator_modules(form)
-    self._iterator_sessions = iterator_sessions(form)
-    self._held_vars = tuple(dict.fromkeys(v for v in walk_forms(form) if isinstance(v, Var)))
-    self._free_vars = named_vars(form)
-    self._has_refs = has_refs(form)
+    _write_term(self, '_interp', interp)
+    _write_term(self, '_session', interp._session)
+    _write_term(self, '_form', form)
+    _write_term(self, '.symbol', symbol)
+    _write_term(self, '_args', tuple(args))
+    _write_term(self, '_annotation', annotation)
+    _write_term(self, '_operator_modules', operator_modules(form))
+    _write_term(self, '_iterator_sessions', iterator_sessions(form))
+    _write_term(self, '_held_vars', tuple(dict.fromkeys(v for v in walk_forms(form) if isinstance(v, Var))))
+    _write_term(self, '_free_vars', named_vars(form))
+    _write_term(self, '_has_refs', has_refs(form))
     if self._has_refs:
-      self._node = None
-      self._signature = '?'
-      self._defaulted = None
+      _write_term(self, '_node', None)
+      _write_term(self, '_signature', '?')
+      _write_term(self, '_defaulted', None)
       return
     if annotation is None and symbol is not None and len(args) == 1 \
         and isinstance(args[0], Term) and self._unary_wrapper(args[0]):
@@ -278,25 +290,25 @@ class Term:
     if isinstance(form, CurryNodeInfo) and annotation is None \
         and (form._get_scheme() is None or not form._get_scheme().context):
       partial = interp.backend.fundamental_symbols.PartApplic if form.info.arity else None
-      self._node = interp.backend.make_node(form, partial_info=partial)
-      self._spec = None
-      self._signature = '?' if form._get_signature() is None else unqualify(form._get_signature())
-      self._defaulted = None
+      _write_term(self, '_node', interp.backend.make_node(form, partial_info=partial))
+      _write_term(self, '_spec', None)
+      _write_term(self, '_signature', '?' if form._get_signature() is None else unqualify(form._get_signature()))
+      _write_term(self, '_defaulted', None)
       if form._get_scheme() is not None:
         original = form._get_scheme()
-        self._scheme = builder.Scheme('<expr>', 'expression', original.typevars,
-            (), original.typeexpr, 0, 0)
-        self._display_scheme = original
-        self._typeexpr = original.typeexpr
-        self._variable_types = ()
-        self._environment_types = ()
-        self._iterator_types = ()
-        self._defaulted = lambda t=self._typeexpr: unqualify(builder.show_type(t))
-        self._reused_nodes = True
-      self.__doc__ = '%s :: %s' % (symbol.fullname, symbol.signature)
+        _write_term(self, '_scheme', builder.Scheme('<expr>', 'expression', original.typevars,
+            (), original.typeexpr, 0, 0))
+        _write_term(self, '_display_scheme', original)
+        _write_term(self, '_typeexpr', original.typeexpr)
+        _write_term(self, '_variable_types', ())
+        _write_term(self, '_environment_types', ())
+        _write_term(self, '_iterator_types', ())
+        _write_term(self, '_defaulted', lambda t=self._typeexpr: unqualify(builder.show_type(t)))
+        _write_term(self, '_reused_nodes', True)
+      _write_term(self, '__doc__', '%s :: %s' % (symbol.fullname, symbol.signature))
       return
     b = builder.TypedBuilder(interp, reuse_terms=True)
-    self._spec = b.specs((form,))
+    _write_term(self, '_spec', b.specs((form,)))
     try:
       try:
         problem = builder.TypedProblem(b, self._spec, annotation)
@@ -307,7 +319,7 @@ class Term:
         # and the established exception sentences remain unchanged.
         b = builder.TypedBuilder(interp)
         b.reuse_terms = False
-        self._spec = b.specs((form,))
+        _write_term(self, '_spec', b.specs((form,)))
         problem = builder.TypedProblem(b, self._spec, annotation)
     except ExprTypeMismatchError as err:
       if annotation is not None:
@@ -323,46 +335,48 @@ class Term:
         , expected=err.expected, actual=err.actual, value=err.value
         ) from None
     fix_variable_types(problem)
-    self._signature = signature(problem)
-    self._display_scheme = problem.display_scheme
+    _write_term(self, '_signature', signature(problem))
+    _write_term(self, '_display_scheme', problem.display_scheme)
     if not problem.frees and not problem._env_vars:
-      self._scheme, naming = problem.scheme, None
+      _write_term(self, '_scheme', problem.scheme)
+      naming = None
     else:
-      self._scheme, naming = problem._make_scheme()
-    self._variable_types = tuple((spec.payload,
-        builder.terms.zonk(spec.type, naming, problem.arity)) for spec in problem.frees)
-    self._environment_types = tuple(builder.terms.zonk(t, naming, problem.arity)
-        for t in problem._env_vars)
-    self._iterator_types = tuple(builder.terms.zonk(spec.elem, naming, problem.arity)
-        for spec in problem.iters)
-    self._typeexpr = None
-    self._ambiguous = getattr(problem, 'ambiguous', None)
+      scheme, naming = problem._make_scheme()
+      _write_term(self, '_scheme', scheme)
+    _write_term(self, '_variable_types', tuple((spec.payload,
+        builder.terms.zonk(spec.type, naming, problem.arity)) for spec in problem.frees))
+    _write_term(self, '_environment_types', tuple(builder.terms.zonk(t, naming, problem.arity)
+        for t in problem._env_vars))
+    _write_term(self, '_iterator_types', tuple(builder.terms.zonk(spec.elem, naming, problem.arity)
+        for spec in problem.iters))
+    _write_term(self, '_typeexpr', None)
+    _write_term(self, '_ambiguous', getattr(problem, 'ambiguous', None))
     try:
       problem.solve()
     except DefaultingError:
       # The table applies at evaluation; the term keeps its constraints.
       b.record_predicates(problem)
-      self._node = b.raw_build(form)
-      self._defaulted = None
+      _write_term(self, '_node', b.raw_build(form))
+      _write_term(self, '_defaulted', None)
     else:
       fix_variable_types(problem)
-      self._node = b.materialize(problem)
-      self._typeexpr = problem.typeexpr
-      self._defaulted = unqualify(builder.show_type(self._typeexpr))
+      _write_term(self, '_node', b.materialize(problem))
+      _write_term(self, '_typeexpr', problem.typeexpr)
+      _write_term(self, '_defaulted', unqualify(builder.show_type(self._typeexpr)))
       builder.record_of(interp).put(self._node, problem.scheme, self._typeexpr)
-    self._iterator_sessions = tuple(dict.fromkeys((*self._iterator_sessions,
-        *b._iterator_sessions)))
-    self._operator_modules = tuple(dict.fromkeys(
-        (*self._operator_modules, *b.operator_modules)))
-    self._reused_nodes = not b._specialized
+    _write_term(self, '_iterator_sessions', tuple(dict.fromkeys((*self._iterator_sessions,
+        *b._iterator_sessions))))
+    _write_term(self, '_operator_modules', tuple(dict.fromkeys(
+        (*self._operator_modules, *b.operator_modules))))
+    _write_term(self, '_reused_nodes', not b._specialized)
     if isinstance(form, CurryNodeInfo) and annotation is None:
       # The raw-expression door exposes the unapplied symbol. Keep its
       # defaulted graph separately for the typed construction/eval path.
-      self._typed_node = self._node
+      _write_term(self, '_typed_node', self._node)
       partial = interp.backend.fundamental_symbols.PartApplic if form.info.arity else None
-      self._node = interp.backend.make_node(form, partial_info=partial)
+      _write_term(self, '_node', interp.backend.make_node(form, partial_info=partial))
     if symbol is not None:
-      self.__doc__ = '%s :: %s' % (symbol.fullname, symbol.signature)
+      _write_term(self, '__doc__', '%s :: %s' % (symbol.fullname, symbol.signature))
 
   def _unary_wrapper(self, child):
     '''Extend a -> T a by one node and one persistent type constructor.
@@ -385,22 +399,22 @@ class Term:
       return False
     wrap = lambda value: fc.TCons(t.range.name, [value])
     original = child._scheme
-    self._scheme = builder.Scheme('<expr>', 'expression', original.typevars,
-        original.context, wrap(original.typeexpr), 0, len(original.context))
+    _write_term(self, '_scheme', builder.Scheme('<expr>', 'expression', original.typevars,
+        original.context, wrap(original.typeexpr), 0, len(original.context)))
     display = child._display_scheme
-    self._display_scheme = builder.Scheme('<expr>', 'expression', display.typevars,
-        display.context, wrap(display.typeexpr), 0, len(display.context))
-    self._typeexpr = wrap(child._typeexpr)
-    self._variable_types = child._variable_types
-    self._environment_types = child._environment_types
-    self._iterator_types = child._iterator_types
-    self._spec = None
-    self._node = self._interp.backend.make_node(info, getattr(child, '_typed_node', child._node))
-    self._signature = lambda scheme=self._display_scheme: unqualify(str(scheme))
-    self._defaulted = lambda typeexpr=self._typeexpr: unqualify(builder.show_type(typeexpr))
-    self._reused_nodes = True
+    _write_term(self, '_display_scheme', builder.Scheme('<expr>', 'expression', display.typevars,
+        display.context, wrap(display.typeexpr), 0, len(display.context)))
+    _write_term(self, '_typeexpr', wrap(child._typeexpr))
+    _write_term(self, '_variable_types', child._variable_types)
+    _write_term(self, '_environment_types', child._environment_types)
+    _write_term(self, '_iterator_types', child._iterator_types)
+    _write_term(self, '_spec', None)
+    _write_term(self, '_node', self._interp.backend.make_node(info, getattr(child, '_typed_node', child._node)))
+    _write_term(self, '_signature', lambda scheme=self._display_scheme: unqualify(str(scheme)))
+    _write_term(self, '_defaulted', lambda typeexpr=self._typeexpr: unqualify(builder.show_type(typeexpr)))
+    _write_term(self, '_reused_nodes', True)
     builder.record_of(self._interp).put(self._node, self._scheme, self._typeexpr)
-    self.__doc__ = '%s :: %s' % (symbol.fullname, symbol.signature)
+    _write_term(self, '__doc__', '%s :: %s' % (symbol.fullname, symbol.signature))
     return True
 
   free_vars = property(lambda self: dict(self._free_vars))
@@ -420,18 +434,18 @@ class Term:
 
   def _from_node(self, node):
     result = object.__new__(Term)
-    result._interp = self._interp
-    result._session = self._session
-    result._operator_modules = getattr(self, '_operator_modules', ())
-    result._iterator_sessions = getattr(self, '_iterator_sessions', ())
-    result._node = node
-    result._form = node
-    setattr(result, '.symbol', None)
-    result._args = ()
-    result._free_vars = {}
-    result._annotation = None
-    result._signature = builder.typeof(self._interp, node)
-    result._defaulted = builder.typeof(self._interp, node, True)
+    _write_term(result, '_interp', self._interp)
+    _write_term(result, '_session', self._session)
+    _write_term(result, '_operator_modules', getattr(self, '_operator_modules', ()))
+    _write_term(result, '_iterator_sessions', getattr(self, '_iterator_sessions', ()))
+    _write_term(result, '_node', node)
+    _write_term(result, '_form', node)
+    _write_term(result, '.symbol', None)
+    _write_term(result, '_args', ())
+    _write_term(result, '_free_vars', {})
+    _write_term(result, '_annotation', None)
+    _write_term(result, '_signature', builder.typeof(self._interp, node))
+    _write_term(result, '_defaulted', builder.typeof(self._interp, node, True))
     return result
 
   @classmethod
@@ -451,7 +465,7 @@ class Term:
       candidate = cls(getattr(module, '.interp'), info, sym)
       scheme = info._get_scheme()
       arity = info.info.arity if scheme is None else scheme.source_arity
-      candidate._fresh_computation = info.info.tag < T_CTOR and arity == 0
+      _write_term(candidate, '_fresh_computation', info.info.tag < T_CTOR and arity == 0)
       with metadata._cache_lock:
         check_module(module)
         held = metadata._terms.get(name)
@@ -460,11 +474,11 @@ class Term:
     # Native construction and copies can wait for the heap. Only cache
     # inspection/publication above holds the metadata lock.
     result = object.__new__(cls)
-    result.__dict__.update(held.__dict__)
+    _write_term(result, '__dict__', held.__dict__.copy())
     if held._fresh_computation:
-      result._node = held._node.copy()
+      _write_term(result, '_node', held._node.copy())
       if hasattr(held, '_typed_node'):
-        result._typed_node = held._typed_node.copy()
+        _write_term(result, '_typed_node', held._typed_node.copy())
     return result
 
   @entry
@@ -835,7 +849,7 @@ def _convert_leaf(interp, value):
   from ..expressions import typed
   if value is anonymous:
     var = Var(interp)
-    var._anonymous = True
+    _write_term(var, '_anonymous', True)
     return var
   if isinstance(value, Term):
     check_live(value)
@@ -894,18 +908,18 @@ class Var(Term):
     from ..expressions import free
     if name is not None and not re.fullmatch(r"[a-z_][A-Za-z0-9_']*", name):
       raise ValueError('%r is not a Curry variable name' % name)
-    self.name = name
-    self._marker = free(exprtype=type)
+    _write_term(self, 'name', name)
+    _write_term(self, '_marker', free(exprtype=type))
     self._marker._var = self
-    self._interp = interp
-    self._session = interp._session
-    self._form = self._marker
-    self._args = ()
-    setattr(self, '.symbol', None)
-    self._annotation = None
-    self._free_vars = {} if name is None else {name: self}
-    self._signature = 'Data a => a' if type is None else type
-    self._defaulted = None
+    _write_term(self, '_interp', interp)
+    _write_term(self, '_session', interp._session)
+    _write_term(self, '_form', self._marker)
+    _write_term(self, '_args', ())
+    _write_term(self, '.symbol', None)
+    _write_term(self, '_annotation', None)
+    _write_term(self, '_free_vars', {} if name is None else {name: self})
+    _write_term(self, '_signature', 'Data a => a' if type is None else type)
+    _write_term(self, '_defaulted', None)
     if type is not None:
       b = builder.TypedBuilder(interp)
       builder.TypedProblem(b, b.specs((self,)))
@@ -932,17 +946,17 @@ class Reference(Term):
   """A binding reference, resolved only by its enclosing let."""
   @entry
   def __init__(self, interp, name):
-    self._interp = interp
-    self._session = interp._session
-    self.name = name
-    self._form = self
-    self._node = None
-    setattr(self, '.symbol', None)
-    self._args = ()
-    self._annotation = None
-    self._free_vars = {}
-    self._signature = '?'
-    self._defaulted = None
+    _write_term(self, '_interp', interp)
+    _write_term(self, '_session', interp._session)
+    _write_term(self, 'name', name)
+    _write_term(self, '_form', self)
+    _write_term(self, '_node', None)
+    _write_term(self, '.symbol', None)
+    _write_term(self, '_args', ())
+    _write_term(self, '_annotation', None)
+    _write_term(self, '_free_vars', {})
+    _write_term(self, '_signature', '?')
+    _write_term(self, '_defaulted', None)
 
 
 def walk_forms(root):
@@ -1120,7 +1134,7 @@ def fix_variable_types(problem):
             inferred = terms.zonk(new)
           marker.exprtype = inferred
           from ..typecheck.sigtable import show_type
-          marker._var._signature = unqualify(show_type(inferred))
+          _write_term(marker._var, '_signature', unqualify(show_type(inferred)))
 
 
 def signature(problem):
@@ -1190,10 +1204,10 @@ def parse(interp, text, imports=()):
   # after the expression compiler removes it from the session registry.
   variables = [Var(interp, name) for name in names]
   result = Term(interp, [func, *variables])
-  result._text = text
-  result._text_module = module
-  result._free_vars = dict(sorted(result._free_vars.items(), key=lambda item:
-      re.search(r"(?<![A-Za-z0-9_'])%s(?![A-Za-z0-9_'])" % re.escape(item[0]), text).start()))
+  _write_term(result, '_text', text)
+  _write_term(result, '_text_module', module)
+  _write_term(result, '_free_vars', dict(sorted(result._free_vars.items(), key=lambda item:
+      re.search(r"(?<![A-Za-z0-9_'])%s(?![A-Za-z0-9_'])" % re.escape(item[0]), text).start())))
   return result
 
 

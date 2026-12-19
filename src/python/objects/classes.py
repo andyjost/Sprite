@@ -6,7 +6,7 @@ from ..utility import locking
 
 from .terms import (
     ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module, _graph_key, _unapplied_key, variable_nodes
+  , check_module, _graph_key, _unapplied_key, variable_nodes, _write_term
   )
 
 
@@ -35,8 +35,8 @@ class _ConstructorMeta(type):
     if args and all(isinstance(arg, Data) for arg in args) \
         and getattr(term, '_typeexpr', None) is not None and term._reused_nodes:
       result = object.__new__(cls)
-      result.__dict__.update(term.__dict__)
-      result._value_args = tuple(args)
+      _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
+      _write_term(result, '_value_args', tuple(args))
       return result
     if len(args) == cls.symbol.arity and _values(args):
       # Literal conversion can contain fromInt or fromRational. Let the
@@ -46,12 +46,12 @@ class _ConstructorMeta(type):
         # A newtype is erased by ICurry. Its application still has the
         # constructor's source shape; evaluation keeps the erasure rule.
         result = object.__new__(cls)
-        result._value_args = (value,)
+        _write_term(result, '_value_args', (value,))
       else:
         result = value
       # Construction keeps literal polymorphism. Only an evaluated value
       # fixes its type, as it did before constructor classes.
-      result.__dict__.update(term.__dict__)
+      _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
       return result
     return term
 
@@ -197,5 +197,5 @@ def module_symbol(info, module):
   from ..interpreter.conversions import ToPython
   term = Term.from_symbol(info, module)
   result = ToPython(interp=term._interp)(term._node)
-  result.__dict__.update(term.__dict__)
+  _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
   return result

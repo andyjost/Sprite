@@ -6,6 +6,11 @@ from unittest import skipUnless
 from unittest.mock import patch
 
 
+def write_term(value, name, contents):
+  # This test builds an internal state the package never exposes.
+  object.__setattr__(value, name, contents)
+
+
 class TestStaleReads(cytest.TestCase):
   def test_slotted_dependencies(self):
     from curry.objects.terms import Term
@@ -20,22 +25,22 @@ class TestStaleReads(cytest.TestCase):
             p = curry.import_('Prelude')
             cls = type('Slotted', (Term,), {'__slots__': (field,)})
             value = cls(curry._interpreter_, p.id._form, p.id.symbol)
-            value._signature = 'Int'
+            write_term(value, '_signature', 'Int')
             if field == '_iterator_sessions':
               record = _IteratorSession(curry._interpreter_)
               record.validate(foreign)
-              value._iterator_sessions = (record,)
+              write_term(value, '_iterator_sessions', (record,))
             elif field == '_operator_modules':
-              value._operator_modules = (foreign,)
+              write_term(value, '_operator_modules', (foreign,))
             else:
-              value._text = 'x'
-              value._free_vars = {'x': foreign.id}
+              write_term(value, '_text', 'x')
+              write_term(value, '_free_vars', {'x': foreign.id})
             root = p.id(value) if nested else value
             if nested:
               # Isolate the child's fields from construction's dependency copy.
-              root._operator_modules = ()
-              root._iterator_sessions = ()
-              root._held_vars = ()
+              write_term(root, '_operator_modules', ())
+              write_term(root, '_iterator_sessions', ())
+              write_term(root, '_held_vars', ())
             curry.typeof(root)
             peer.reset()
             with self.assertRaises(curry.StaleError):
@@ -52,12 +57,12 @@ class TestStaleReads(cytest.TestCase):
     self.assertEqual(curry.show([b, b]), '[{x=id 1},{x=id 1}]')
     # Variables and iterators have their own display; typed forms expose sharing.
     v = Var(curry._interpreter_, 'v')
-    v._form = [t, t]
+    write_term(v, '_form', [t, t])
     self.assertEqual(curry.show([v, v]), '[v,v]')
     value = Term(curry._interpreter_, iter([t, t]))
     self.assertEqual(curry.show([value, value]), '[<iterator>,<iterator>]')
     value = p.id(0)
-    value._operator_modules = (p, p)
+    write_term(value, '_operator_modules', (p, p))
     self.assertEqual(curry.show(value), 'id 0')
     self.assertEqual(curry.show([typed(t, 'Int'), typed(t, 'Int')]),
                      'let x1 = id 1 in [x1,x1]')
@@ -218,7 +223,7 @@ class TestStaleReads(cytest.TestCase):
         with self.assertRaises(curry.StaleError):
           read(value)
 
-  def test_term_public_symbol_assignment_is_ignored(self):
+  def test_term_public_symbol_assignment_is_refused(self):
     def outcome(read, value):
       result = read(value)
       if isinstance(result, curry.Results):
@@ -239,7 +244,8 @@ class TestStaleReads(cytest.TestCase):
       child = curry.term(1) if kind == 'literal' else p.id(1)
       value = p.id(child) if kind == 'nested' else child
       before = [outcome(read, value) for read in reads]
-      child.symbol = replacement
+      with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+        child.symbol = replacement
       other.reset()
       for read, expected in zip(reads, before):
         with self.subTest(kind=kind, read=read.__name__):
@@ -255,7 +261,7 @@ class TestStaleReads(cytest.TestCase):
       value = p.id(child) if kind == 'nested' else child
       curry.show(value)
       curry.typeof(value)
-      setattr(child, '.symbol', replacement)
+      write_term(child, '.symbol', replacement)
       other.reset()
       for read in (curry.eval, curry.show, curry.typeof, str):
         with self.subTest(kind=kind, read=read.__name__):
