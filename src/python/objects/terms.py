@@ -243,6 +243,19 @@ class Term:
     raise AttributeError('a Curry term is immutable')
 
   def __setstate__(self, state):
+    # Restoration is only for an empty allocation. Inspect actual slots across
+    # the MRO, including hidden or name-mangled slots, without invoking getters.
+    # Once state is present, the assignment/deletion guard keeps it present.
+    if object.__getattribute__(self, '__dict__'):
+      raise AttributeError('a Curry term is immutable')
+    for cls in type(self).__mro__:
+      for slot in vars(cls).values():
+        if isinstance(slot, types.MemberDescriptorType):
+          try:
+            slot.__get__(self, type(self))
+          except AttributeError:
+            continue
+          raise AttributeError('a Curry term is immutable')
     # Python's copy/pickle protocol restores dictionaries and slots separately.
     # Slot restoration must use the same private writer as construction.
     dictionary, slots = state if isinstance(state, tuple) else (state, {})

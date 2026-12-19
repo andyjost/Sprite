@@ -17,6 +17,37 @@ class WithDictionary(Term):
 
 
 class TestImmutableTerms(cytest.TestCase):
+  def test_restore_existing_term(self):
+    replacement = curry.term(9).__dict__
+    for cls in (Term, Slotted, WithDictionary):
+      for state in (replacement, (replacement, {'_operator_modules': ()}),
+                    (None, {'_node': replacement['_node']})):
+        with self.subTest(cls=cls.__name__, state=type(state).__name__):
+          value = cls(curry._interpreter_, 7)
+          before = value.__dict__.copy()
+          modules = value._operator_modules
+          with self.assertRaisesRegex(AttributeError,
+                                      '^a Curry term is immutable$'):
+            value.__setstate__(state)
+          self.assertEqual(value.__dict__, before)
+          self.assertIs(value._operator_modules, modules)
+          self.assertEqual(curry.eval(value).one(), 7)
+
+  def test_restore_only_once(self):
+    for cls, state in ((Term, {'payload': [1]}),
+                       (Slotted, (None, {'_operator_modules': ([3],)})),
+                       (WithDictionary, {'payload': [1]})):
+      with self.subTest(cls=cls.__name__):
+        value = object.__new__(cls)
+        value.__setstate__(state)
+        before = value.__dict__.copy()
+        with self.assertRaisesRegex(AttributeError,
+                                    '^a Curry term is immutable$'):
+          value.__setstate__({'payload': [9]})
+        self.assertEqual(value.__dict__, before)
+        if cls is Slotted:
+          self.assertEqual(value._operator_modules, ([3],))
+
   def test_copy_storage(self):
     for cls in (Term, Slotted, WithDictionary):
       value = cls(curry._interpreter_, 1)
