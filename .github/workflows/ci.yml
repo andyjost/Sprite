@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_push_checks:
-        description: Skip repeated push checks; use only when the push run of this commit has passed
+        description: Skip repeated push checks; use only on master or a wt/ branch, named in lower case, whose push run of this commit has passed
         type: boolean
         default: false
       functional:
