@@ -1702,11 +1702,11 @@
     },
     "unit_issue273.py": {
       "cxx": {
-        "duration_s": 8.5,
+        "duration_s": 14.5,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 244,
+        "peak_rss_mb": 250,
         "tests": 2
       }
     },

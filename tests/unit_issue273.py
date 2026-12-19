@@ -91,6 +91,51 @@ setCapture = x `seq` selectValue (evalS (set (const 1) $##< (const x :: Bool -> 
   where x free
 inside :: [Int]
 inside = x `seq` sortValues (set1 test x) where x free
+
+-- PartialS is also a function value under #273 reading A, including an
+-- assembled application with no missing arguments and exprS's stored goal.
+smallSet :: Int
+smallSet = let c = hidden 0 in
+  (pause 20 `seq` (const 1 $## (set id $> c))) ? (c `seq` failed)
+setDirect :: Int
+setDirect = x `seq` (const 1 $## (set id $> (x :: Bool))) where x free
+setMissing :: Int
+setMissing = x `seq` (const 1 $## (set const $> (x :: Bool))) where x free
+setHead :: Int
+setHead = x `seq` (const 1 $## set (const x :: Bool -> Bool)) where x free
+setCaptured :: Int
+setCaptured = x `seq` (const 1 $## (set id $< (True ? x))) where x free
+setExpression :: Int
+setExpression = x `seq` (const 1 $## exprS (x :: Bool)) where x free
+setFailure :: Int
+setFailure = const 1 $## (set id $> (failed :: Bool))
+expressionFailure :: Int
+expressionFailure = const 1 $## exprS (failed :: Bool)
+setNested :: Int
+setNested = x `seq` (const 1 $## Just (set id $> (x :: Bool))) where x free
+setDataWait :: Int
+setDataWait = x `seq`
+  (const 1 $## (Just (set id $> (x :: Bool)), y :: Bool)) where x,y free
+setPreserved :: Bool
+setPreserved = x `seq`
+  (let f = set id $> (x :: Bool)
+   in (const 1 $## f) `seq`
+        (if isVar x then (x =:= True) &> selectValue (evalS f) else False))
+  where x free
+setGroundAlias :: Int
+setGroundAlias = x `seq` (groundNormalForm (set id $> (x :: Bool)) `seq` 1)
+  where x free
+-- evalS produces Values data, not a PartialS leaf. Its free data still
+-- waits; its ground data and function-valued members finish normally.
+setValuesWait :: Int
+setValuesWait = x `seq` (const 1 $## evalS (set id $> (x :: Bool))) where x free
+setValuesReady :: Int
+setValuesReady = const 1 $## evalS (set id $> True)
+setValuesFunction :: Int
+setValuesFunction = x `seq`
+  (const 1 $## evalS (set id $> (const x :: Bool -> Bool))) where x free
+setValuesFailure :: Int
+setValuesFailure = const 1 $## evalS (set id $> (failed :: Bool))
 '''
 
 
@@ -120,6 +165,22 @@ EXPECTED = {
     'setApply': (['1'], 'end'),
     'setCapture': (['1'], 'end'),
     'inside': (['[1]'], 'end'),
+    'smallSet': (['1'], 'end'),
+    'setDirect': (['1'], 'end'),
+    'setMissing': (['1'], 'end'),
+    'setHead': (['1'], 'end'),
+    'setCaptured': (['1'], 'end'),
+    'setExpression': (['1'], 'end'),
+    'setFailure': (['1'], 'end'),
+    'expressionFailure': (['1'], 'end'),
+    'setNested': (['1'], 'end'),
+    'setDataWait': ([], 'suspend'),
+    'setPreserved': (['True'], 'end'),
+    'setGroundAlias': (['1'], 'end'),
+    'setValuesWait': ([], 'suspend'),
+    'setValuesReady': (['1'], 'end'),
+    'setValuesFunction': (['1'], 'end'),
+    'setValuesFailure': ([], 'end'),
 }
 
 
@@ -167,6 +228,35 @@ makeFunction n = if n == 0 then x `seq` const x else makeFunction (n-1)
   where x free
 internal :: Int
 internal = globalT "GroundFunctions.internal" (makeFunction 20) `seq` 1
+
+constructor :: Int
+constructor = x `seq`
+  (globalT "GroundFunctions.constructor" ((:) x :: [Bool] -> [Bool]) `seq` 1)
+  where x free
+partial :: Int
+partial = x `seq`
+  (globalT "GroundFunctions.partial" (set const $> (x :: Bool)) `seq` 1)
+  where x free
+assembled :: Int
+assembled = x `seq`
+  (globalT "GroundFunctions.assembled" (Just (set id $> (x :: Bool))) `seq` 1)
+  where x free
+expression :: Int
+expression = x `seq`
+  (globalT "GroundFunctions.expression" (exprS (x :: Bool)) `seq` 1)
+  where x free
+partialFailure :: Int
+partialFailure = globalT "GroundFunctions.partialFailure"
+  (set id $> (failed :: Bool)) `seq` 1
+expressionLazyFailure :: Int
+expressionLazyFailure = globalT "GroundFunctions.expressionLazyFailure"
+  (exprS (failed :: Bool)) `seq` 1
+-- PartialS is private to Control.SetFunctions; infer the helper's type.
+makePartial n = if n == 0 then x `seq` set (const x :: Bool -> Bool)
+                else makePartial (n-1)
+  where x free
+internalPartial :: Int
+internalPartial = globalT "GroundFunctions.internalPartial" (makePartial 20) `seq` 1
 '''
 
 
@@ -175,10 +265,13 @@ def check_globals(search, rotation, mode):
   from unit_cpm_primitives import NAMED_GLOBALS
   curry.reset(search=search, rotation=rotation, interpret=mode, jit='off',
               checker=True)
-  module = curry.compile(NAMED_GLOBALS + GLOBAL_SOURCE)
+  module = curry.compile(NAMED_GLOBALS.replace(
+      'module Data.Global where',
+      'module Data.Global where\nimport Control.SetFunctions') + GLOBAL_SOURCE)
   # #266 retains its separate closure check; #273's reading A applies to
   # ground normalization, not to the definition of shared global state.
-  for name in ('nested', 'operand'):
+  for name in ('nested', 'operand', 'constructor', 'partial', 'assembled',
+               'expression'):
     try:
       list(curry.eval(getattr(module, name)))
     except curry.EvaluationError as error:
@@ -188,14 +281,16 @@ def check_globals(search, rotation, mode):
       raise AssertionError('caller-dependent global initializer succeeded')
   # Structural inspection must neither demand stored failure nor unfold a
   # cycle; an internal free capture still waits without a caller error.
-  for name in ('lazyFailure', 'cycleValue'):
+  for name in ('lazyFailure', 'cycleValue', 'partialFailure',
+               'expressionLazyFailure'):
     assert list(curry.eval(getattr(module, name))) == [1], name
-  try:
-    list(curry.eval(module.internal))
-  except curry.SuspensionError:
-    pass
-  else:
-    raise AssertionError('internal free capture did not suspend')
+  for name in ('internal', 'internalPartial'):
+    try:
+      list(curry.eval(getattr(module, name)))
+    except curry.SuspensionError:
+      pass
+    else:
+      raise AssertionError('internal free capture did not suspend: ' + name)
 
 
 class TestGroundFunctions(cytest.TestCase):
@@ -212,13 +307,13 @@ class TestGroundFunctions(cytest.TestCase):
           self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
 
   def test_orders_budgets_and_jit(self):
-    # The two fair rotations reproduce the original shared-call race;
-    # depth-first search supplies its original successful ordering.
+    # Cover the shared-call races for both function representations across
+    # both search orders, all requested rotations, budgets and JIT settings.
     for budget in (0, 4, 100):
       for jit in ('off', 'default'):
-        for search, rotation in (('fair', 'steps:1'),
-                                 ('fair', 'steps:65536'),
-                                 ('dfs', 'steps:65536')):
+        for search, rotation in ((search, 'steps:%d' % steps)
+                                 for search in ('fair', 'dfs')
+                                 for steps in (1, 1000, 65536)):
           with self.subTest(budget=budget, jit=jit, search=search,
                             rotation=rotation):
             child = cytest.run_in_subprocess(

@@ -139,7 +139,9 @@ namespace curryrt { inline namespace
           continue;
         // A function value is finished as it stands (#273, reading A).
         // Its stored arguments impose no groundness demand, even in data.
-        if(cur->info->type == &PartApplic_Type)
+        // Match procN: PartApplic and PartialS (including exprS) are leaves.
+        // An evaluated set's Values constructor remains ordinary data.
+        if(is_partial(*cur->info))
           continue;
         if(inspect::isa_freevar(cur))
         {
