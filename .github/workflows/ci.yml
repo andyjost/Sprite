@@ -11,6 +11,10 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
     inputs:
+      skip_push_checks:
+        description: Skip repeated push checks; use only when the push run of this commit has passed
+        type: boolean
+        default: false
       functional:
         description: Run the functional suites as well
         type: boolean
@@ -145,6 +149,7 @@ jobs:
       - name: Extract the test products of the overlay archive
         run: make overlay
       - name: Unit tests
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_push_checks && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/wt/'))) }}
         run: .github/scripts/run-tests.sh ${{ matrix.backend }} 'unit_*.py' ${{ matrix.shard }}
       - name: Functional tests
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.functional)
@@ -223,7 +228,7 @@ jobs:
       - name: Extract the test products of the overlay archive
         run: make overlay
       - name: Unit shard
-        if: matrix.suite == 'unit'
+        if: matrix.suite == 'unit' && !(github.event_name == 'workflow_dispatch' && inputs.skip_push_checks && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/wt/')))
         run: .github/scripts/run-tests.sh cxx 'unit_*.py' ${{ matrix.shard }}
       - name: Functional shard
         if: matrix.suite == 'func' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.functional))
@@ -853,6 +858,7 @@ jobs:
 
   docs:
     name: docs
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_push_checks && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/wt/'))) || inputs.cpm_outage }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

@@ -1441,3 +1441,8 @@ import and reason at INFO. A refusal of the module's own name uses the current
 image under interpret:new, with one notice per session; explicit and
 interpret:off loads raise LoadError. interpret:all opens no AOT object, but an
 enabled C++ JIT can subsequently compile and map a job.
+
+A CI dispatch with skip_push_checks:true skips repeated unit steps and the docs
+job (unless cpm_outage:true); use only when the push run of this commit has
+passed. Landing must require both the push and complementary dispatch for the
+same SHA to finish successfully; the workflow does not verify that prerequisite.
