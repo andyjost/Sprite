@@ -10,12 +10,13 @@ curry.interpreter.optimize.inline_calls):
     budget counts the nodes the body builds: calls, partial applications,
     constructors, choices, and literals; a variable is a reference and
     counts nothing.  A body may bind local variables (a ``let`` or ``where``
-    that is not recursive) and declare free variables.
+    that is not recursive). A body declaring free variables stays a call.
 
   * A call ``g (K a b)`` of a non-recursive function whose body is one case
     on that parameter, with a branch for ``K``, is replaced by the body of
-    the branch (CaseBody).  The fields of the constructor take the places of
-    the pattern variables.
+    the branch (CaseBody), unless the body or selected branch declares free
+    variables. The fields of the constructor take the places of the pattern
+    variables.
 
   * A class default applied to a closed instance dictionary is expanded
     up to CASE_LIMIT, independently of the small-expression budget.  A
@@ -36,9 +37,9 @@ with ``g x = (x, x)`` yields ``(0, 0)`` and ``(1, 1)``, never ``(0, 1)``.  When
 a body binds two variables to one parameter or to one field, their uses count
 together, since both name one argument.  A variable, a literal, and a static
 string, and a closed instance thunk, are written at every use.  A free
-variable of the body becomes a fresh free variable of the caller's block: one
-per inlined call, as one per call before.  A choice in the body is one choice
-per call site, as one call per site.
+variable declaration stays in its original function: moving it into the
+caller can cross a runtime capsule boundary (#275). A choice in the body
+is one choice per call site, as one call per site.
 
 The body that a call is replaced by is the body as the front end wrote it
 (after the saturation of apply chains), not the body after this pass
@@ -79,6 +80,7 @@ from .aliases import lookup_function, lookup_module, resolve_alias
 from .partials import APPLY, is_apply, saturate
 from ...utility.trampoline import trampoline
 import copy
+from collections import Counter
 
 __all__ = [
     'CASE_LIMIT', 'INLINE_KEY', 'MAX_DEPTH', 'RECORD_LIMIT', 'Branch'
@@ -360,6 +362,41 @@ def inline_shape(ifun):
   ifun._inline_shape = shape
   return shape
 
+def _allocation_sites(block):
+  '''Allocation nodes built by each block, keeping the nodes alive.
+
+  Identity, not just a total, matters: dropping an old declaration cannot
+  pay for one copied from a callee. The caller retains its declarations;
+  bind_frees creates new ones for substituted bodies and branches. Count
+  occurrences as well, since duplicating a declaration allocates again.
+  No annotations enter the ICurry or its serialized optimization metadata.
+  '''
+  sites = {}
+  pending = [block]
+  while pending:
+    block = pending.pop()
+    nodes = [d for d in block.vardecls if isinstance(d, types.IFreeDecl)]
+    if isinstance(block.stmt, types.ICase):
+      pending.extend(b.block for b in block.stmt.branches)
+    sites[id(block)] = nodes
+  return sites
+
+def _allocations_preserved(before, after):
+  '''Compare corresponding blocks and, for changed case trees, the whole.
+
+  The inliner currently preserves block identity. The whole-body check
+  also covers any blocks introduced by a rewrite, and bounds duplication
+  across blocks. Keeping the original nodes alive prevents id reuse.
+  A harmless copy can fail this conservative check; a new allocation
+  cannot borrow the identity of an allocation removed from the caller.
+  '''
+  def counts(groups):
+    return Counter(id(node) for nodes in groups for node in nodes)
+  if counts(after.values()) - counts(before.values()):
+    return False
+  return all(not (counts([nodes]) - counts([before[key]]))
+             for key, nodes in after.items() if key in before)
+
 def recursive_functions(imodule):
   '''
   The full names of the functions of ``imodule`` that lie on a cycle of its
@@ -567,6 +604,7 @@ class Inliner(object):
     self.depth = depth
     self.symbols = set()
     self.count = 0
+    self.fallbacks = 0
     self.nextvid = 0
     self.specialize = specialize
     self.constants = {}
@@ -576,7 +614,8 @@ class Inliner(object):
     '''
     Rewrites the body of ``ifun``.  Returns the number of calls and applies
     replaced.  The shape of the function is taken first, so that a caller
-    reached later sees the body as it was.
+    reached later sees the body as it was. A rewrite that introduces or
+    moves a free declaration is rolled back, retaining the original body.
     '''
     inline_shape(ifun)
     block = getattr(ifun.body, 'block', None)
@@ -586,9 +625,21 @@ class Inliner(object):
       # The patch of a recursive let names a path of a built node.
       return 0
     self.count = 0
+    before = _allocation_sites(block)
+    original = copy.deepcopy(block)
+    symbols = self.symbols.copy()
     self.nextvid = _max_vid(block) + 1
     self.dictionary_context = int(ifun.metadata.get('all.dictionary_specialization', False))
     self.block(block)
+    if not _allocations_preserved(before, _allocation_sites(block)):
+      # Moving a declaration from a callee can cross a capsule boundary.
+      # Check the complete rewrite, including newly saturated applications.
+      # The inliner never moves an existing declaration into a replacement
+      # block. A pass that did would need this guard extended.
+      ifun.body.block = original
+      self.symbols = symbols
+      self.count = 0
+      self.fallbacks += 1
     return self.count
 
   def fresh(self):
@@ -685,6 +736,9 @@ class Inliner(object):
     if shape is None:
       return None
     if isinstance(shape, ExpressionBody):
+      # Refuse only this substitution; other calls in the caller can inline.
+      if shape.frees:
+        return None
       known_default = ifun.name.startswith('_def#') and any(
           constant_dictionary(arg) for arg in expr.exprs)
       if shape.size > self.budget and not (known_default and shape.size <= CASE_LIMIT):
@@ -705,6 +759,8 @@ class Inliner(object):
         return None
       branch = shape.branches.get(arg.symbolname)
       if branch is None or len(arg.exprs) != branch.arity:
+        return None
+      if shape.frees or branch.frees:
         return None
       if branch.size > CASE_LIMIT:
         return None

@@ -78,15 +78,12 @@ namespace
           // caller. Record them as escapes, without evaluating any thunk:
           // variables created while evaluating that thunk belong to the
           // capsule. Choices use SF.1 and decision ownership instead.
-          InfoTable const * unknown = Module::find_symbol(
-              rts->istate.modules, "Prelude", "unknown");
           auto nodes = visit_unique(root[1].target);
           while(Node * node = nodes.next())
           {
-            // Python free markers are shared calls of unknown. Realize
-            // only this variable allocator, not an arbitrary application,
-            // so the caller's variable joins the escape set as well.
-            if(node->info == unknown)
+            // Only Python's private marker denotes a caller variable.
+            // Ordinary Curry calls, including unknown, run in the capsule.
+            if(node->info == &PythonFree_Info)
             {
               Node * variable = rts->freshvar();
               node->forward_to(variable);

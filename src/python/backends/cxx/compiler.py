@@ -84,7 +84,8 @@ __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 # Format 32: monadic flags exclude effects hidden by unsafePerformIO (#241).
 # Format 33: named diagnostics for externals refused by design.
 # Format 34: refusal diagnostics link to the compatibility page.
-FORMAT_VERSION = 34
+# Format 35: keep free declarations in their original functions (#275).
+FORMAT_VERSION = 35
 
 # The runtime headers every generated file includes, as vEmitHeader writes
 # them: one directive per name.  The toolchain digests the include closure

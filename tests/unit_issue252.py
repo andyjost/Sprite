@@ -73,7 +73,7 @@ def check_wait(goal, types=('Bool',), siblings=('2', '1'),
   module = curry.compile(SOURCE)
   variables = [curry.term(curry.free('v%d' % i, type=t))._node
                for i, t in enumerate(types)]
-  # A Python free marker starts as Prelude.unknown applied to a dictionary.
+  # A Python free marker starts with a private runtime allocator descriptor.
   # Materialize every marker, including unused parameters, before reading
   # IDs or injecting bindings. Captures keep unevaluated applications lazy.
   for variable in variables:

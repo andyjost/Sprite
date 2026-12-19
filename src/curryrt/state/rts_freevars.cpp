@@ -268,7 +268,7 @@ namespace curryrt
   // Registers every free variable reachable from ``root`` in the variable
   // table.  A goal built outside this evaluation can hold variables that no
   // table of this state knows: a curry.free marker shared with an earlier
-  // goal, whose node the step of Prelude.unknown forwarded to a free
+  // goal, whose private allocator step forwarded its node to a free
   // variable; the result of the single step of a compiled expression; a raw
   // Free node of curry.raw_expr; a value of an earlier evaluation.  The item
   // of a generator node is built during the evaluation, so its step walks

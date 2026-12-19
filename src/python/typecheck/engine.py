@@ -1215,7 +1215,7 @@ def materialize(problem):
   Builds the node of a solved problem through ``raw_expr``: the
   dictionaries first in scheme order, ``apply`` chains for the arguments
   past the arity, a partial application for fewer, a newtype constructor as
-  its argument and a bare one as ``Prelude.id``, one ``unknown`` node per
+  its argument and a bare one as ``Prelude.id``, one private allocator node per
   free marker with the ``Data`` dictionary of its type, literals at their
   resolved types.  The typed builder of ``expressions.expr`` is the production
   counterpart; this one serves the tests of the engine.
@@ -1291,7 +1291,8 @@ def materialize(problem):
       key = spec.type.find() if isinstance(spec.type, Var) else spec
       node = shared.get(key)
       if node is None:
-        node = shared[key] = raw(sym('Prelude.unknown'), dict_node(spec.dict))
+        node = shared[key] = interp.backend.make_node(
+            interp.backend.fundamental_symbols.PythonFree, dict_node(spec.dict))
         if hasattr(marker, '_share'):
           marker._share(interp, node)
       return node
