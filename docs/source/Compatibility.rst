@@ -101,6 +101,14 @@ What runs with a different result
 These programs are valid input to both systems, but Sprite and PAKCS
 3.10.0 produce different output when they run.
 
+Ground normalization of function values
+---------------------------------------
+
+Sprite's ``$##`` and ``groundNormalForm`` accept function values without
+inspecting their stored arguments, including functions nested in data, so
+``const 1 $## (const x :: Bool -> Bool)`` with free ``x`` returns ``1``
+and finishes where PAKCS 3.10.0 suspends (#273).
+
 Fair search and depth-first search
 ----------------------------------
 
