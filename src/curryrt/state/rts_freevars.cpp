@@ -142,13 +142,28 @@ namespace curryrt
     , Variable const * inductive = nullptr
     )
   {
-    // A first read may copy a cycle, but cannot repeat binding substitution
-    // forever without reading a variable again.  Avoid scanning every suffix
-    // of an acyclic chain.  Forks inherit the read IDs because even a decided
-    // choice can replace its configuration.  Historical IDs only request a
-    // check: all bindings, guards and decisions below are read afresh.
-    if(C->binding_reads.insert(gid).second)
+    // No transparent cycle starts at a constructor, function or failure.
+    // Avoid both bookkeeping and a walk for these common binding reads.
+    switch(binding->info->tag)
+    {
+      case T_FREE: case T_FWD: case T_SETGRD: case T_CHOICE:
+        break;
+      default:
+        return false;
+    }
+    // In a fixed local store, more reads than binding entries must repeat
+    // an entry. Count the queue's absorbed bindings too. Check periodically,
+    // not on every later read, so an acyclic chain costs no suffix walks.
+    // A transparent cycle installs no new bindings: its reads must reach
+    // this threshold, including across decided-choice forks. Saturation
+    // forces a check even for a store larger than this small counter.
+    size_t const bound = C->bindings->size() + rts->Q()->absorbed.size();
+    if(C->binding_reads < UINT32_MAX && C->binding_reads < bound)
+    {
+      ++C->binding_reads;
       return false;
+    }
+    C->binding_reads = 0;
     Variable position;
     if(inductive)
       position = *inductive;

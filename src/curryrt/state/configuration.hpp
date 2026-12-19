@@ -116,10 +116,10 @@ namespace curryrt
     // way to the root; the record is made once.  A clone starts with its
     // own flag.
     bool              failure_recorded = false;
-    // IDs of bindings demanded along this alternative, including its parent.
-    // This is only a trigger for a fresh cycle check, never a cached answer.
-    // It owns no graph pointers and gives the collector no additional roots.
-    std::unordered_set<xid_type> binding_reads;
+    // Transparent binding reads since the last cycle check. Clones inherit
+    // the count because even a decided choice replaces its configuration.
+    // This only schedules a fresh walk; it retains no IDs or graph pointers.
+    uint32_t          binding_reads = 0;
     // The number of rewrite steps taken for this configuration.  Steps of a
     // nested set-function evaluation count as well.  See
     // RuntimeState::count_step.
