@@ -206,7 +206,7 @@ class free(object):
   Used with :func:`expr` to place a free variable into a Curry expression.
 
   Through ``expr``, one marker is one variable.  The builder makes one node
-  for the marker, a call of ``Prelude.unknown`` applied to the ``Data``
+  for the marker, a private allocator applied to the ``Data``
   dictionary of its type, and reuses it for every occurrence of the marker,
   in that expression and in later ones.  The first rewrite step on the node
   creates the variable with a fresh id and forwards the node to it.  The
@@ -214,7 +214,7 @@ class free(object):
   state, and the marker becomes a new variable there.  ``exprtype`` fixes
   the type of the variable, in Curry syntax; without it the type comes from
   the context, and a variable whose type stays polymorphic gets the
-  dictionary of ``Bool``, which ``unknown`` never reads.  Through
+  dictionary of ``Bool``, which the allocator never reads.  Through
   ``raw_expr``, every occurrence is a separate ``Free`` node with the id
   ``vid``, 0 by default; that form serves the tests of the runtime.
   '''
@@ -341,7 +341,7 @@ def expr(interp, *args, **kwds):
   Several special symbols are provided.  See :class:`anchor`, :class:`choice`,
   :class:`cons`, :data:`fail`, :class:`free`, :data:`nil`, :class:`ref`,
   :class:`typed`, and :class:`unboxed`.  A :class:`free` marker becomes a
-  call of ``Prelude.unknown``, one node per marker, and a :class:`choice`
+  private allocator, one node per marker, and a :class:`choice`
   marker a call of ``Prelude.?``, so the runtime assigns the ids.
   ``raw_expr`` builds the raw ``Free`` and ``Choice`` nodes instead.  An
   :class:`unboxed` marker stands only as the payload of a primitive,
@@ -392,7 +392,7 @@ def raw_expr(interp, *args, **kwds):
 def untyped_expr(interp, *args, **kwds):
   '''
   The untyped builder with the markers of :func:`expr`: a :class:`free`
-  marker is its shared ``unknown`` node and a :class:`choice` marker a call
+  marker is its shared allocator node and a :class:`choice` marker a call
   of ``Prelude.?``.  The runtime calls it explicitly.
   The interpreter uses it for the expressions it builds around compiled
   code, whose types the front end checked.
@@ -493,7 +493,7 @@ def _anchor_node(key, brokenrefs, anchors):
     node.forward_to(node)
   return node
 
-# The dictionary argument of Prelude.unknown.  The body of unknown declares a
+# The placeholder dictionary of the private allocator. Its step creates a
 # free variable and returns it; it never reads the dictionary.  The untyped
 # builder does not know the type of a marker, so the dictionary of Bool
 # stands in.
@@ -505,7 +505,7 @@ class ExpressionBuilder(object):
   Implementation of ``raw_expr`` and ``untyped_expr``.  With ``raw`` set, a free marker becomes a raw
   ``Free`` node and a choice marker a raw ``Choice`` node, as the tests of
   the runtime expect.  Otherwise the markers become calls of
-  ``Prelude.unknown`` and ``Prelude.?``, so that the runtime assigns the
+  the private allocator and ``Prelude.?``, so that the runtime assigns the
   ids (see :class:`free` and :class:`choice`).  A :class:`typed` marker
   builds its value; the annotation is ignored.
   '''
@@ -535,8 +535,8 @@ class ExpressionBuilder(object):
     if isinstance(arg, Reference):
       return self(ref(arg.name), *args, **kwds)
     if isinstance(arg, Term):
-      if args and arg.symbol is not None:
-        return self(arg.symbol._info, *arg._args, *args, **kwds)
+      if args and getattr(arg, '.symbol') is not None:
+        return self(getattr(arg, '.symbol')._info, *arg._args, *args, **kwds)
       return self(arg._node, **kwds)
     if hasattr(arg, 'rvalue'): # handle Variable
       return self(arg.rvalue, *args, **kwds)
@@ -562,10 +562,10 @@ class ExpressionBuilder(object):
     from .objects.classes import constructor_term
     if lst:
       lst = [constructor_term(lst[0]), *lst[1:]]
-    if lst and isinstance(lst[0], Term) and lst[0].symbol is not None:
+    if lst and isinstance(lst[0], Term) and getattr(lst[0], '.symbol') is not None:
       from .objects.terms import check_term
       check_term(lst[0])
-      return self(lst[0].symbol._info, *lst[0]._args, *lst[1:])
+      return self(getattr(lst[0], '.symbol')._info, *lst[0]._args, *lst[1:])
     if len(lst) and isinstance(lst[0], (objects.CurryNodeInfo, backends.InfoTable)):
       return self(*lst)
     else:
@@ -813,10 +813,10 @@ class ExpressionBuilder(object):
   @native_metadata
   def unknown(self, marker):
     '''
-    The shared node of a free marker: a call of ``Prelude.unknown`` applied
+    The shared node of a free marker: a private allocator applied
     to a ``Data`` dictionary, made at the first occurrence of the marker
     under this interpreter and reused at every later one.  The rewrite step
-    of ``unknown`` creates the variable with a fresh id, registers it with
+    of the allocator creates the variable with a fresh id, registers it with
     the evaluation, and forwards this node to it.  So one marker is one
     variable, on the runtime, and a later goal that holds the marker
     holds the variable (see RuntimeState.set_goal).
@@ -826,7 +826,7 @@ class ExpressionBuilder(object):
       dictionary = self.interp._symbol(UNKNOWN_DICTIONARY)
       partial_info = self.fsyms.PartApplic if dictionary.info.arity else None
       node = self._mknode(
-          _raw_symbol(self.prelude, 'unknown')
+          self.fsyms.PythonFree
         , self._mknode(dictionary, partial_info=partial_info)
         )
       marker._share(self.interp, node)

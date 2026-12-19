@@ -30,6 +30,24 @@ class CompileError(CurryError):
         self.add_note(note)
 
 
+def _has_spaced_positioned_path(text):
+  from .cache import _positioned_segments
+  # Only a literal space can select the special shortening below. Use the
+  # replay's delimiters, including its drive-colon rule, without probing.
+  return any(' ' in text[begin:end]
+      for begin, end, starts in _positioned_segments(text))
+
+
+def _note_positioned_paths(text):
+  from .cache import positioned_paths
+  offset = 0
+  for line in text.split('\n'):
+    if _has_spaced_positioned_path(line):
+      for start, end in positioned_paths(line):
+        yield offset + start, offset + end
+    offset += len(line) + 1
+
+
 def _diagnostic_blocks(report):
   import re
   import ntpath
@@ -49,7 +67,18 @@ def _diagnostic_blocks(report):
   prefixes = '|'.join(re.escape(path) for path in sorted(directories, key=len, reverse=True) if path)
   paths = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\][^\s'\"<>:;,()]+")
   def message_text(text):
-    return paths.sub(lambda match: ntpath.basename(match[0]), text)
+    prefix = re.compile(r"(?<![\w:/\\])(?:" + prefixes + r")[/\\]")
+    parts = []
+    previous = 0
+    for start, end in _note_positioned_paths(text):
+      # A selected path containing a space names an existing file. Missing
+      # files and exhausted probe budgets select a whitespace-free suffix.
+      if ' ' in text[start:end] and prefix.match(text, start):
+        parts.extend((paths.sub(lambda match: ntpath.basename(match[0]),
+            text[previous:start]), ntpath.basename(text[start:end])))
+        previous = end
+    parts.append(paths.sub(lambda match: ntpath.basename(match[0]), text[previous:]))
+    return ''.join(parts)
   for index, match in enumerate(matches):
     if 'Error:' not in match[4]:
       continue

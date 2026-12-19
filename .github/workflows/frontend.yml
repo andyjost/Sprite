@@ -332,8 +332,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      # GMP for the front end; GNU coreutils and GNU make for the stage of
-      # Sprite, as the macOS job of ci.yml installs them.
+      # GMP serves the front end; GNU make serves the stage of Sprite.
+      # arm64 gets coreutils from Homebrew; Intel builds and caches the pinned
+      # source because Homebrew has no Intel bottle (#445).
       - name: Runner and system dependencies
         run: |
           set -euxo pipefail
@@ -343,8 +344,12 @@ jobs:
           sw_vers
           xcode-select -p
           python --version
-          bash frontend/retry.sh brew install gmp coreutils make
-          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          if [ "${{ matrix.runner }}" = macos-15-intel ]; then
+            HOMEBREW_NO_INSTALL_UPGRADE=1 bash frontend/retry.sh brew install gmp make
+          else
+            bash frontend/retry.sh brew install gmp coreutils make
+            echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+          fi
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
           brew --prefix gmp
           ls -l "$(brew --prefix gmp)/lib"
@@ -352,6 +357,27 @@ jobs:
           python -m pip list
           cc --version
           ld -v
+      - name: Restore GNU coreutils
+        if: matrix.runner == 'macos-15-intel'
+        id: coreutils
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/sprite-coreutils
+          key: coreutils-macos-x86_64-${{ hashFiles('.github/scripts/install-coreutils-macos.sh') }}
+      - name: Build GNU coreutils
+        if: matrix.runner == 'macos-15-intel' && steps.coreutils.outputs.cache-hit != 'true'
+        run: .github/scripts/install-coreutils-macos.sh "$HOME/sprite-coreutils"
+      - name: Save GNU coreutils
+        if: matrix.runner == 'macos-15-intel' && steps.coreutils.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/sprite-coreutils
+          key: coreutils-macos-x86_64-${{ hashFiles('.github/scripts/install-coreutils-macos.sh') }}
+      - name: Use GNU coreutils
+        if: matrix.runner == 'macos-15-intel'
+        run: |
+          "$HOME/sprite-coreutils/bin/timeout" --version | head -n 1
+          echo "$HOME/sprite-coreutils/bin" >> "$GITHUB_PATH"
       - name: Fetch and inspect source, separately from compilation
         id: fetch
         env:

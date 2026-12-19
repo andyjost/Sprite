@@ -471,7 +471,7 @@ def input_record(interp, source):
     recorded = None
   # Cache admission checks this against the destination. Ordinary products
   # may keep another location, as private snapshots and saved modules do.
-  return dict(source=recorded,
+  return dict(source=recorded, compiler=compiler.FORMAT_VERSION,
       filename=compiler._source_file_name(source) if source is not None else None,
       registry=registered_names(source),
       wrappers=primitive_wrapper_names(source, interp, generation),
@@ -481,9 +481,19 @@ def source_record(filename):
   _findcurry.verify_loaded_product(filename)
   try:
     with open(filename, encoding='utf-8') as stream:
-      for line in itertools.islice(stream, 16):
+      lines = list(itertools.islice(stream, 16))
+      for line in lines:
         if line.startswith('// INPUT: '):
-          return json.loads(line[len('// INPUT: '):])
+          record = json.loads(line[len('// INPUT: '):])
+          # Older generated C++ records its generation in FORMAT alone.
+          # Carry that proof into the object stamp from the same input bytes.
+          if isinstance(record, dict) and 'compiler' not in record:
+            for header in lines:
+              match = FORMAT_PAT.match(header)
+              if match:
+                record['compiler'] = int(match.group(1))
+                break
+          return record
   except (OSError, ValueError):
     pass
   return None
@@ -511,7 +521,10 @@ def source_is_stale(file_in, currypath=None, interp=None):
   provenance, including a file written before that provenance was recorded.
   '''
   _findcurry.verify_loaded_product(file_in, interp)
-  return not input_current(source_record(file_in), file_in, interp) or \
+  # The input receipt is copied into the object stamp when compiling.
+  record = source_record(file_in)
+  return not isinstance(record, dict) or record.get('compiler') != compiler.FORMAT_VERSION or \
+      not input_current(record, file_in, interp) or \
       format_version(file_in) != compiler.FORMAT_VERSION or not \
       _interfaces.objects_current(source_interfaces(file_in),
           _interfaces.search_path(file_in, currypath))
@@ -914,9 +927,17 @@ class Cpp2So(object):
   STAMP_SUFFIX = '.abi'
   manages_product_lock = True
 
-  def __init__(self, interp, *, build=None):
+  def __init__(self, interp, *, build=None, first_use=None):
     self.interp = interp
     self.build = build
+    self.first_use = first_use
+
+  def verify_first_use(self):
+    """Reject outside writes before replacing this pending module's products."""
+    if self.first_use is not None:
+      for path, digest in self.first_use.digests.items():
+        if digest is not None:
+          _findcurry.verify_product(self.first_use, path)
 
   def __repr__(self):
     return 'cpp2so'
@@ -1032,6 +1053,11 @@ class Cpp2So(object):
     _findcurry.verify_loaded_product(self.stampfile(sofile), self.interp)
     accepted = self.accepted_digests()
     digest, path, recorded, record = self._read_stamp_records(sofile)
+    # Generation is independent of the header digest and source freshness.
+    # In particular, a tidy runtime-only installation has neither headers
+    # nor generated C++ from which to recover the emitter's generation.
+    if not isinstance(record, dict) or record.get('compiler') != compiler.FORMAT_VERSION:
+      return False
     if check_source and not input_current(record, sofile, self.interp, registry):
       return False
     if (accepted and digest not in accepted) or path is None:
@@ -1188,6 +1214,10 @@ class Cpp2So(object):
     record['input'] = source_record(cppfile) if input_receipt is None else input_receipt
     cache.write_file(stamp, '%s\n%s\n%s\n' % (
         digest, installation_path(), json.dumps(record, sort_keys=True)))
+    if self.first_use is not None:
+      # Take the receipt while our publication is still protected, before
+      # store/restore reads the new stamp through loaded-product checks.
+      self.first_use.acquire_object(sofile)
 
   @classmethod
   def remove_stamp(cls, sofile):
@@ -1578,6 +1608,7 @@ class Cpp2So(object):
         # the plan calls this step when the chain of the module was made
         # again from its source, and the time of a product does not prove
         # its text (issue #138; unit_issue138.py under interpret:off).
+        self.verify_first_use()
         another_won = before != self.product_snapshot(file_out)
         if another_won and os.path.isfile(file_out) \
             and self.stamp_is_current(file_out, registry=registry):
@@ -1769,8 +1800,25 @@ class Cpp2So(object):
         _productlock.log(logger, logging.INFO, 'module %s: product cache miss', _filenames.logging_module_name(file_in))
       return None
     with _makecurry.compile_clock, _productlock.locked(file_in):
+      self.verify_first_use()
+      imports = input_receipt = None
       try:
-        placed = _productcache.restore(digest, key, directory, names)
+        if self.first_use is None:
+          placed = _productcache.restore(digest, key, directory, names)
+        else:
+          # The destination was checked above. Validate replacement bytes
+          # against the cache manifest, not the destination's stale receipt.
+          with tempfile.TemporaryDirectory(prefix='.restore-', dir=directory) as staging:
+            placed = _productcache.restore(digest, key, staging, names)
+            if placed is not None:
+              # Read validated replacement provenance before publication;
+              # the destination still has the loaded generation's receipt.
+              imports = source_interfaces(placed[names[0]])
+              input_receipt = source_record(placed[names[0]])
+              self.remove_stamp(sofile)
+              for name in names:
+                _productcache._place(placed[name], os.path.join(directory, name),
+                    link=name.endswith(_productcache.LINK_SUFFIXES), publish=True)
       except OSError as exc:
         _productlock.log(logger, logging.WARNING,
             'cannot restore %r from the product cache (%s); it is compiled'
@@ -1779,7 +1827,7 @@ class Cpp2So(object):
         return None
       if placed is None:
         return None
-      self.write_stamp(sofile)
+      self.write_stamp(sofile, imports=imports, input_receipt=input_receipt)
     _productlock.log(logger, logging.INFO, 'Restored %r from the product cache', sofile)
     if logger.isEnabledFor(logging.INFO):
       _productlock.log(logger, logging.INFO, 'module %s: product cache hit (%s)',

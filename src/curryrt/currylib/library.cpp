@@ -648,7 +648,10 @@ namespace
         "curryCompilerMinorVersion", "curryCompilerRevisionVersion",
         "curryRuntime", "curryRuntimeMajorVersion", "curryRuntimeMinorVersion",
         "baseVersion", "installDir"})
+    {
       primitive("Curry.Compiler.Distribution", name, 0, distribution, false);
+      primitive("Language.Curry.Distribution", name, 0, distribution, false);
+    }
     primitive("System.CPUTime", "getCPUTime", 0, cpu_time);
     primitive("System.CPUTime", "getElapsedTime", 0, elapsed_time);
     primitive("Debug.Profile", "getProcessInfos", 0, process_infos);

@@ -35,7 +35,7 @@ def _walk(root):
         continue
       seen.add(id(value))
       if hasattr(value, '_text'):
-        stack.extend(reversed(list(value.free_vars.values())))
+        stack.extend(reversed(list(value._free_vars.values())))
       else:
         stack.append(value._form)
     elif isinstance(value, LetForm):
@@ -53,8 +53,8 @@ def _is_reducible(value):
     return False
   if hasattr(value, '_text'):
     return True
-  if value.symbol is not None:
-    return value.symbol.kind == 'function'
+  if getattr(value, '.symbol') is not None:
+    return getattr(value, '.symbol').kind == 'function'
   form = value._form
   # Applications of function results have an apply head and no symbol.
   return (isinstance(form, list) and not isinstance(form, ValueList)
@@ -191,7 +191,7 @@ def _format(value):
   if isinstance(value, Term):
     if hasattr(value, '_text'):
       return value._text, APP
-    if isinstance(value, Data) and value.symbol.name == ':':
+    if isinstance(value, Data) and getattr(value, '.symbol').name == ':':
       # A converted open list uses PAKCS's value syntax. Cons is built in;
       # its fixity need not be declared in the Prelude interface.
       fixity = 'infixr', 5
@@ -240,28 +240,40 @@ def show(term, context=None):
     lets, defining = ctx.lets, ctx.defining
     ctx.lets, ctx.defining = {}, set()
   token = _CONTEXT.set(ctx)
+  restored = False
   try:
-    shared = _shared_reducible(term)
-    if shared:
-      used, i = _used_names(term), 1
-      for value in shared:
-        while 'x%d' % i in used:
+    try:
+      shared = _shared_reducible(term)
+      if shared:
+        used, i = _used_names(term), 1
+        for value in shared:
+          while 'x%d' % i in used:
+            i += 1
+          ctx.lets[id(value)] = 'x%d' % i
           i += 1
-        ctx.lets[id(value)] = 'x%d' % i
-        i += 1
-    text, kind = format_(term)
-    if shared:
-      declarations = []
-      for value in shared:
-        ctx.defining.add(id(value))
-        declarations.append('%s = %s' % (ctx.lets[id(value)], format_(value)[0]))
-        ctx.defining.remove(id(value))
-      return 'let %s in %s' % ('; '.join(declarations), text)
-    return '(%s)' % text if kind == NEG else text
+      text, kind = format_(term)
+      if shared:
+        declarations = []
+        for value in shared:
+          ctx.defining.add(id(value))
+          declarations.append('%s = %s' % (ctx.lets[id(value)], format_(value)[0]))
+          ctx.defining.remove(id(value))
+        return 'let %s in %s' % ('; '.join(declarations), text)
+      return '(%s)' % text if kind == NEG else text
+    finally:
+      _CONTEXT.reset(token)
+      if context is not None:
+        ctx.lets, ctx.defining = lets, defining
+      restored = True
   finally:
-    _CONTEXT.reset(token)
-    if context is not None:
-      ctx.lets, ctx.defining = lets, defining
+    # No cleanup object, lock or exception allocation on the normal path.
+    if not restored:
+      try:
+        _CONTEXT.reset(token)
+      except RuntimeError: # This token was already reset.
+        pass
+      if context is not None:
+        ctx.lets, ctx.defining = lets, defining
 
 
 def alpha(n):

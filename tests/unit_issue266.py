@@ -55,11 +55,8 @@ hidden = globalT "Closed.hidden" (isEmpty (set0 coin))
 def check(case, mode):
   import curry
   from unit_cpm_primitives import NAMED_GLOBALS
-  # Keep unbound as a call inside the capsule: inlining it into internal
-  # would move the free-variable declaration into the caller.
   curry.reset(interpret=mode, jit='off', checker=True,
-              rotation=os.environ['SPRITE_ROTATION'],
-              **({'inline_budget': 0} if case == 'internal' else {}))
+              rotation=os.environ['SPRITE_ROTATION'])
   source = NAMED_GLOBALS.replace('data GlobalT',
       'import Control.SetFunctions\ndata GlobalT')
   # The raw bridge deliberately returns the same retained graph, so this

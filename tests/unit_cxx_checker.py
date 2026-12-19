@@ -378,7 +378,8 @@ class TestKnownGood(CheckerTestCase):
   def test_programs(self):
     '''The narrowed name, the released residual, the narrowing, the pairing.'''
     def compute():
-      M = curry.compile(PROGRAMS, name='CxxCheckerPrograms')
+      M = curry.compile(PROGRAMS, name='CxxCheckerPrograms_' +
+          ('checked' if curry.flags['checker'] else 'unchecked'))
       return {name: _values(M, name) for name in _goals(M)}
     values = self.both_ways(compute)
     self.assertEqual(values['manySource'], ['20'])
@@ -392,7 +393,8 @@ class TestKnownGood(CheckerTestCase):
     '''The program of the defect of the former runtime: the C++ runtime
     passes the checker with the values of weakly encapsulated search.'''
     def compute():
-      M = curry.compile(DROPPED_BOX, name='CxxCheckerDroppedBox')
+      M = curry.compile(DROPPED_BOX, name='CxxCheckerDroppedBox_' +
+          ('checked' if curry.flags['checker'] else 'unchecked'))
       return _values(M, 'oneCaptured')
     self.assertEqual(self.both_ways(compute), ['(2, A)', '(2, B)'])
 
@@ -400,7 +402,8 @@ class TestKnownGood(CheckerTestCase):
     '''The steps and the forks of a search are the same with the flag on
     and off.'''
     def compute():
-      M = curry.compile(PROGRAMS, name='CxxCheckerCounters')
+      M = curry.compile(PROGRAMS, name='CxxCheckerCounters_' +
+          ('checked' if curry.flags['checker'] else 'unchecked'))
       counters = {}
       for name in ('manySource', 'distinctSource', 'manySourceS', 'paired'):
         before = _totals()
@@ -1171,7 +1174,7 @@ data T3 = P | Q | R
     CheckerTestCase.setUpClass()
 
   def setUp(self):
-    self.M = curry.compile(self.SOURCE, name='CxxCheckerTree')
+    self.M = curry.compile(self.SOURCE, name='CxxCheckerTree_' + self._testMethodName)
     self.interpreted = _cb().icurry_is_interpreted(self.M.k.info)
 
   def test_tree(self):

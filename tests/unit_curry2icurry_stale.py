@@ -605,7 +605,12 @@ class TestCacheKey(PreRewriteCase):
       slot = self.slot(curryfile, icy)
       self.assertFalse(slot)
       slot.update()
-      self.assertTrue(self.slot(curryfile, icy))
+      # Even under the old key, a restored translation that predates the
+      # rewrite is refused. Checking must not rewrite away that evidence.
+      with self.assertLogs(cache.logger, 'WARNING') as logs:
+        self.assertFalse(self.slot(curryfile, icy))
+      self.assertIn('translated before rewrite', logs.output[0])
+      self.assertNotIn(b'constrEq', readbytes(fcy))
       self.assertNotIn(b'constrEq', readbytes(icy))
     stats = dict(cache.Curry2ICurryCache.stats)
     self.assertFalse(self.slot(curryfile, icy))

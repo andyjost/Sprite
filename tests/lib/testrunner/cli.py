@@ -92,6 +92,11 @@ def build_parser(jobs=DEFAULT_JOBS):
            % DEFAULT_FAST_SECONDS
     )
   parser.add_argument(
+      '--windows-unit', action='store_true'
+    , help='the fast tier plus the required Windows unit files, regardless '
+           'of duration; --fast S overrides the fast threshold'
+    )
+  parser.add_argument(
       '--changed', nargs='?', const='HEAD', default=None, metavar='REV'
     , help='select the files for the paths that changed since REV '
            '[REV defaults to HEAD: the working tree]'
@@ -371,15 +376,22 @@ def select(args, backends, manifest, files=None, pakcs_available=True):
     chosen = selection.match_patterns(files, args.pattern)
     why = 'pattern' if args.pattern else 'every test file'
     selected = [selection.Selected(name, [why]) for name in chosen]
-  if args.fast is not None:
+  threshold = args.fast
+  if args.windows_unit and threshold is None:
+    threshold = DEFAULT_FAST_SECONDS
+  if threshold is not None:
     fast = set(selection.fast_tier(
-        [item.filename for item in selected], backends, manifest, args.fast
+        [item.filename for item in selected], backends, manifest, threshold
       ))
-    selected = [item for item in selected if item.filename in fast]
+    required = set(selection.WINDOWS_UNIT_REQUIRED) if args.windows_unit else set()
+    selected = [item for item in selected if item.filename in fast | required]
     for item in selected:
-      item.reasons.append(
-          'fast tier (below %g s or no entry; compiles no corpus)' % args.fast
-        )
+      if item.filename in fast:
+        item.reasons.append(
+            'fast tier (below %g s or no entry; compiles no corpus)' % threshold
+          )
+      if item.filename in required:
+        item.reasons.append('Windows unit requirement')
   if any(item.filename.startswith('func_') for item in selected):
     if not pakcs_available:
       selected = [item for item in selected if not item.filename.startswith('func_')]
@@ -543,7 +555,10 @@ def main(argv=None):
     else:
       done = jobs
     interrupted = interrupted or interrupts.requested is not None
-    out.write('\n' + report.summary(prepare_jobs + done, wall, interrupted) + '\n')
+    out.write('\n' + report.summary(
+        prepare_jobs + done, wall, interrupted
+      , manifest=None if args.prepare_only else manifest
+      ) + '\n')
     if args.update_manifest:
       measured = [job for job in done if job.finished and job.peak is not None]
       for job in measured:

@@ -33,24 +33,16 @@ _descriptors = set()
 
 def _after_fork():
   global _registry_lock, _locks, _local, _descriptors
-  _registry_lock.release()
-  # Close the child copies without unlocking the parent's open description.
-  for fd in _descriptors:
-    os.close(fd)
+  # Native ticket tracking has already closed every inherited descriptor,
+  # including one whose Python registration was still in progress. Forget
+  # inherited thread locks without acquiring or releasing any of them.
   _registry_lock = _SpriteLock()
   _locks = {}
   _local = threading.local()
   _descriptors = set()
 
-def _before_fork():
-  _registry_lock.acquire()
-
-def _parent_after_fork():
-  _registry_lock.release()
-
 if hasattr(os, 'register_at_fork'):
-  os.register_at_fork(before=_before_fork,
-    after_in_parent=_parent_after_fork, after_in_child=_after_fork)
+  os.register_at_fork(after_in_child=_after_fork)
 
 def lockfile(filename):
   '''
@@ -60,14 +52,14 @@ def lockfile(filename):
   '''
   return _filenames.replacesuffix(filename, SUFFIX)
 
-def _open(path):
+def _open(path, cleanup, held):
   '''
   Opens the lock file, making the product directory when it is missing.
   None when neither can be done: the directory cannot be written.
   '''
   try:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    return os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    return cleanup.open(path, held)
   except OSError as exc:
     log(logger, logging.DEBUG, 'No lock for %r (%s)', path, exc)
     return None
@@ -77,26 +69,23 @@ def _locked(filename):
   """Hold the file-production lock. Yield whether acquiring it waited."""
   owner_pid = os.getpid()
   path = os.path.realpath(lockfile(filename))
-  with _registry_lock:
-    mutex, users = _locks.get(path, (_SpriteRLock(), 0))
-    _locks[path] = mutex, users + 1
-  waited = not mutex.acquire(blocking=False)
-  if waited:
-    mutex.acquire()
+  cleanup = _locking._native._ProductLockExit(
+      owner_pid, path, _SpriteRLock(), _registry_lock, _locks, _descriptors)
   try:
-    held = getattr(_local, 'held', None)
-    if held is None:
-      held = _local.held = {}
-    if path in held:
-      yield False
-      return
-    if fcntl is None:
-      if msvcrt is None:
-        raise OSError('process locking is unavailable')
-      fd = _open(path)
-      if fd is None:
-        raise OSError('cannot open product lock')
-      try:
+    try:
+      waited = cleanup.__enter__()
+      mutex = cleanup.mutex
+      held = getattr(_local, 'held', None)
+      if held is None:
+        held = _local.held = {}
+      if path in held:
+        yield False
+      elif fcntl is None:
+        if msvcrt is None:
+          raise OSError('process locking is unavailable')
+        fd = _open(path, cleanup, held)
+        if fd is None:
+          raise OSError('cannot open product lock')
         # One byte at offset zero identifies the process lock. Closing the
         # descriptor releases it, including when the process exits early.
         while True:
@@ -113,50 +102,30 @@ def _locked(filename):
             waited = True
             time.sleep(0.05)
         held[path] = fd
-        try:
-          yield waited
-        finally:
-          del held[path]
-      finally:
-        os.close(fd)
-      return
-    fd = _open(path)
-    if fd is None:
-      raise OSError('cannot open product lock')
-    with _registry_lock:
-      _descriptors.add(fd)
-    try:
-      try:
-        try:
-          fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-          waited = True
-          log(logger, logging.INFO, 'Waiting for another process that compiles %s (the lock %s)',
-              os.path.basename(filename), path)
-          fcntl.flock(fd, fcntl.LOCK_EX)
-      except OSError as exc:
-        log(logger, logging.DEBUG, 'No advisory lock for %r (%s)', path, exc)
-        raise
-      held[path] = fd
-      try:
         yield waited
-      finally:
-        if os.getpid() == owner_pid:
-          del held[path]
-    finally:
-      if os.getpid() == owner_pid:
+      else:
+        fd = _open(path, cleanup, held)
+        if fd is None:
+          raise OSError('cannot open product lock')
         with _registry_lock:
-          _descriptors.discard(fd)
-          os.close(fd)
+          _descriptors.add(fd)
+        try:
+          try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+          except BlockingIOError:
+            waited = True
+            log(logger, logging.INFO, 'Waiting for another process that compiles %s (the lock %s)',
+                os.path.basename(filename), path)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+          log(logger, logging.DEBUG, 'No advisory lock for %r (%s)', path, exc)
+          raise
+        held[path] = fd
+        yield waited
+    finally:
+      cleanup()
   finally:
-    if os.getpid() == owner_pid:
-      mutex.release()
-      with _registry_lock:
-        mutex, users = _locks[path]
-        if users == 1:
-          del _locks[path]
-        else:
-          _locks[path] = mutex, users - 1
+    cleanup()
 
 
 def log(logger, level, message, *args):

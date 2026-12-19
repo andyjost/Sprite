@@ -91,11 +91,12 @@ def format_status(job, index=None, total=None):
 COLUMNS = '%-28s %-4s %6s %8s %9s %8s  %s'
 HEADINGS = ('file', 'backend', 'tests', 'failures', 'duration', 'peak_mb', 'status')
 
-def summary(jobs, wall=None, interrupted=False):
+def summary(jobs, wall=None, interrupted=False, manifest=None):
   '''
   The summary table and its last line, as text.  The counts of the last
   line are of the test files; the advisory jobs (the prepare pass) add a
-  clause of their own when one of them did not end well.
+  clause of their own when one of them did not end well.  With a manifest,
+  name selected test files missing an entry, including those not run.
   '''
   lines = [COLUMNS % HEADINGS, COLUMNS % tuple('-' * len(h) for h in HEADINGS)]
   for job in jobs:
@@ -108,6 +109,13 @@ def summary(jobs, wall=None, interrupted=False):
       ))
   advisory = [job for job in jobs if job.advisory]
   jobs = [job for job in jobs if not job.advisory]
+  if manifest is not None:
+    missing = sorted({
+        '%s/%s' % (job.backend, job.filename) for job in jobs
+        if manifest.entry(job.filename, job.backend) is None
+      })
+    if missing:
+      lines.append('manifest: missing entries: ' + ' '.join(missing))
   finished = [job for job in jobs if job.finished]
   failed = [job for job in finished if job.status == 'FAILED']
   killed = [job for job in finished if job.status.startswith('killed')]

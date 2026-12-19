@@ -464,6 +464,7 @@ _IPROG_NAME = re.compile(r'\A\s*\(IProg\s+"([^"]*)"')
 _PROGRAM_ERROR = re.compile(
     r'^\s*\S+\.curry:\d+:\d+(?:-\d+:\d+)? Error:', re.MULTILINE
   )
+_POSITION_ERROR = re.compile(r':\d+:\d+(?:-\d+:\d+)? Error:')
 
 # A missing import has a position, but it is not cached either: whether a
 # module exists is a property of the Curry path, and the key sees the path
@@ -476,19 +477,118 @@ def is_program_error(stderr):
   Tells whether the standard error of the front end reports an error of the
   program: an error at a source position, other than a missing import.
   '''
-  return stderr is not None \
-     and _PROGRAM_ERROR.search(stderr) is not None \
-     and _MISSING_MODULE.search(stderr) is None
+  if stderr is None or _MISSING_MODULE.search(stderr) is not None:
+    return False
+  if _PROGRAM_ERROR.search(stderr) is not None:
+    return True
+  for begin, end in positioned_paths(stderr):
+    # Extend only a header's path selected by the replay's filesystem rule.
+    # A missing relative spaced path safely leaves the failure uncached.
+    # Keep the old pattern above verbatim, including its unusual path spellings.
+    line = stderr.rfind('\n', 0, begin) + 1
+    if (not stderr[line:begin].strip()
+        and _POSITION_ERROR.match(stderr, end)
+        and ' ' in stderr[begin:end].strip()):
+      return True
+  return False
+
+# Curry.Base.Message.ppAs uses Span.ppCompactSpan/ppCompactPositions;
+# Position.ppCompactLine omits a zero column. Body references use
+# Position.ppPosition/ppLine: ", line L.C", also omitting a zero column.
+_POSITION_END = r'''(?=$|[\s'"<>;,()])'''
+_SOURCE_POSITION = (r'(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?:?|, line \d+(?:\.\d+)?)'
+    + _POSITION_END)
+# A position must end at a delimiter, never inside a filename or number.
+# Colon positions may have a final colon, itself followed by a delimiter.
+# Span.ppSpanPreview prints the literal source after a padded line number.
+_SOURCE_PREVIEW = re.compile(r'^[ \t]*\d+ \| ')
+
+def positioned_paths(text):
+  '''
+  Yields (start, end) offsets of .curry paths followed by a source position.
+
+  At replay, choose the longest candidate naming an existing file. Candidates
+  start at the beginning of a delimiter-bounded segment or after whitespace;
+  they end before a position marker (optionally separated by a closing quote).
+  Quotes, CR/LF and <>:;,() delimit segments, except a drive's colon. Both
+  slash forms are treated as separators for the filesystem lookup only.
+  The pinned front end prints unquoted absolute imported paths, spaces intact.
+  Relative candidates resolve against the current working directory. If no
+  candidate is a file, use the final whitespace-free run, as before #390.
+  Thus a missing file or a changed working directory can leave the beginning
+  of a spaced path unprotected. Quoted paths use the same rule; literal quotes
+  or the other delimiters in filenames are not supported. If several suffixes
+  exist, the longest wins, even if it includes words intended as prose.
+  '''
+  remaining = 64
+  previous = 0
+  for begin, end, starts in _positioned_segments(text):
+    if '\n' in text[previous:begin] or '\r' in text[previous:begin]:
+      remaining = 64
+    previous = end
+    start = starts[-1]
+    for candidate_start in starts:
+      if not remaining:
+        break
+      remaining -= 1
+      candidate = text[candidate_start:end].replace('\\', os.sep).replace('/', os.sep)
+      if os.path.isfile(candidate):
+        start = candidate_start
+        break
+    yield start, end
+
+# 64 probes per line allows ordinary prose and several paths, while bounding
+# slicing, separator conversion and filesystem calls even for hostile input.
+# Exhaustion uses the same final whitespace-free candidate as a missing file.
+
+def _positioned_segments(text):
+  """Shared lexical rule: segment start or after whitespace, ending at .curry
+  before a source position (or a closing quote and :line:column). Quotes, CR/LF and
+  <>:;,() delimit segments, except a drive colon. No filesystem is consulted.
+  """
+  # One scan finds position ends, whitespace and delimiters. In particular,
+  # a position-free line is never retried from each successive character.
+  tokens = re.compile(r"""\.curry(?=['"]:\d+:\d+(?:-\d+(?::\d+)?)?:?"""
+      + _POSITION_END + '|' + _SOURCE_POSITION
+      + r""")|[\s'"<>:;,()]""")
+  begin = 0
+  starts = [0]
+  for token in tokens.finditer(text):
+    value = token[0]
+    if value == '.curry':
+      yield begin, token.end(), starts
+      begin = token.end()
+      starts = [begin]
+    elif value in '\r\n\'"<>:;,()':
+      begin = token.end()
+      if (value == ':' and token.start() > 0
+          and text[token.start() - 1] in
+              'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'):
+        begin = token.start() - 1
+      starts = [begin]
+    else:
+      starts.append(token.end())
+
 
 def rename_in_message(text, old, new):
-  '''Renames module words without changing paths of other source files.'''
-  # The slot has already rebound the exact input path. Protect qualified
-  # paths before substituting module words (including a bare input filename).
+  '''Renames module words outside the paths selected by positioned_paths.'''
+  # The slot has already rebound the exact input path. Keep the old protection
+  # for unpositioned qualified paths, and rename a bare input filename too.
   component = r'''[^\s'"<>:;,()]*'''
   pattern = re.compile(
       r'(?P<path>' + component + r'[/\\]' + component + r'\.curry\b)'
       r'|(?<!\w)%s(?!\w)' % re.escape(old))
-  return pattern.sub(lambda match: match[0] if match['path'] else new, text)
+  def rename(part):
+    return pattern.sub(lambda match: match[0] if match['path'] else new, part)
+  parts = []
+  end = 0
+  for start, stop in positioned_paths(text):
+    path = text[start:stop]
+    if '/' in path or '\\' in path or any(char.isspace() for char in path):
+      parts.extend((rename(text[end:start]), path))
+      end = stop
+  parts.append(rename(text[end:]))
+  return ''.join(parts)
 
 def icurry_modulename(text):
   '''The module name an ICurry text declares, or None.'''
@@ -545,7 +645,9 @@ class Curry2ICurryCache(object):
     input.  If the conversion is cached, it will be written to the second file,
     the interface files will be written beside it (see
     ``interface_filename``; an empty file for a NULL column), and this object
-    will evaluate to True.  If a program error is cached, the object evaluates
+    will evaluate to True if the reader accepts the restored products. A
+    refused row counts as a miss and the next update replaces it. If a
+    program error is cached, the object evaluates
     to False and ``error`` holds the error text.  Otherwise, the contents of
     the second file and of the interface files beside it should be generated
     by other means, and, afterwards, ``update`` should be called to tell the
@@ -623,11 +725,15 @@ class Curry2ICurryCache(object):
             Curry2ICurryCache.stats['miss'] += 1
           return
         path = r'[\\/]'.join(re.escape(part) for part in source.replace('\\', '/').split('/'))
-        error = re.sub(r'(?<![\w./\\])' + path + r'(?=:\d+:\d+)',
-            lambda match: filesys.absolute_path(file_in), error)
-        if self.anonymous and name != self.modulename:
-          error = rename_in_message(error, name, self.modulename)
-        self.error = error
+        reference = re.compile(r'(?<![\w./\\])' + path + r'(?=' + _SOURCE_POSITION + ')')
+        lines = []
+        for line in error.splitlines(keepends=True):
+          if not _SOURCE_PREVIEW.match(line):
+            line = reference.sub(lambda match: filesys.absolute_path(file_in), line)
+            if self.anonymous and name != self.modulename:
+              line = rename_in_message(line, name, self.modulename)
+          lines.append(line)
+        self.error = ''.join(lines)
         with _memo_lock:
           Curry2ICurryCache.stats['hit'] += 1
         _deferred_log(logger, logging.INFO,
@@ -656,6 +762,23 @@ class Curry2ICurryCache(object):
           )
         return
       self._write(text, interfaces, imports)
+      from .toolchain import _curry2icurry
+      # The reader compares an unrewritten FlatCurry with the restored ICurry.
+      # Check first: rewriting could hide an obsolete cached translation.
+      # Use the caller's resolution context, including loaded imports.
+      try:
+        reason = _curry2icurry.icurry_stale_reason(file_out, currypath)
+      except (OSError, UnicodeError) as err:
+        reason = 'unreadable restored product: %s (%s)' % (file_out, err)
+      if reason is not None:
+        with _memo_lock:
+          Curry2ICurryCache.stats['miss'] += 1
+        _deferred_log(logger, logging.WARNING,
+            'module %s: ICurry cache row refused: %s; translating again',
+            self.modulename if self.anonymous else name, reason)
+        # Do not delete: another writer may already have replaced this row.
+        return
+      _curry2icurry.rewrite_on_hit(file_in)
       self.found = True
       with _memo_lock:
         Curry2ICurryCache.stats['hit'] += 1
@@ -722,6 +845,7 @@ class Curry2ICurryCache(object):
         self.inputs_changed = True
         return False
       self.key = icurry_cache_key(*self.key_args, snapshot=current)
+      self.snapshot = current
       return True
 
     def update_error(self, err):
@@ -745,16 +869,43 @@ class Curry2ICurryCache(object):
     def _store(self, name, text, error, interfaces=None):
       interfaces = interfaces or {}
       imports = _read_interface(self.file_out + '.imports') if error is None else None
+      if error is None and not self._record_matches_key(imports):
+        _deferred_log(logger, logging.INFO,
+            'not caching module %s: imported interface view differs from the '
+            'cache key (%s.imports)', name, self.file_out)
+        return
       try:
-        self.db.execute(
-            'INSERT OR REPLACE INTO [%s]'
-            '(key, name, text, fint, icurry, imports, error, created) '
-            'VALUES(?, ?, ?, ?, ?, ?, ?, ?)' % Curry2ICurryCache.TABLE
-          , ( self.key, name, text
-            , interfaces.get('.fint'), interfaces.get('.icurry')
-            , imports, error, time.time()
-            )
-          )
-        self.db.commit()
+        try:
+          try:
+            self.db.execute(
+                'INSERT OR REPLACE INTO [%s]'
+                '(key, name, text, fint, icurry, imports, error, created) '
+                'VALUES(?, ?, ?, ?, ?, ?, ?, ?)' % Curry2ICurryCache.TABLE
+              , ( self.key, name, text
+                , interfaces.get('.fint'), interfaces.get('.icurry')
+                , imports, error, time.time()
+                )
+              )
+            self.db.commit()
+          finally:
+            self.db.rollback()
+        finally:
+          # No-op after commit/rollback; a single interrupted rollback still
+          # closes this thread's transaction before the exception escapes.
+          self.db.rollback()
       except sqlite3.Error as err:
         _deferred_log(logger, logging.WARNING, 'cannot update the cache: %s', err)
+
+    def _record_matches_key(self, imports):
+      from .toolchain import _interfaces
+      recorded = _interfaces.decode(imports) if imports is not None else None
+      # Preserve the permissive Slot contract for missing records; readers
+      # reject those old/incomplete rows. Never mislabel a known producer view.
+      if recorded is None:
+        return True
+      paths = _interfaces.search_path(self.file_in, self.key_args[1])
+      # Rewrites can introduce imports outside the source closure (set0 lift).
+      # Check those against the same reader view, without rejecting their names.
+      return all((self.snapshot[1][name] if name in self.snapshot[1] else
+          _interfaces.digest(name, paths)) == digest
+          for name, digest in recorded.items())

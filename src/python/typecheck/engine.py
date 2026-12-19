@@ -102,9 +102,9 @@ class App(Spec):
   def __init__(self, symbol, *args):
     if not isinstance(symbol, (CurryNodeInfo, str, Scheme)):
       from ..objects.terms import Term
-      if isinstance(symbol, Term) and symbol.symbol is not None:
+      if isinstance(symbol, Term) and getattr(symbol, '.symbol') is not None:
         args = (*symbol._args, *args)
-        symbol = symbol.symbol._info
+        symbol = getattr(symbol, '.symbol')._info
     Spec.__init__(self)
     self.symbol = symbol
     self.args = [spec_of(arg) for arg in args]
@@ -204,8 +204,8 @@ def spec_of(*args):
     args = (constructor_term(args[0]), *args[1:])
   if args and isinstance(args[0], Term):
     head = args[0]
-    if len(args) > 1 and head.symbol is not None:
-      return App(head.symbol._info, *head._args, *args[1:])
+    if len(args) > 1 and getattr(head, '.symbol') is not None:
+      return App(getattr(head, '.symbol')._info, *head._args, *args[1:])
     if len(args) == 1:
       return spec_of(head._form)
   if len(args) != 1:
@@ -225,8 +225,8 @@ def spec_of(*args):
     return List(arg)
   if isinstance(arg, list):
     head = constructor_term(arg[0]) if arg else None
-    if isinstance(head, Term) and head.symbol is not None:
-      return App(head.symbol._info, *head._args, *arg[1:])
+    if isinstance(head, Term) and getattr(head, '.symbol') is not None:
+      return App(getattr(head, '.symbol')._info, *head._args, *arg[1:])
     if arg and isinstance(arg[0], CurryNodeInfo):
       return App(arg[0], *arg[1:])
     return List(arg)
@@ -1215,7 +1215,7 @@ def materialize(problem):
   Builds the node of a solved problem through ``raw_expr``: the
   dictionaries first in scheme order, ``apply`` chains for the arguments
   past the arity, a partial application for fewer, a newtype constructor as
-  its argument and a bare one as ``Prelude.id``, one ``unknown`` node per
+  its argument and a bare one as ``Prelude.id``, one private allocator node per
   free marker with the ``Data`` dictionary of its type, literals at their
   resolved types.  The typed builder of ``expressions.expr`` is the production
   counterpart; this one serves the tests of the engine.
@@ -1291,7 +1291,8 @@ def materialize(problem):
       key = spec.type.find() if isinstance(spec.type, Var) else spec
       node = shared.get(key)
       if node is None:
-        node = shared[key] = raw(sym('Prelude.unknown'), dict_node(spec.dict))
+        node = shared[key] = interp.backend.make_node(
+            interp.backend.fundamental_symbols.PythonFree, dict_node(spec.dict))
         if hasattr(marker, '_share'):
           marker._share(interp, node)
       return node

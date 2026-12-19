@@ -180,7 +180,7 @@ class ToPython(object):
         result._session = self.interp._session
         result._node = value
         result._form = value
-        result.symbol = None
+        setattr(result, '.symbol', None)
         result._args = ()
         result._free_vars = {}
         result._text = '<Handle>'
@@ -235,7 +235,7 @@ class ToPython(object):
     result._interp = self.interp
     result._session = self.interp._session
     result._node = node
-    result.symbol = sym
+    setattr(result, '.symbol', sym)
     result._value_args = tuple(args)
     # Child terms were just converted in this session. Reuse their metadata
     # without walking their whole subtrees at each enclosing constructor.
@@ -246,7 +246,7 @@ class ToPython(object):
     while stack:
       arg = stack.pop()
       if isinstance(arg, Term):
-        result._free_vars.update(arg.free_vars)
+        result._free_vars.update(arg._free_vars)
       elif isinstance(arg, (list, tuple)):
         stack.extend(reversed(arg))
     result._signature = unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr))

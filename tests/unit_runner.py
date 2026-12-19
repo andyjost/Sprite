@@ -803,6 +803,31 @@ def with_(names, *extra):
 
 class TestSelection(unittest.TestCase):
 
+  def test_windows_unit_selection(self):
+    files = ['func_a.py', 'unit_fast.py', 'unit_new.py', 'unit_required.py',
+             'unit_slow.py']
+    manifest = Manifest({
+        name: {'cxx': {'duration_s': duration}}
+        for name, duration in [('unit_fast.py', 1), ('unit_required.py', 80),
+                               ('unit_slow.py', 80)]
+      })
+    with mock.patch.object(selection, 'WINDOWS_UNIT_REQUIRED',
+                           ('unit_required.py',), create=True):
+      for options, expected in [
+          (['--windows-unit'], files[1:4]),
+          (['--windows-unit', 'unit_required.py'], ['unit_required.py']),
+          (['--windows-unit', '--fast', '0.5'], files[2:4]),
+          (['--fast'], files[1:3]),
+          (['--fast', '5', 'unit_required.py'], []),
+        ]:
+        with self.subTest(options=options):
+          selected, _ = cli.select(cli.parse_args(options), ['cxx'], manifest,
+                                   files=files)
+          self.assertEqual([item.filename for item in selected], expected)
+          for item in selected:
+            if item.filename == 'unit_required.py':
+              self.assertIn('Windows unit requirement', item.reasons)
+
   def test_test_files(self):
     tmpdir = tempfile.mkdtemp(dir=os.environ.get('TMPDIR'))
     self.addCleanup(shutil.rmtree, tmpdir, ignore_errors=True)
@@ -1177,6 +1202,17 @@ class TestReport(unittest.TestCase):
     self.assertIn('file', text.splitlines()[0])
     self.assertIn('0 of 2 run, 0 failed, 2 not run', text)
 
+  def test_missing_manifest_entries_exclude_prepare_jobs(self):
+    jobs = [stubjob('unit_a.py'), stubjob('unit_a.py', backend='other'),
+            stubjob('prepare pool')]
+    jobs[-1].advisory = True
+    manifest = Manifest({'unit_a.py': {'cxx': {'duration_s': 1}}})
+    text = report.summary(jobs, interrupted=True, manifest=manifest)
+    self.assertIn('manifest: missing entries: other/unit_a.py\n', text)
+    self.assertNotIn('cxx/prepare pool', text)
+    self.assertNotIn('cxx/unit_a.py', text)
+    self.assertTrue(text.endswith('2 not run, interrupted'))
+
   def test_tail(self):
     tmpdir = tempfile.mkdtemp(dir=os.environ.get('TMPDIR'))
     self.addCleanup(shutil.rmtree, tmpdir, ignore_errors=True)
@@ -1208,6 +1244,29 @@ print('env', os.environ.get('CXX'), os.environ.get('CXXFLAGS'))
 '''
 
 class TestCli(unittest.TestCase):
+
+  def test_summary_names_missing_manifest_entries(self):
+    names = ['unit_a.py', 'unit_b.py', 'unit_c.py']
+    jobs = [stubjob(name) for name in names]
+    # A file measured only for another backend is still missing for this run.
+    for missing in (True, False):
+      manifest = Manifest({name: {'cxx': {'duration_s': 1}} for name in names})
+      if missing:
+        manifest.files['unit_a.py'] = {'other': {'duration_s': 1}}
+        del manifest.files['unit_c.py']
+      sched = mock.Mock(jobs=jobs, wall=0, interrupted=False)
+      out = io.StringIO()
+      with tempfile.TemporaryDirectory() as directory, \
+           mock.patch.object(selection, 'test_files', return_value=names), \
+           mock.patch.object(Manifest, 'load', return_value=manifest), \
+           mock.patch.object(cli, 'Scheduler', return_value=sched), \
+           redirect_stdout(out):
+        cli.main(['--mem', '3', '-j', '1', '--logdir', directory])
+      lines = [line for line in out.getvalue().splitlines()
+               if line.startswith('manifest: missing entries:')]
+      self.assertEqual(lines, [
+          'manifest: missing entries: cxx/unit_a.py cxx/unit_c.py'
+        ] if missing else [])
 
   @cytest.posix_only('uses synchronous POSIX SIGINT delivery')
   def test_second_interrupt_after_run_keeps_summary_and_manifest(self):

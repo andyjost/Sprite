@@ -846,6 +846,10 @@ class SignatureTable:
 
   def _entry(self, module):
     module = self._module(module)
+    # A mixed expression can ask for a foreign scheme before typing rejects
+    # it. Read that interface without retaining it in this interpreter's table.
+    if getattr(module, '.interp', self.interp) is not self.interp:
+      return _ModuleEntry(self._find(module), getattr(module, '.version', None))
     key = id(module)
     with self._lock:
       self._purge()

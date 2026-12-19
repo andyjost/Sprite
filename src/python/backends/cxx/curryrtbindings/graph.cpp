@@ -442,6 +442,9 @@ namespace curryrt { namespace python
           "install_trap) is not one.", curryrt::python::heap_access{})
       ;
 
+    // This descriptor is deliberately absent from every Curry module.
+    mod.attr("PythonFree") = py::cast(&PythonFree_Info, reference);
+
     // Fundamental symbols.
     mod.attr("Choice")              = py::cast(&Choice_Info             , reference);
     mod.attr("Failure")             = py::cast(&Fail_Info               , reference);

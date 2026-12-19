@@ -45,8 +45,8 @@ mkdir -p "$(dirname "$SPRITE_CACHE_FILE")"
 # A diverging program fails with an allocation error instead of taking the
 # machine down.  macOS does not enforce the address-space limit, and its
 # shell refuses to set it; the memory watchdog of the runner is the cap
-# there.  The timeout command is GNU coreutils' (gtimeout from Homebrew on
-# macOS).
+# there.  The timeout command is GNU coreutils' (a cached source build on
+# Intel macOS CI, or Homebrew on arm64 macOS CI).
 ulimit -v 6291456 2>/dev/null || echo "note: no address-space cap on this platform"
 timeout=$(command -v timeout || command -v gtimeout) \
   || { echo "the timeout command of GNU coreutils is needed" >&2; exit 2; }

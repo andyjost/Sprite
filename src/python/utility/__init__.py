@@ -37,8 +37,11 @@ def formatDocstring(*args, **kwds):
 def maxrecursion(limit=MAX_RECURSION_LIMIT):
   prevlimit = sys.getrecursionlimit()
   try:
-    sys.setrecursionlimit(limit)
-    yield
+    try:
+      sys.setrecursionlimit(limit)
+      yield
+    finally:
+      sys.setrecursionlimit(prevlimit)
   finally:
     sys.setrecursionlimit(prevlimit)
 

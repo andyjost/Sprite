@@ -3,6 +3,11 @@
 
 Invoke with a scratch HOME, the original downloaded index, and a work
 folder. Each package gets one wall-clock and address-space budget.
+
+An expected record with mode "load" checks source imports without running
+package goals or hooks. SPRITE_CPM_ARCHIVES selects a directory containing
+NAME-VERSION.tar.gz sources; otherwise explicit-version CPM checkout supplies
+the same import path. The load mode writes load-results.json and package logs.
 """
 import argparse
 import csv
@@ -12,9 +17,17 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
+
+
+# Fetch and load together: at least three times the slowest CI load check.
+# On 2026-12-10/15, cpm-manage completed in 262.945 s; currydoc took
+# 246.112 s and was cut off at 299.557 s under the old 300 s limit.
+# A hanging load is reported only after this longer limit.
+LOAD_PACKAGE_SECONDS = 900
 
 
 spec = importlib.util.spec_from_file_location('overlay', Path(__file__).with_name('cpm-test-overlay.py'))
@@ -301,6 +314,323 @@ def acquisition(command, package, url=None, **kwargs):
   return result
 
 
+def select_load_packages(index, suites):
+  """Newest snapshot release of each name outside the suite survey."""
+  candidates = {}
+  for path in sorted(index.rglob('package.json')):
+    data = overlay.read_package(path, warn=False)
+    if data['name'] not in suites['packages']:
+      candidates.setdefault(data['name'], []).append(data)
+  return [max(items, key=lambda d: version(d['version']))
+          for _, items in sorted(candidates.items())]
+
+
+def load_closure(data, catalog):
+  """Resolve newest satisfying versions in CPM reverse-activation order."""
+  chosen = {data['name']: data}
+  active, conflicts = [], []
+  def visit(item):
+    for name, constraint in item.get('dependencies', {}).items():
+      if name == 'base':
+        if not fits(constraint):
+          conflicts.append(item['name'] + ': base ' + constraint + ' excludes 3.4.0')
+        continue
+      if name in chosen:
+        if not fits(constraint, version(chosen[name]['version'])):
+          raise ValueError('dependency conflict: ' + name + ' ' + constraint)
+        continue
+      choices = [d for d in catalog.get(name, []) if fits(constraint, version(d['version']))]
+      if not choices:
+        raise ValueError('unresolved dependency: ' + name + ' ' + constraint)
+      dependency = max(choices, key=lambda d: version(d['version']))
+      chosen[name] = dependency
+      active.append(dependency)
+      visit(dependency)
+  visit(data)
+  return list(reversed(active)), sorted(conflicts)
+
+
+def sanitize_source(root, removed):
+  """Remove links and special entries without following them or reading files."""
+  if not root.exists() and not root.is_symlink():
+    return
+  if not stat.S_ISDIR(root.lstat().st_mode):
+    raise ValueError('unsafe package tree: root is not a directory')
+  pending = [root]
+  while pending:
+    for path in sorted(pending.pop().iterdir()):
+      info = path.lstat()
+      if stat.S_ISDIR(info.st_mode):
+        pending.append(path)
+      elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        path.unlink()
+        removed.append(path.relative_to(root).as_posix())
+        print('source containment: removed non-regular entry ' +
+              removed[-1], flush=True)
+
+
+def archive_source(archive, destination, data, removed=None):
+  """Copy only regular archive members; never execute package hooks."""
+  import tarfile
+  removed = [] if removed is None else removed
+  sanitize_source(destination, removed)
+  destination.mkdir(parents=True, exist_ok=True)
+  with tarfile.open(archive) as stream:
+    for member in stream:
+      target = destination / member.name
+      if not target.resolve().is_relative_to(destination.resolve()):
+        raise ValueError('archive member escapes package directory')
+      if member.isdir():
+        target.mkdir(parents=True, exist_ok=True)
+      elif member.isfile():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = stream.extractfile(member).read()
+        if not target.exists() or target.read_bytes() != content:
+          target.write_bytes(content)
+      else:
+        removed.append(Path(member.name).as_posix())
+        print('source containment: removed non-regular entry ' + member.name, flush=True)
+  sanitize_source(destination, removed)
+  manifests = sorted(destination.rglob('package.json'), key=lambda p: len(p.parts))
+  if not manifests or overlay.read_package(manifests[0], False) != data:
+    raise ValueError('archive manifest differs from pinned index')
+  return manifests[0].parent
+
+
+def package_configuration(data, root, paths):
+  """Generate CPM's constants without executing the package's build."""
+  module = data.get('configModule')
+  if not module:
+    return
+  target = root / 'src' / (module.replace('.', '/') + '.curry')
+  values = [('packageVersion', 'String', data['version']),
+            ('packagePath', 'String', str(root)),
+            ('packageLoadPath', 'String', os.pathsep.join(paths))]
+  executables = ([data['executable']] if 'executable' in data else []) + data.get('executables', [])
+  if executables:
+    bins = [str(root / 'bin' / e['name']) for e in executables]
+    values.append(('packageExecutable' + ('s' if len(bins) > 1 else ''),
+                   '[String]' if len(bins) > 1 else 'String', bins if len(bins) > 1 else bins[0]))
+  text = 'module ' + module + ' where\n'
+  for name, kind, value in values:
+    text += '%s :: %s\n%s = %s\n' % (name, kind, name, json.dumps(value))
+    if name != 'packageVersion':
+      getter = 'get' + name[0].upper() + name[1:]
+      kind, value = ('[String]', paths) if name == 'packageLoadPath' else (kind, value)
+      text += '%s :: IO %s\n%s = return %s\n' % (getter, kind, getter, json.dumps(value))
+  target.parent.mkdir(parents=True, exist_ok=True)
+  if not target.exists() or target.read_text() != text:
+    target.write_text(text)
+
+
+def load_child(request):
+  """One isolated interpreter per package, with no goal evaluation."""
+  import curry
+  from curry import inspect
+  from curry.backends.cxx import curryrtbindings as runtime
+  from curry.icurry import IExternal
+  curry.reset(interpret='all', jit='off', rotation='steps:65536')
+  library = curry.config.system_curry_path().split(os.pathsep)
+  curry.path[:] = request['paths'] + library
+  modules, missing = {}, set()
+  root = Path(request['root'])
+  for directory in request['source_dirs']:
+    for source in sorted((root / directory).rglob('*.curry')):
+      relative = source.relative_to(root).as_posix()
+      if any(part.startswith('.') for part in source.relative_to(root).parts):
+        continue
+      print('module start:', relative, flush=True)
+      try:
+        module = curry.import_(str(source))
+        icy = inspect.geticurry(module)
+        registered = set(runtime.registered_names(icy.fullname))
+        missing.update(f.fullname for f in icy.functions.values()
+                       if isinstance(f.body, IExternal) and f.name not in registered)
+        modules[relative] = 'pass'
+      except Exception as error:
+        report = str(getattr(error, 'report', error))
+        modules[relative] = normalize_failure(report)
+      print('module result:', relative, modules[relative], flush=True)
+  result = {'modules': modules, 'missing_primitives': sorted(missing)}
+  Path(request['output']).write_text(json.dumps(result, indent=2) + '\n')
+
+
+def load_comparison(actual, wanted):
+  """All observed changes, including missing modules or improvements, need review."""
+  keys = ('version', 'result', 'modules', 'missing_primitives', 'resolution')
+  return [key for key in keys if actual.get(key) != wanted.get(key)]
+
+
+def load_limit_reached(returncode, started):
+  # Count KILL escalation (-9 or shell 137) from one second before the limit,
+  # allowing for the command budget rounded down to whole seconds.
+  return returncode == 124 or (returncode in (-9, 137) and
+      time.monotonic() - started >= LOAD_PACKAGE_SECONDS - 1)
+
+
+def load_progress(log):
+  pending, passed = {}, None
+  try:
+    text = log.read_text(encoding='utf-8', errors='replace') if log else ''
+    if '\ufffd' in text:
+      return None, None
+    lines = text.splitlines()
+  except (OSError, UnicodeError):
+    return None, None
+  for line in lines:
+    start = re.fullmatch(r'module start: (.+\.curry)', line)
+    if start:
+      pending[start[1]] = None
+    else:
+      for module in reversed(pending):
+        prefix = 'module result: ' + module + ' '
+        if line.startswith(prefix):
+          del pending[module]
+          if line[len(prefix):] == 'pass':
+            passed = module
+          break
+  return next(reversed(pending), None), passed
+
+
+def run_loads(args, expected):
+  args.work = args.work.resolve()
+  args.work.mkdir(parents=True, exist_ok=True)
+  index = args.work / 'index'
+  overlay.overlay(args.index, index, expected['index'])
+  # Use original manifest bytes, since archive manifests lack the test overlay.
+  catalog = {}
+  for name, versions in expected['index']['versions'].items():
+    catalog[name] = [overlay.read_package(args.index / name / v / 'package.json', False)
+                     for v in versions]
+  archives = os.environ.get('SPRITE_CPM_ARCHIVES')
+  sources = {}
+  rows = {}
+  differences = []
+  time_limits = []
+  for number, (name, pin) in enumerate(sorted(expected['packages'].items())):
+    if number % args.shards != args.shard or (args.packages and name not in args.packages):
+      continue
+    started = time.monotonic()
+    data = next(d for d in catalog[name] if d['version'] == pin['version'])
+    row = dict(version=data['version'], result='pass', modules={}, missing_primitives=[], resolution=[])
+    phase, identity = 'fetch', name + '-' + data['version']
+    load_log = None
+    try:
+      if not fits(data.get('dependencies', {}).get('base', '')):
+        raise ValueError('base requirement excludes 3.4.0: ' + data['dependencies']['base'])
+      closure, row['resolution'] = load_closure(data, catalog)
+      for item in [data] + closure:
+        identity = item['name'] + '-' + item['version']
+        if time.monotonic() - started >= LOAD_PACKAGE_SECONDS:
+          raise TimeoutError('package time limit exceeded')
+        if identity in sources:
+          continue
+        destination = args.work / 'src' / identity
+        removed = []
+        try:
+          if archives:
+            sources[identity] = archive_source(Path(archives) / (identity + '.tar.gz'),
+                                               destination, item, removed)
+          else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            command = [args.cypm, '-d', 'CURRYBIN=' + str(Path(args.sprite).resolve()),
+                       '-d', 'REPOSITORYPATH=' + str(index), 'checkout',
+                       item['name'], item['version'], '-o', str(destination)]
+            remaining = max(1, int(LOAD_PACKAGE_SECONDS - (time.monotonic() - started)))
+            result = subprocess.run(['timeout', '--kill-after=5', str(remaining), *command],
+                                    capture_output=True, text=True)
+            with (args.work / (name + '-acquire.log')).open('a') as log:
+              log.write(normalize_failure(result.stdout + result.stderr) + '\n')
+            if load_limit_reached(result.returncode, started):
+              raise TimeoutError('package time limit exceeded')
+            if result.returncode:
+              raise RuntimeError(classify(result.stdout + result.stderr, result.returncode))
+            sanitize_source(destination, removed)
+            sources[identity] = destination
+        finally:
+          if removed:
+            row.setdefault('acquisition', []).append(dict(
+                package=identity, result='sanitized', removed=sorted(set(removed))))
+      phase, identity = 'load', name + '-' + data['version']
+      def root(item):
+        return sources[item['name'] + '-' + item['version']]
+      def paths(item):
+        return [str(root(item) / sd) for sd in item.get('sourceDirs') or ['src']]
+      ordered_paths = [path for item in [data] + closure for path in paths(item)]
+      for item in [data] + closure:
+        dependencies, _ = load_closure(item, catalog)
+        package_configuration(item, root(item),
+                              [path for dep in [item] + dependencies for path in paths(dep)])
+      output = args.work / (name + '.json')
+      request = dict(root=str(root(data)), source_dirs=data.get('sourceDirs') or ['src'],
+                     paths=ordered_paths, output=str(output))
+      request_path = args.work / (name + '-request.json')
+      request_path.write_text(json.dumps(request))
+      environment = dict(os.environ, SPRITE_CPM_LOAD_CHILD=str(request_path),
+                         SPRITE_CPM_PATH='0', SPRITE_CACHE_FILE='', SPRITE_FRONTEND_WARNINGS='0')
+      load_log = args.work / (name + '.log')
+      load_log.write_text('')
+      if time.monotonic() - started >= LOAD_PACKAGE_SECONDS:
+        raise TimeoutError('package time limit exceeded')
+      with load_log.open('w') as log:
+        remaining = max(1, int(LOAD_PACKAGE_SECONDS - (time.monotonic() - started)))
+        result = subprocess.run(['timeout', '--kill-after=5', str(remaining), 'prlimit', '--as=4000000000',
+                                 sys.executable, str(Path(__file__).resolve())],
+                                stdout=log, stderr=subprocess.STDOUT, env=environment)
+      if load_limit_reached(result.returncode, started):
+        raise TimeoutError('package time limit exceeded')
+      if result.returncode:
+        raise RuntimeError('load process exit ' + str(result.returncode))
+      row.update(json.loads(output.read_text()))
+      if any(value != 'pass' for value in row['modules'].values()):
+        row['result'] = 'exception'
+    except TimeoutError as error:
+      record = dict(phase=phase, package=identity, limit_seconds=LOAD_PACKAGE_SECONDS)
+      detail = 'time limit: ' + phase + ' ' + identity
+      if phase == 'load':
+        current, passed = load_progress(load_log)
+        record.update(module_in_progress=current, last_passed_module=passed)
+        detail += '; module in progress: ' + (current or 'none')
+        detail += '; last passed module: ' + (passed or 'none')
+      row.update(result='timeout', timeout=record, resolution=[str(error)])
+      time_limits.append(name)
+      print(name + ': ' + detail, flush=True)
+      try:
+        with (args.work / (name + '.log')).open('a') as log:
+          log.write(detail + '\n')
+      except (OSError, UnicodeError):
+        pass
+    except ValueError as error:
+      row.update(result='exception', resolution=[str(error)])
+    except Exception as error:
+      row.update(result='infrastructure', resolution=[normalize_failure(str(error))])
+    if row.get('acquisition') or row['resolution']:
+      try:
+        with (args.work / (name + '.log')).open('a') as log:
+          for record in row.get('acquisition', []):
+            for path in record['removed']:
+              log.write(record['package'] + ': source containment: removed non-regular entry ' +
+                        path + '\n')
+          if row['resolution']:
+            log.write('\n'.join(row['resolution']) + '\n')
+      except (OSError, UnicodeError):
+        if row['result'] != 'timeout':
+          raise
+    row['seconds'] = round(time.monotonic() - started, 3)
+    rows[name] = row
+    changed = load_comparison(row, pin)
+    if changed:
+      differences.append(name + ': ' + ', '.join(changed))
+    print(name, row['result'], row['seconds'], 'changed: ' + ', '.join(changed), flush=True)
+    (args.work / 'load-results.json').write_text(json.dumps(rows, indent=2) + '\n')
+  summary = 'CPM loads: %d packages, %d differences' % (len(rows), len(differences))
+  if time_limits:
+    summary += ', %d time limits (%s), %d other differences' % (
+        len(time_limits), ', '.join(time_limits), len(differences) - len(time_limits))
+  print(summary, flush=True)
+  return int(bool(differences))
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--compare', type=Path, help='offline raw CSV comparison')
@@ -346,6 +676,12 @@ def main():
           pin['result'] == 'exception' and not all(pin.get(key) for key in
               ('failure_class', 'failure_set'))):
         parser.error('invalid expected result for ' + name)
+  if expected and expected.get('mode') == 'load':
+    if not args.index or not args.work:
+      parser.error('a load run requires --index and --work')
+    if not os.environ.get('SPRITE_CPM_ARCHIVES') and not (args.cypm and args.sprite):
+      parser.error('network load acquisition requires --cypm and --sprite')
+    return run_loads(args, expected)
   if args.compare:
     if expected is None:
       parser.error('--compare requires --expected')
@@ -531,4 +867,7 @@ def main():
 
 
 if __name__ == '__main__':
-  sys.exit(main())
+  if os.environ.get('SPRITE_CPM_LOAD_CHILD'):
+    load_child(json.loads(Path(os.environ['SPRITE_CPM_LOAD_CHILD']).read_text()))
+  else:
+    sys.exit(main())

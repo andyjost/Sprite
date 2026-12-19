@@ -58,7 +58,8 @@ class IBackend(backends.IBackend):
     # old module object is alive (issue #114).
     M = getHandle(moduleobj).backend_handle
     if M is not None:
-      if M.shlib is not None:
+      if M.shlib is not None and not any(
+          library is M.shlib for library in _retired_libraries):
         _retired_libraries.append(M.shlib)
       M.retire(interp._its)
 

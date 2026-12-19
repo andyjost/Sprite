@@ -104,6 +104,23 @@ namespace curryrt { namespace platform {
       MultiByteToWideChar(CP_UTF8, 0, text.data(), (int) text.size(), &wide[0], n);
       return wide;
     }
+
+    std::wstring object_path(std::string const & path)
+    {
+      auto wide = widen(path);
+      // Both loader APIs append .dll to a filename without a dot. A final
+      // dot requests the exact filename; dots in parent directories do not
+      // count. Preserve existing extensions exactly as supplied to Windows.
+      auto const slash = wide.find_last_of(L"\\/");
+      auto const base = slash == std::wstring::npos ? 0 : slash + 1;
+      if(base < wide.size() && wide.find(L'.', base) == std::wstring::npos)
+      {
+        // GetModuleHandleExW requires backslashes for the adjusted path.
+        for(auto & c: wide) if(c == L'/') c = L'\\';
+        wide += L'.';
+      }
+      return wide;
+    }
   }
 
   bool start(Thread & thread, size_t stack_size, void * (*main)(void *), void * arg, std::string * error)
@@ -166,7 +183,7 @@ namespace curryrt { namespace platform {
 
   void * load(std::string const & path, std::string * error)
   {
-    HMODULE const module = LoadLibraryExW(widen(path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    HMODULE const module = LoadLibraryExW(object_path(path).c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if(!module && error) *error = last_error_text();
     return module;
   }
@@ -174,14 +191,14 @@ namespace curryrt { namespace platform {
   void * retain_loaded(std::string const & path)
   {
     HMODULE module = nullptr;
-    return GetModuleHandleExW(0, widen(path).c_str(), &module) ? module : nullptr;
+    return GetModuleHandleExW(0, object_path(path).c_str(), &module) ? module : nullptr;
   }
 
   bool loaded(std::string const & path)
   {
     HMODULE module = nullptr;
     // GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT: a query, not a load.
-    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, widen(path).c_str(), &module) && module;
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, object_path(path).c_str(), &module) && module;
   }
 
   void * symbol(void * handle, char const * name)

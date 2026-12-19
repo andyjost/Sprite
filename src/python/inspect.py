@@ -36,8 +36,8 @@ def isa(arg, what):
   from .objects.terms import Term, Symbol, DataType
   if isinstance(arg, Term):
     arg = arg._node
-  if isinstance(what, Term) and what.symbol is not None:
-    what = what.symbol._info
+  if isinstance(what, Term) and getattr(what, '.symbol') is not None:
+    what = getattr(what, '.symbol')._info
   elif isinstance(what, Symbol):
     what = what._info
   elif isinstance(what, DataType):
@@ -50,8 +50,8 @@ def isa(arg, what):
 @visitation.dispatch.on('what')
 def _isa(addr, what):
   from .objects.terms import Term, Symbol, DataType
-  if isinstance(what, Term) and what.symbol is not None:
-    return _isa(addr, what.symbol._info)
+  if isinstance(what, Term) and getattr(what, '.symbol') is not None:
+    return _isa(addr, getattr(what, '.symbol')._info)
   if isinstance(what, Symbol):
     return _isa(addr, what._info)
   if isinstance(what, DataType):
@@ -338,7 +338,7 @@ def geticurry(obj):
   '''
   from .objects.terms import Term, Symbol, DataType
   if isinstance(obj, Term):
-    obj = obj.symbol._info if obj.symbol is not None else obj._node
+    obj = getattr(obj, '.symbol')._info if getattr(obj, '.symbol') is not None else obj._node
   elif isinstance(obj, Symbol):
     obj = obj._info
   elif isinstance(obj, DataType):
@@ -396,8 +396,8 @@ def getimpl(obj):
       a function the backend made without a step.
   '''
   from .objects.terms import Term, Symbol
-  if isinstance(obj, Term) and obj.symbol is not None:
-    obj = obj.symbol._info
+  if isinstance(obj, Term) and getattr(obj, '.symbol') is not None:
+    obj = getattr(obj, '.symbol')._info
   elif isinstance(obj, Symbol):
     obj = obj._info
   if isinstance(obj, objects.CurryNodeInfo):

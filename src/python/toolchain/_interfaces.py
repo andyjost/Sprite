@@ -131,10 +131,14 @@ def write(icyfile, currypath=(), frontend=False):
       encode(snapshot(imports(icyfile), search_path(icyfile, currypath), frontend)) + '\n')
 
 def is_current(icyfile, currypath=()):
+  return stale_reason(icyfile, currypath) is None
+
+def stale_reason(icyfile, currypath=()):
+  '''Explain the verdict using only the reads that establish it.'''
   from ._findcurry import generation_for_source
   recorded = read(icyfile + SUFFIX)
   if recorded is None:
-    return False
+    return 'missing or invalid record'
   try:
     # Compare the receipt with the translation imports from the same generation.
     generation = generation_for_source(icyfile)
@@ -144,10 +148,12 @@ def is_current(icyfile, currypath=()):
       # The import record can outlive a missing translation record.
       names = _text_imports(icyfile) if os.path.isfile(icyfile) else None
     if names is not None and set(recorded) != set(names):
-      return False
+      return 'import list mismatch'
   except (OSError, ValueError):
-    return False
-  return current(recorded, search_path(icyfile, currypath))
+    return 'unreadable ICurry import list'
+  present = snapshot(recorded, search_path(icyfile, currypath))
+  changed = sorted(name for name in recorded if recorded[name] != present[name])
+  return 'changed: ' + ', '.join(changed) if changed else None
 
 def object_snapshot(names, searchdirs):
   '''Code generation also reads imported bodies for inlining and aliases.
