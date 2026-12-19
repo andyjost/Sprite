@@ -2497,7 +2497,7 @@
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 116,
-        "tests": 3
+        "tests": 5
       }
     },
     "unit_jit.py": {

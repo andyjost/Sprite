@@ -22,7 +22,8 @@ from .results import Bindings, Results
 
 _QUALIFIER = re.compile(r"(?<![A-Za-z0-9_'.])(?:[A-Z][A-Za-z0-9_']*\.)+(?=[A-Z])")
 
-# Only construction, conversion and type inference write term storage.
+# Only construction, conversion, type inference and state restoration write
+# term storage.
 # Keep the builtin writer so these paths also support slotted subclasses.
 _write_term = object.__setattr__
 
@@ -240,6 +241,15 @@ class Term:
 
   def __delattr__(self, name):
     raise AttributeError('a Curry term is immutable')
+
+  def __setstate__(self, state):
+    # Python's copy/pickle protocol restores dictionaries and slots separately.
+    # Slot restoration must use the same private writer as construction.
+    dictionary, slots = state if isinstance(state, tuple) else (state, {})
+    if dictionary is not None:
+      _write_term(self, '__dict__', {**self.__dict__, **dictionary})
+    for name, value in slots.items():
+      _write_term(self, name, value)
 
   @property
   def _signature(self):

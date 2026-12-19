@@ -1,12 +1,86 @@
 '''Issue #450: Python cannot assign or delete a Curry term's attributes.'''
 import cytest # from ./lib; must be first
 import copy
+import pickle
 from contextlib import nullcontext
 from unittest.mock import patch
 import curry
+from curry.objects.terms import Term, _write_term
+
+
+class Slotted(Term):
+  __slots__ = ('_operator_modules',)
+
+
+class WithDictionary(Term):
+  pass
 
 
 class TestImmutableTerms(cytest.TestCase):
+  def test_copy_storage(self):
+    for cls in (Term, Slotted, WithDictionary):
+      value = cls(curry._interpreter_, 1)
+      _write_term(value, 'payload', [1, 2])
+      with self.subTest(cls=cls.__name__):
+        shallow = copy.copy(value)
+        self.assertIs(type(shallow), cls)
+        self.assertIsNot(shallow, value)
+        self.assertIsNot(shallow.__dict__, value.__dict__)
+        self.assertIs(shallow.payload, value.payload)
+        self.assertIs(shallow._operator_modules, value._operator_modules)
+        self.assertEqual(curry.show(shallow), curry.show(value))
+        self.assertEqual(curry.typeof(shallow), curry.typeof(value))
+        # Live terms already cannot deepcopy/pickle their runtime ownership.
+        # Pin the old outcome with the pre-guard writer in this scope only.
+        for operation in (copy.deepcopy, pickle.dumps):
+          with patch.object(Term, '__setattr__', object.__setattr__):
+            with self.assertRaises(TypeError) as previous:
+              operation(value)
+          with self.assertRaises(type(previous.exception)) as current:
+            operation(value)
+          self.assertEqual(str(current.exception), str(previous.exception))
+        # Callers can supply a deepcopy memo retaining opaque runtime objects.
+        memo = {id(item): item for name, item in value.__dict__.items()
+                if name != 'payload'}
+        memo[id(value._operator_modules)] = value._operator_modules
+        deep = copy.deepcopy(value, memo)
+        self.assertIs(type(deep), cls)
+        self.assertIsNot(deep, value)
+        self.assertEqual(deep.payload, value.payload)
+        self.assertIsNot(deep.payload, value.payload)
+        self.assertIs(deep._operator_modules, value._operator_modules)
+        self.assertEqual(curry.show(deep), curry.show(value))
+        for copied in (shallow, deep):
+          for name in ('payload', '_operator_modules', 'symbol'):
+            with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+              setattr(copied, name, None)
+            with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+              delattr(copied, name)
+
+  def test_copy_and_pickle_python_state(self):
+    # Python-only state was copyable and picklable before the guard, including
+    # slots. It isolates restoration from the unpicklable runtime ownership.
+    for cls in (Term, Slotted, WithDictionary):
+      value = object.__new__(cls)
+      _write_term(value, 'payload', [1, 2])
+      _write_term(value, '_operator_modules', ([3],))
+      for operation in (copy.copy, copy.deepcopy,
+                        lambda item: pickle.loads(pickle.dumps(item))):
+        with self.subTest(cls=cls.__name__, operation=operation):
+          copied = operation(value)
+          self.assertIs(type(copied), cls)
+          self.assertIsNot(copied, value)
+          self.assertEqual(copied.payload, value.payload)
+          self.assertEqual(copied._operator_modules, value._operator_modules)
+          if operation is copy.copy:
+            self.assertIs(copied.payload, value.payload)
+            self.assertIs(copied._operator_modules, value._operator_modules)
+          else:
+            self.assertIsNot(copied.payload, value.payload)
+            self.assertIsNot(copied._operator_modules[0], value._operator_modules[0])
+          with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+            copied.payload = []
+
   def terms(self):
     module = curry.compile('data Box = Box Int\n'
         'data Record = Record { payload :: Int }\n'

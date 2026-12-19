@@ -145,6 +145,22 @@ class TestSurface(cytest.TestCase):
       self.assertIn(name, self.names)
     self.assertEqual(curry.DataClass.__bases__, (curry.Data,))
     self.assertEqual(curry.ConstructorClass.__bases__, (curry.DataClass,))
+    declaration = next(node for node in self.tree.body
+        if isinstance(node, ast.ClassDef) and node.name == 'ConstructorClass')
+    annotations = {node.target.id: ast.unparse(node.annotation)
+        for node in declaration.body if isinstance(node, ast.AnnAssign)}
+    module = curry.compile('data Box = Box Int\n', name='SurfaceMetadata450')
+    value = module.Box(7)
+    for name, cls in (('symbol', curry.Symbol), ('datatype', curry.DataType)):
+      with self.subTest(name=name):
+        self.assertEqual(annotations[name], 'ClassVar[%s]' % cls.__name__)
+        metadata = getattr(module.Box, name)
+        self.assertIsInstance(metadata, cls)
+        self.assertIs(getattr(value, name), metadata)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          setattr(value, name, metadata)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          delattr(value, name)
 
   def test_stream_surface(self):
     self.assertIn('stream', self.names)
