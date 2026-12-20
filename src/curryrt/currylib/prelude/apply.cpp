@@ -104,8 +104,8 @@ namespace curryrt { inline namespace
       );
     if(private_result)
     {
-      // Groundness can depend on C's bindings and narrowing decisions in
-      // a capture. A sibling may still be waiting on this shared redex.
+      // Groundness can depend on C's bindings and narrowing decisions.
+      // A sibling may still be waiting on this shared redex.
       // Publish the application only in C, preserving that sibling's check.
       *C->root = C->scan.copy_spine(C->root, replacement);
       return E_RESTART;
@@ -116,8 +116,8 @@ namespace curryrt { inline namespace
 
   static ValueSet const FREE_IN_CONFIGURATION{nullptr, 0, 'v'};
 
-  // Inspect only the demanded argument, including its partial captures and
-  // effective bindings and chosen generator instances. Never enter an
+  // Inspect only the demanded argument, including its effective bindings
+  // and chosen generator instances. Function values are leaves. Never enter an
   // undecided variable's shared generator. Applications left by normalization
   // are inspected structurally, without evaluating them.
   static bool wait_for_ground(
@@ -136,6 +136,12 @@ namespace curryrt { inline namespace
       {
         Cursor cur = visitor.cursor();
         if(cur.kind != 'p' || !seen.insert(cur).second)
+          continue;
+        // A function value is finished as it stands (#273, reading A).
+        // Its stored arguments impose no groundness demand, even in data.
+        // Match procN: PartApplic and PartialS (including exprS) are leaves.
+        // An evaluated set's Values constructor remains ordinary data.
+        if(is_partial(*cur->info))
           continue;
         if(inspect::isa_freevar(cur))
         {
