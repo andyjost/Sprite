@@ -25,6 +25,10 @@ reset and run the import lines again to read its source.  Held modules,
 terms and values belong to the previous session and become stale.  This
 lesson compiles the text again under the same name in the new session.
 
+Under interpret:off, changed text under the same name needs a new process
+once its compiled object has loaded; see
+[After an edit](../../docs/source/AfterAnEdit.rst).
+
 Run "make stage" at the repository root, then "./run" here.  expected.out
 records the output, including the stale-term message and the saved
 program's 42.  The matching detour has been removed; see

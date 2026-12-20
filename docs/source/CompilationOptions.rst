@@ -5,10 +5,7 @@ Compilation Options
 ===================
 
 Curry code runs the way Python code does: import it and it runs.  Nothing
-on this page needs to be configured for that.  The page is for the reader
-who wants to know what happens behind the import, how to choose between
-the interpreter, the just-in-time compiler and compilation ahead of time,
-what each platform supports and how to watch the choice at work.
+on this page needs to be configured for that.
 
 Three ways to run a function
 ============================
@@ -54,9 +51,15 @@ Compiled ahead of time
   ``interpret:off``, whatever the JIT settings say. ``curry.save`` writes such an object,
   or a program around it, for use elsewhere (:doc:`PythonAPI/UsingTheAPI`).
 
-The default combines them: current objects load, everything else starts
-interpreted and the functions that run often are compiled behind the
-scenes. The front end runs once per change of a module and not at all
+  A conflicting compiled object makes a source import start interpreted
+  under ``interpret:new`` and raises ``LoadError`` under
+  ``interpret:off`` (:doc:`AfterAnEdit`).
+
+Under the default flags, a usable current object loads; otherwise the
+module starts interpreted. The selected JIT compiles functions that run
+often, but the C++ backend cannot replace a compiled object already
+loaded under that module name.
+The front end runs once per change of a module and not at all
 when its products are current.
 
 The flags

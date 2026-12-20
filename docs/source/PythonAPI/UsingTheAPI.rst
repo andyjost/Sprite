@@ -3,7 +3,7 @@ Using the API
 =============
 
 Sprite lets Python build typed Curry computations and consume their
-answers.  This guide follows the boundary from a first call to streams.
+answers.
 Start Python in the checkout's ``examples/`` directory, as the
 :doc:`../Quickstart` describes;
 ``curry.path`` searches the lesson directories added below and the
@@ -323,8 +323,8 @@ import the owning module as needed.
     >>> P['=:='].symbol.fullname
     'Prelude.=:='
 
-``import_`` returns a loaded module as it was loaded, as an import in Python
-does. ``curry.reset()`` followed by the import reads an edited source.
+``import_`` returns a loaded module as it was loaded.
+``curry.reset()`` followed by the import reads an edited source.
 A PathLike or a string with a
 source suffix or path separator names a file; other strings name modules on
 ``curry.path``.
@@ -358,6 +358,9 @@ backend of the JIT runs in a child process; ``wait()`` joins all of them.
 Under LLVM there is nothing to wait for and both return at once.  ``reset(**flags)`` starts a new session,
 retains the search path, leaves Prelude registered and stales earlier
 terms, variables and modules.
+
+Reset keeps compiled objects loaded; see :doc:`../AfterAnEdit` for
+loading changed code in a new session or process.
 
 ``save(M, path)`` writes a shared object.
 ``load(path)`` registers it; loading the same file again returns the same

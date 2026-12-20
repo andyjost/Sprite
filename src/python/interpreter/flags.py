@@ -119,6 +119,12 @@ The following flags are available:
     jit:hot with jit_backend:cxx for background C++ compilation.
     The jit tiers govern functions that start interpreted in 'new' or 'all'.
 
+    A process keeps one compiled object for each module name until it ends.
+    Reset does not unload it. Loading a different compiled object for that
+    name raises ``LoadError`` under 'off'; start a new process to load it.
+    When the compiled object differs, 'new' imports the source interpreted
+    in the new session.
+
   * ``keep_temp_files``  (True | **False** | <str>)
 
     Keep temporary files and directories.  If a nonempty string is supplied,

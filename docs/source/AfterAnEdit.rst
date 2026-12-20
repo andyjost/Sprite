@@ -2,10 +2,8 @@
 After an edit
 =============
 
-This page shows how to read an edited Curry file in a running REPL or Python
-session, and how to use data that changes while a program runs. To read an
-edited file, use ``:reload`` in the REPL. In Python, call ``curry.reset()``,
-repeat the imports, and build the terms again.
+To read an edited file, use ``:reload`` in the REPL. In Python, call
+``curry.reset()``, repeat the imports, and build the terms again.
 
 Both start a new session. A session begins at process start or at
 ``curry.reset()`` and lasts until the next reset. Within a session, Sprite
@@ -13,6 +11,20 @@ loads a module only once under its name. Importing that name again returns
 the loaded module. To read its edited source, start a new session and
 import it again. Modules, terms, variables, and open evaluations held from
 the session before raise ``StaleError`` when they are used.
+
+A process keeps one compiled object for each module name until it ends.
+``curry.reset()`` does not unload it. In a new session, importing a
+replacement compiled object under ``interpret:off``, or loading it with
+``curry.load``, raises ``LoadError``.
+
+.. code-block:: text
+
+   curry.exceptions.LoadError: Cannot load compiled object for module 'Answer': this process already mapped a different object for that name. Start a new process; curry.reset() does not unload compiled objects.
+
+Start a new process to use the changed compiled object. Under the default
+flags, a new session reads the edited source. It starts interpreted when
+there is no current compiled object or the process already holds a
+different one for that name.
 
 Sprite reads code from a file on the search path at import, or from text
 passed to ``curry.compile``. Python supplies values through ``curry.term``
@@ -62,10 +74,8 @@ Start Python in the same directory, with ``answer = 41`` in the file again:
     >>> curry.eval(old).one()
     41
 
-Edit it to ``answer = 42``. As with a Python module, importing the name
-again returns the module that is already loaded; the edited file is read
-after ``curry.reset()``. The term built before the edit still gives the old
-answer. Reset, import, and build the term again:
+Edit it to ``answer = 42``. The term built before the edit still gives
+the old answer. Reset, import, and build the term again:
 
     >>> curry.eval(old).one()
     41
@@ -229,6 +239,7 @@ from about 38 queries per change at 100 facts, or 33 at 1000 facts. These
 counts are estimates from the medians. Each fresh module stays loaded
 until a reset, even after you drop your Python references to it.
 
-Facts that change with the program's source use the edit loop above. For
-larger programs that pass data as values, see :ref:`the dependency solver
+After changing facts in the program's source, reload the program in a
+new session. For larger programs that pass data as values, see
+:ref:`the dependency solver
 <example-15>` and :ref:`scheduling <example-16>`.

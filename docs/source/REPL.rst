@@ -76,7 +76,8 @@ These PAKCS options are accepted in addition to Sprite's session flags:
 
 Unknown options are errors. Successful commands exit 0, errors and suspended
 computations exit 1, and evaluation without a value exits 2. At the interactive
-prompt, errors keep the session open; ``:quit`` returns the last status.
+prompt, the REPL accepts another command after an error; ``:quit`` returns
+the current status.
 
 The prompt names the loaded module.  The Prelude is loaded at the start.
 The REPL runs on the C++ runtime with the flags of ``SPRITE_INTERPRETER_FLAGS`` (see
@@ -109,12 +110,14 @@ strings.
     expressions of ``:eval`` and ``:type`` see the symbols of that module
     and of the Prelude and nothing else: the imports of the module are
     not in scope at the prompt. To use a library at the prompt, define a
-    wrapper or re-export the library from the loaded module. ``:load``
-    starts a new session, as ``:reload`` does, and reads every source again,
-    an edited one included. It drops the ``:add`` scope. When the load fails,
+    wrapper or re-export the library from the loaded module.
+    When replacing a loaded program or ``:add`` scope, ``:load`` starts
+    a new session, as ``:reload`` does, and reads edited sources again.
+    The first ``:load`` in a fresh REPL uses the current session.
+    It drops the ``:add`` scope. When the load fails,
     the prompt returns to the Prelude and ``:reload`` tries the program again.
-    Under ``interpret:off`` the session continues and a module that it has
-    loaded is used as loaded; use ``:set interpret new``.
+    Under ``interpret:off`` a changed compiled object raises ``LoadError``;
+    start a new process to load it.
 
 ``:reload``
     Starts a new session and loads the program and ordered ``:add`` scope
@@ -123,8 +126,9 @@ strings.
     name are those of the program it loads.
     After a load error, the prompt is at Prelude with empty scope; the old
     program does not answer. The program and ``:add`` names stay remembered
-    for the next ``:reload``. Under ``interpret:off`` it is refused; use
-    ``:set interpret new``. See :doc:`AfterAnEdit` for an edit and reload
+    for the next ``:reload``. Under ``interpret:off`` a changed compiled
+    object raises ``LoadError``; start a new process to load it.
+    See :doc:`AfterAnEdit` for an edit and reload
     at the prompt.
 
 ``:eval EXPR``
@@ -148,7 +152,7 @@ strings.
     ``:reload`` or flag change retries them; ``:load`` replaces them.
 
 ``:quit``
-    Exits with the last evaluation status (initially 0). EOF does the same.
+    Exits with the current status (initially 0). EOF does the same.
 
 Commands can also be given on the command line. Each starts with its
 colon and takes the words that follow it. For example:
@@ -278,10 +282,10 @@ Both have status 1. A search without a value prints
 ``*** No value found!`` on standard output, with status 2. Success has
 status 0, including an ``IO ()`` action whose result line is suppressed.
 
-A command-line error ends the process. At the prompt the session continues;
-``:quit`` and EOF return the status of the last evaluation. A successful
-subsequent evaluation clears an earlier failure. Type and load commands
-keep that status. For example:
+A command-line error ends the process. At the prompt, the REPL accepts
+another command. ``:quit`` and EOF return the current status. A successful
+evaluation clears an earlier failure. A failed load sets status 1.
+For example:
 
 .. code-block:: bash
 
