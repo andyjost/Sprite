@@ -267,12 +267,15 @@ Each known exception has one of five classes:
 5. An external tool is absent, or the package is broken upstream under
    PAKCS too.
 
-The open entry is ``currypp`` 3.2.0: the Contracts and DefaultRules checks
-of seven-element bubble sorts over functional patterns do not finish
-(#247, #242), because of the recomputation cost of #251. The rest of the
-package passes its available checks. :doc:`Status` lists known defects,
-such as the functional-pattern sharing defect
-`#251 <https://github.com/andyjost/Sprite/issues/251>`_.
+The Contracts and DefaultRules seven-element bubble-sort checks in ``currypp``
+3.2.0 exceed their recorded time limits (#247, #242). The sharing defect in
+#251 makes the Contracts check recompute exponentially. IntegratedCode passes
+31 checks, DeterministicOperations passes nine, and DefaultRules passes its
+two BreakWhere checks before timing out; optional SQL integration was skipped.
+The pinned index contains 60 packages with test suites: 46 pass, 13 have
+documented exceptions, and currypp remains open.
+:doc:`Status` lists known defects, such as the functional-pattern sharing
+defect `#251 <https://github.com/andyjost/Sprite/issues/251>`_.
 
 .. include:: CompatibilityTables.inc
    :start-after: begin-packages
