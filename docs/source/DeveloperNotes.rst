@@ -261,11 +261,12 @@ inode, size and modification time of every input stay unchanged; that memo
 is discarded when the load ends. Pinned installed-library products retain their
 existing receipts; verified pins copied into private compile jobs receive a local
 completion manifest.
-If another tool runs the front end on an imported module and its source is
-then restored with its old timestamp, the front end's interface copy can
-disagree with Sprite's copy beside ``.icy``. Sprite does not repair this
-disagreement during direct conversion, so the ICurry reader can refuse the
-result as stale; this limit is shared with the front end and PAKCS (#419).
+When an unloaded import's front-end interfaces disagree with Sprite's copies
+beside ``.icy``, direct conversion does not reconcile them and can produce
+ICurry that Sprite's reader rejects as stale. One way to create the
+disagreement is to run the front end on changed source and then restore the
+source with its old timestamp; that timestamp limit is shared with the front
+end and PAKCS (#419).
 
 The ICurry cache keys a compile by the source and dependency inputs before
 and after it, refusing storage when an existing input differs; only previously
@@ -530,6 +531,11 @@ under ``interpret:new`` (``tests/unit_curry2icurry.py``,
 
 Compile error notes
 ===================
+
+``CompileError`` retains the original diagnostic in ``report``, exposes its
+source position as ``line`` and ``column``, and attaches diagnostic blocks as
+exception notes. Ordinary path shortening in notes stops at whitespace after
+a known directory prefix.
 
 Notes additionally shorten selected existing spaced paths under known
 directory prefixes. Ordinary prefix substitution remains, including
