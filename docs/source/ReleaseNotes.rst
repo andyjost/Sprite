@@ -2,8 +2,8 @@
 Release Notes
 =============
 
-0.9.0a4 (DATE)
-==============
+0.9.0a4 (2026-12-20)
+====================
 
 This release adds depth-first search and removes ``curry.reload``; after
 editing a program, reset the interpreter and import it again. It also adds
