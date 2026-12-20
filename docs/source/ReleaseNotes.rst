@@ -2,210 +2,200 @@
 Release Notes
 =============
 
-Unreleased
-==========
+0.9.0a4 (DATE)
+==============
 
-Assigning or deleting any attribute of a Curry term in Python now raises
-``AttributeError`` stating that the term is immutable (#450).
-Ground normalization (``$##`` and ``groundNormalForm``, including the
-``$##>`` and ``$##<`` set-function forms) now accepts a function value
-without inspecting its stored arguments, even inside data, so a stored
-free variable no longer suspends the check as it does in PAKCS (#273).
-Demanded non-strict self-bindings hidden by further bindings and decided
-choices now fail instead of repeating (#448).
+This release adds a depth-first search option and changes how a program
+is loaded after an edit. It also fixes imports during concurrent use,
+compiled-module builds and cached LLVM code after a reset.
 
-A process keeps one compiled object for each module name for its whole life.
-A loaded module stays as it is. If the process has already mapped its
-compiled object, importing different compiled bytes under that name in
-a new session uses the current image with one notice under
-``interpret:new``. Under ``interpret:off``, or at an explicit object
-load, it raises ``LoadError``. A new process can load the changed
-object (#343).
-With a program loaded, the REPL's ``:load`` and ``:reload`` start a new session
-in every mode, reading edited modules and their imports again. Under
-``interpret:off``, a changed object raises ``LoadError``. After a compile or
-load error the prompt is at Prelude, the old program does not answer, and
-the next ``:reload`` tries again (decided 2026-12-06).
+- The interpreter flag ``search`` selects the order of a search: ``fair``, the
+  default and the order of the Fair Scheme, or ``dfs``, depth-first with the left
+  alternative first. A search that ends without an error finds the same values
+  under both; their sequence can differ. Two things read the sequence: the list
+  that the I/O action ``values2list`` returns, and the values that arrive before
+  an error. Under ``dfs`` the left alternative
+  runs to its end, or until it waits on a free variable, before the next one
+  starts, so the queue holds the alternatives beside the current path and the
+  waiting ones. An alternative that never ends hides the values after it. Set
+  the flag with ``curry.reset(search='dfs')``, with
+  ``SPRITE_INTERPRETER_FLAGS=search:dfs`` or with ``:set search dfs`` in the REPL,
+  or select the order of one evaluation with ``curry.eval(goal, search='dfs')``
+  and ``curry.solve(goal, search='dfs')``.
 
-An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
-the modules it imports from their images and does not load their compiled
-objects. A batch on Windows completes in one run (#332, #333).
-A build that stops at C++ (``--cxx`` without ``--so``) no longer compiles
-the objects of the modules it imports.
+- ``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
+  the import lines again. Compiling under a loaded name now asks for
+  ``curry.reset()`` and another compile, or omitting ``name=`` and the module
+  header for a fresh module. Errors from checking products or sources against
+  the loaded module's records now ask to reset the interpreter and import again
+  (decided 2026-12-05; #330, #334, #349, #350, #351, #353, #358, #363).
+  Loading a different compiled object under a previously mapped name
+  requires a new process.
+- A process keeps one compiled object for each module name for its whole life.
+  A loaded module stays as it is. If the process has already mapped its
+  compiled object, importing different compiled bytes under that name in
+  a new session uses the current image with one notice under
+  ``interpret:new``. Under ``interpret:off``, or at an explicit object
+  load, it raises ``LoadError``. A new process can load the changed
+  object (#343).
+  With a program loaded, the REPL's ``:load`` and ``:reload`` start a new session
+  in every mode, reading edited modules and their imports again. Under
+  ``interpret:off``, a changed object raises ``LoadError``. After a compile or
+  load error the prompt is at Prelude, the old program does not answer, and
+  the next ``:reload`` tries again (decided 2026-12-06).
+- An import of a loaded module no longer warns when its source changed, as
+  an import in Python does not. ``importlib.reload`` on
+  a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
+  import again, and a missing-symbol error names them when the source
+  changed (decided 2026-12-05 and 2026-12-06).
+- ``curry.save`` publishes the object and its record of imports as whole files.
+  A save over a file that the process has loaded no longer changes the loaded
+  object (#357). Saving requires write permission in the destination directory,
+  even when the existing file is writable. A destination that is a symbolic
+  link is replaced by the saved file; the file it named is left as it is. On
+  Windows a save can be refused while another process has the destination or
+  its record open.
+- ``curry.wait()`` now waits for LLVM hot compilation and cache publication
+  of functions already hot at the call. ``curry.wait(module)`` selects that
+  module's hot functions; queued work in a stopped tier or work without a live
+  worker is left intact, and posted swaps take effect at a scheduler
+  safepoint or the next evaluation (#372).
+- On POSIX, a ``..`` component after a symbolic link to an existing directory
+  now steps to the parent of the link's target. This applies to file arguments
+  and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
+  ``path`` argument of an import. Imports, the REPL, command-line inputs and
+  outputs, and saved-module loads use that selection and keep source products
+  beside the source. Windows keeps its native path normalization (#367, #376).
+- A flag change after loading a literate file now keeps the program.
 
-``curry.save`` publishes the object and its record of imports as whole files.
-A save over a file that the process has loaded no longer changes the loaded
-object (#357). Saving requires write permission in the destination directory,
-even when the existing file is writable. A destination that is a symbolic
-link is replaced by the saved file; the file it named is left as it is. On
-Windows a save can be refused while another process has the destination or
-its record open.
+- Assigning or deleting any attribute of a Curry term in Python now raises
+  ``AttributeError`` stating that the term is immutable (#450).
+  Ground normalization (``$##`` and ``groundNormalForm``, including the
+  ``$##>`` and ``$##<`` set-function forms) now accepts a function value
+  without inspecting its stored arguments, even inside data, so a stored
+  free variable no longer suspends the check as it does in PAKCS (#273).
+  Demanded non-strict self-bindings hidden by further bindings and decided
+  choices now fail instead of repeating (#448).
+- Reads of a kept ``curry.info`` record's ``name``, ``file``, ``symbols``
+  and ``types`` raise ``StaleError`` after a reset, as a new ``curry.info``
+  call does (#326).
+- A kept data-type record refuses its reads after a reset and keeps its
+  equality and its hash (#348).
+- The term and iterator records that told versions of a module apart within
+  a session are removed with ``curry.reload``; immutable module tokens still
+  check selected instances, their resolved dictionary owners and symbol-map
+  cache keys across an import rollback and retry. Held-object errors and their
+  texts after a reset are unchanged. Dictionary-selection and symbol-publication
+  errors now name ``curry.reset()`` (decided 2026-12-05).
+- An explicitly compiled ``Interactive_`` module now stays registered so its
+  instances remain usable by typed calls, and compiling under that name again
+  raises ``ModuleExistsError``; reset and compile again, or omit ``name=``
+  and the module header for a fresh module (#316).
 
-``curry.wait()`` now waits for LLVM hot compilation and cache publication
-of functions already hot at the call. ``curry.wait(module)`` selects that
-module's hot functions; queued work in a stopped tier or work without a live
-worker is left intact, and posted swaps take effect at a scheduler
-safepoint or the next evaluation (#372).
+- An explicit C++ build with ``sprite-make`` (``--cxx`` or ``--so``) reads
+  the modules it imports from their images and does not load their compiled
+  objects. A batch on Windows completes in one run (#332, #333).
+  A build that stops at C++ (``--cxx`` without ``--so``) no longer compiles
+  the objects of the modules it imports.
+- On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
+- On a case-insensitive volume, a path that spells the installation in another
+  case is now recognized as the installed library, so an import no longer writes
+  its products into the installation (#230).
+- A compile error now shows the front end's whole diagnostic below its first line (#285).
+- Modules with overlapping rules now import even when they use no name from
+  the Prelude. This also fixes modules that define their own choice operator
+  and modules with an unimplemented external function (#298).
+- Module images now track indirectly imported constructors, preventing wrong
+  results when an image written against a changed dependency is reused in a
+  later process; existing module images and ordinary compiled module objects are
+  rebuilt once, when needed, after upgrading. In a source checkout, run
+  ``make stage`` after updating, before preparing or testing modules (#329).
+- The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
 
-On POSIX, a ``..`` component after a symbolic link to an existing directory
-now steps to the parent of the link's target. This applies to file arguments
-and to directories given in ``CURRYPATH``, in ``curry.path`` or in the
-``path`` argument of an import. Imports, the REPL, command-line inputs and
-outputs, and saved-module loads use that selection and keep source products
-beside the source. Windows keeps its native path normalization (#367, #376).
+- After a reset, the LLVM JIT checks the constants of cached native code
+  against the current bytecode before reusing a link. An edited dependency
+  that changes those constants now causes the cached object to be linked
+  again, so an imported constructor keeps its current tag (#368).
+- Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
+  bytecode and image literals instead of retaining a new copy of the Prelude
+  at every reset. Held objects still raise ``StaleError`` (#364).
 
-The term and iterator records that told versions of a module apart within
-a session are removed with ``curry.reload``; immutable module tokens still
-check selected instances, their resolved dictionary owners and symbol-map
-cache keys across an import rollback and retry. Held-object errors and their
-texts after a reset are unchanged. Dictionary-selection and symbol-publication
-errors now name ``curry.reset()`` (decided 2026-12-05).
+- A compiled module waiting for the loader gate checks its imports again.
+  Changed saved dependencies use the source-import fallback when the target
+  is not already loaded and source is available; otherwise the load raises
+  ``LoadError``. A reset interrupts the waiting load with ``StaleError``
+  and asks the caller to import again (#336).
+- A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
+  a module that was loaded from compiled code (#308).
+- Concurrent type resolution no longer raises a missing-module error when
+  expression compilation removes its temporary module, and an instance scan
+  interrupted by reset no longer repopulates the cleared cache with instances
+  from the previous session (#306, #307).
+- Concurrent parsing and source imports no longer raise ``ReentrancyError``
+  when a translation builds its private interface view or copies a dependency
+  from a read-only product directory while another thread owns the runtime
+  heap. The fault could occur with or without the GIL when the ICurry cache
+  missed (#300). Private copying and cleanup reject public reentry while their
+  directory lock is held. Copying also waits for a complete loaded-object
+  record and verifies the copied products against it.
+- Concurrent parsing, importing, and type resolution now copy the loaded-module
+  registry before reading its entries. On free-threaded Python this prevents
+  ``RuntimeError: dictionary changed size during iteration`` when another
+  thread imports a module (#302).
+- An import of a nested module that another thread's reset interrupts
+  between the creation of its parent packages now raises ``StaleError``,
+  which asks the caller to import again, instead of a bare ``KeyError``
+  (#324).
+- Importing a module that replaces a namespace no longer sees temporary package
+  children from another thread's image optimizer (#320).
+- Image preparation during an import or compile now retries or names a
+  missing dependency or parent package when another thread resets the
+  interpreter, instead of raising a bare ``KeyError`` (#322).
+- Competing imports now bind and publish a module's image in one transaction
+  (#328).
+- An import whose completed image preparation predates a reset now raises
+  ``StaleError``, asking the caller to import again, instead of publishing
+  native symbols from the old session in a module of the new session (#325).
+- The bootstrap used by ``curry.compile`` with ``interpret:off`` now protects
+  its dependency view and temporary native module through rendering. A reset
+  waits for that module's retirement before entering the native
+  gate; a stale view raises ``StaleError`` before binding (#331). An import or
+  compilation whose plan fails after the interpreter was reset raises
+  ``StaleError``, and the caller repeats the import or compilation.
 
-After a reset, the LLVM JIT checks the constants of cached native code
-against the current bytecode before reusing a link. An edited dependency
-that changes those constants now causes the cached object to be linked
-again, so an imported constructor keeps its current tag (#368).
+- A free variable of a term built from Python is marked by a private runtime
+  descriptor. A call of ``Prelude.unknown`` written in Curry is an ordinary
+  call, evaluated where it stands, including inside a global initializer.
+  The inliner keeps a call whose inlining would bring a free-variable
+  declaration into the caller, so the result of a program with ``Data.Global``
+  does not depend on the inline budget. A function value storing a Python-built
+  variable no longer compares equal to one storing a call of ``unknown``.
+  The compiler generation is 35; products of generation 34 are made again at
+  the first import (#275).
+- Under the fair order with time rotation, a deep evaluation could spend each
+  turn on the descent to the place where it had stopped and do almost no new
+  work. A turn now gets a minimum of steps that grows with the depth of its
+  stack, and a deadline of 100 quanta, before it yields to a waiting
+  alternative (#290).
+- A Python primitive that calls ``curry.eval`` could keep its alternative
+  running long past its turn in a fair search with time rotation, because the
+  nested evaluation took the signal that ends a turn. The outer search now
+  sees that signal when the nested evaluation ends (#294).
 
-An import of a loaded module no longer warns when its source changed, as
-an import in Python does not. ``importlib.reload`` on
-a Curry module raises ``ImportError`` that names ``curry.reset()`` and the
-import again, and a missing-symbol error names them when the source
-changed (decided 2026-12-05 and 2026-12-06).
+Known limits
+------------
 
-``curry.reload`` is removed. After an edit, call ``curry.reset()`` and run
-the import lines again. Compiling under a loaded name now asks for
-``curry.reset()`` and another compile, or omitting ``name=`` and the module
-header for a fresh module. Errors from checking products or sources against
-the loaded module's records now ask to reset the interpreter and import again
-(decided 2026-12-05; #330, #334, #349, #350, #351, #353, #358, #363).
-Loading a different compiled object under a previously mapped name
-requires a new process.
-
-Repeated ``curry.reset()`` calls under ``interpret:all`` reuse identical
-bytecode and image literals instead of retaining a new copy of the Prelude
-at every reset. Held objects still raise ``StaleError`` (#364).
-
-A flag change after loading a literate file now keeps the program.
-
-A compiled module waiting for the loader gate checks its imports again.
-Changed saved dependencies use the source-import fallback when the target
-is not already loaded and source is available; otherwise the load raises
-``LoadError``. A reset interrupts the waiting load with ``StaleError``
-and asks the caller to import again (#336).
-
-Reads of a kept ``curry.info`` record's ``name``, ``file``, ``symbols``
-and ``types`` raise ``StaleError`` after a reset, as a new ``curry.info``
-call does (#326).
-
-A kept data-type record refuses its reads after a reset and keeps its
-equality and its hash (#348).
-
-Concurrent type resolution no longer raises a missing-module error when
-expression compilation removes its temporary module, and an instance scan
-interrupted by reset no longer repopulates the cleared cache with instances
-from the previous session (#306, #307).
-
-Concurrent parsing and source imports no longer raise ``ReentrancyError``
-when a translation builds its private interface view or copies a dependency
-from a read-only product directory while another thread owns the runtime
-heap. The fault could occur with or without the GIL when the ICurry cache
-missed (#300). Private copying and cleanup reject public reentry while their
-directory lock is held. Copying also waits for a complete loaded-object
-record and verifies the copied products against it.
-
-Concurrent parsing, importing, and type resolution now copy the loaded-module
-registry before reading its entries. On free-threaded Python this prevents
-``RuntimeError: dictionary changed size during iteration`` when another
-thread imports a module (#302).
-
-An import of a nested module that another thread's reset interrupts
-between the creation of its parent packages now raises ``StaleError``,
-which asks the caller to import again, instead of a bare ``KeyError``
-(#324).
-
-A ``curry.load`` no longer fails with ``LoadError`` while another thread saves
-a module that was loaded from compiled code (#308).
-
-Modules with overlapping rules now import even when they use no name from
-the Prelude. This also fixes modules that define their own choice operator
-and modules with an unimplemented external function (#298).
-
-An explicitly compiled ``Interactive_`` module now stays registered so its
-instances remain usable by typed calls, and compiling under that name again
-raises ``ModuleExistsError``; reset and compile again, or omit ``name=``
-and the module header for a fresh module (#316).
-
-On a case-insensitive volume, a path that spells the installation in another
-case is now recognized as the installed library, so an import no longer writes
-its products into the installation (#230).
-
-A compile error now shows the front end's whole diagnostic below its first line (#285).
-
-Importing a module that replaces a namespace no longer sees temporary package
-children from another thread's image optimizer (#320).
-
-Image preparation during an import or compile now retries or names a
-missing dependency or parent package when another thread resets the
-interpreter, instead of raising a bare ``KeyError`` (#322).
-
-Module images now track indirectly imported constructors, preventing wrong
-results when an image written against a changed dependency is reused in a
-later process; existing module images and ordinary compiled module objects are
-rebuilt once, when needed, after upgrading. In a source checkout, run
-``make stage`` after updating, before preparing or testing modules (#329).
-
-Competing imports now bind and publish a module's image in one transaction
-(#328).
-
-An import whose completed image preparation predates a reset now raises
-``StaleError``, asking the caller to import again, instead of publishing
-native symbols from the old session in a module of the new session (#325).
-
-The bootstrap used by ``curry.compile`` with ``interpret:off`` now protects
-its dependency view and temporary native module through rendering. A reset
-waits for that module's retirement before entering the native
-gate; a stale view raises ``StaleError`` before binding (#331). An import or
-compilation whose plan fails after the interpreter was reset raises
-``StaleError``, and the caller repeats the import or compilation.
-
-The product cache no longer hands a build an object compiled in another directory, which made a later build fail to find the module (#286).
-
-The interpreter flag ``search`` selects the order of a search: ``fair``, the
-default and the order of the Fair Scheme, or ``dfs``, depth-first with the left
-alternative first. A search that ends without an error finds the same values
-under both; their sequence can differ. Two things read the sequence: the list
-that the I/O action ``values2list`` returns, and the values that arrive before
-an error. Under ``dfs`` the left alternative
-runs to its end, or until it waits on a free variable, before the next one
-starts, so the queue holds the alternatives beside the current path and the
-waiting ones. An alternative that never ends hides the values after it. Set
-the flag with ``curry.reset(search='dfs')``, with
-``SPRITE_INTERPRETER_FLAGS=search:dfs`` or with ``:set search dfs`` in the REPL,
-or select the order of one evaluation with ``curry.eval(goal, search='dfs')``
-and ``curry.solve(goal, search='dfs')``.
-
-Under the fair order with time rotation, a deep evaluation could spend each
-turn on the descent to the place where it had stopped and do almost no new
-work. A turn now gets a minimum of steps that grows with the depth of its
-stack, and a deadline of 100 quanta, before it yields to a waiting
-alternative (#290).
-
-On Windows, Sprite now uses the clang-cl of the Visual Studio installation before a clang-cl on PATH. The standard library of Visual Studio 2026 accepts clang 22 or newer and rejected an older clang-cl found first on PATH (#292).
-
-A Python primitive that calls ``curry.eval`` could keep its alternative
-running long past its turn in a fair search with time rotation, because the
-nested evaluation took the signal that ends a turn. The outer search now
-sees that signal when the nested evaluation ends (#294).
-
-A free variable of a term built from Python is marked by a private runtime
-descriptor. A call of ``Prelude.unknown`` written in Curry is an ordinary
-call, evaluated where it stands, including inside a global initializer.
-The inliner keeps a call whose inlining would bring a free-variable
-declaration into the caller, so the result of a program with ``Data.Global``
-does not depend on the inline budget. A function value storing a Python-built
-variable no longer compares equal to one storing a call of ``unknown``.
-The compiler generation is 35; products of generation 34 are made again at
-the first import (#275).
+- A functional-pattern binding can still lose call-time choice in a shared
+  application (#251), returning four pairs where only ``(0,0)`` and
+  ``(1,1)`` are right. This defect was already present in 0.9.0a3.
+- The Contracts and DefaultRules checks of ``currypp`` 3.2.0 do not finish
+  their seven-element bubble sorts over functional patterns (#247, #242),
+  because of the recomputation cost of #251; the rest of the package passes
+  its available checks. It remains the one open package among the 60 pinned
+  CPM checks, with 46 passes and 13 documented exceptions.
+- Property reads still lack the heap guard needed for concurrent use
+  (#195). Reading whether a function is JIT-compiled can still race with
+  native updates (#196).
 
 0.9.0a3 (2026-11-10)
 ====================

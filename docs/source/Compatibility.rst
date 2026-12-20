@@ -267,8 +267,10 @@ Each known exception has one of five classes:
 5. An external tool is absent, or the package is broken upstream under
    PAKCS too.
 
-The open entry is ``currypp``: Contracts times out (#247, caused by #251),
-and DefaultRules times out (#242). :doc:`Status` lists known defects,
+The open entry is ``currypp`` 3.2.0: the Contracts and DefaultRules checks
+of seven-element bubble sorts over functional patterns do not finish
+(#247, #242), because of the recomputation cost of #251. The rest of the
+package passes its available checks. :doc:`Status` lists known defects,
 such as the functional-pattern sharing defect
 `#251 <https://github.com/andyjost/Sprite/issues/251>`_.
 
