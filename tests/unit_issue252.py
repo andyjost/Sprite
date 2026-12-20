@@ -65,7 +65,8 @@ ordinary x = (if (id $! x) then 3 else 4) ? narrow x
 
 
 def check_wait(goal, types=('Bool',), siblings=('2', '1'),
-               bindings=((0, True),), result=('0',), collect=False):
+               bindings=((0, True),), result=('0',), collect=False,
+               finished=False):
   from curry import inspect
   from curry.backends.cxx import curryrtbindings as native
   curry.reset(interpret='all', jit='off', rotation='steps:65536', checker=True)
@@ -93,6 +94,10 @@ def check_wait(goal, types=('Bool',), siblings=('2', '1'),
     else:
       suspended = False
     assert sorted(answers) == sorted(siblings), (answers, siblings)
+    if finished:
+      assert not suspended, 'function capture suspended'
+      assert rts.queue_size == 0, rts.queue_size
+      return
     assert suspended, 'search exhausted instead of suspending'
     assert rts.queue_size == 1, rts.queue_size
     vids = [inspect.fwd_chain_target(v).successors[0] for v in variables]
@@ -199,26 +204,29 @@ class TestBoundWait(cytest.TestCase):
     self.child("check_wait('forkWait')")
 
   def test_capture_binding_introduces_free_variable(self):
-    self.child("check_wait('capture', types=('[Bool]', 'Bool'), siblings=(), "
-               "bindings=((0, ('list', 1)), (1, True)))")
+    # #273 reading A: finish before the captured variable needs any binding.
+    self.child("check_wait('capture', types=('[Bool]', 'Bool'), "
+               "siblings=('0',), finished=True)")
 
   def test_capture_binding_through_two_variables(self):
+    # #273 reading A: the capture imposes no wait for the binding chain.
     self.child("check_wait('captureChain', types=('[Bool]', 'Bool', 'Bool'), "
-               "siblings=(), bindings=((0, ('list', 1)), "
-               "(1, ('var', 2)), (2, True)))")
+               "siblings=('0',), finished=True)")
 
   def test_capture_narrowed_constructor_keeps_free_arguments(self):
+    # #273 reading A: finish before choosing cons or binding its fields.
     self.child("check_wait('captureList', types=('[Bool]', 'Bool', '[Bool]'), "
-               "siblings=(), bindings=((0, ('narrow_cons', 1, 2)), "
-               "(1, True), (2, [])))")
+               "siblings=('0',), finished=True)")
 
   def test_capture_narrowed_constructor_ignores_other_branch(self):
+    # #273 reading A: finish before choosing nil, with no capture inspection.
     self.child("check_wait('captureList', types=('[Bool]', 'Bool', '[Bool]'), "
-               "siblings=(), bindings=((0, ('narrow_nil', 1, 2)),))")
+               "siblings=('0',), finished=True)")
 
   def test_capture_after_curry_narrowing(self):
-    self.child("check_wait('captureNarrow', types=('[Bool]',), siblings=('0',), "
-               "bindings=(((0, 0), True), ((0, 1), [])))")
+    # #273 reading A: both narrowed lists pass without waiting on cons fields.
+    self.child("check_wait('captureNarrow', types=('[Bool]',), "
+               "siblings=('0', '0'), finished=True)")
 
   def test_no_spin(self):
     self.child("check_wait('gnf')\nprint('suspended and resumed')")
