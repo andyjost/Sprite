@@ -234,6 +234,9 @@ its old stamp before replacement and must be certified by a subsequent build.
 The ICurry sidecar, generated C++ and ABI stamp record imported interface
 digests (and imported ICurry for C++ inlining), so changed imports make
 the corresponding products stale too.
+Sprite does not coordinate two builds of one module that run at the same
+time, including builds of different source revisions; run one build of a
+module at a time.
 
 A reader checks a product before importing its dependencies and rechecks
 its file identity/stamp afterward, retrying if a producer replaced it.
@@ -258,6 +261,12 @@ inode, size and modification time of every input stay unchanged; that memo
 is discarded when the load ends. Pinned installed-library products retain their
 existing receipts; verified pins copied into private compile jobs receive a local
 completion manifest.
+If another tool runs the front end on an imported module and its source is
+then restored with its old timestamp, the front end's interface copy can
+disagree with Sprite's copy beside ``.icy``. Sprite does not repair this
+disagreement during direct conversion, so the ICurry reader can refuse the
+result as stale; this limit is shared with the front end and PAKCS (#419).
+
 The ICurry cache keys a compile by the source and dependency inputs before
 and after it, refusing storage when an existing input differs; only previously
 missing interfaces may enter the resulting key. An edit reverted while the
@@ -266,6 +275,15 @@ An edit during a load or a compile that keeps the file's size and modification
 time is outside the rules.
 Import scanning shares the comment-aware header tokenizer, including comments
 between import tokens.
+
+Spaced positioned paths use the longest existing candidate found within 64
+probes per line; relative candidates resolve from the reader's working
+directory. Missing files, another working directory or budget exhaustion
+can leave only the whitespace-free suffix protected during replay. An
+unresolved spaced header alone does not make a report cacheable; another
+recognized header can admit the whole report, subject to the missing-import
+veto. Quoted positioned headers are not recognized: the front end prints
+positioned headers without enclosing quotes.
 
 The directory mutex guards the process's directory of private copies,
 including verification and copying of a module's dependency closure and
@@ -509,6 +527,14 @@ under ``interpret:new`` (``tests/unit_curry2icurry.py``,
   limit to 16384; it does not raise this C-stack bound.
 * Case lifting is quadratic in a chain of nested if-then-else expressions.
   The monadic analysis also follows the resulting chain recursively.
+
+Compile error notes
+===================
+
+Notes additionally shorten selected existing spaced paths under known
+directory prefixes. Ordinary prefix substitution remains, including
+prefixes containing spaces; missing paths with spaces beyond that prefix
+retain the earlier limitation.
 
 Unbounded integers
 ==================

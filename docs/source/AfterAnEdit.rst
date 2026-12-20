@@ -89,8 +89,9 @@ the old answer. Reset, import, and build the term again:
     curry.exceptions.StaleError: the term of module Answer was built before curry.reset(); build it again from Answer
 
 ``curry.reset()`` keeps the path and flags when it ends the previous
-session. Put the import lines in a function so they can be repeated with
-one call:
+session. A reset requires that no other thread imports Curry modules at
+that moment. Put the import lines in a function so they can be repeated
+with one call:
 
 .. code-block:: python
 

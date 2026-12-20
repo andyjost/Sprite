@@ -144,6 +144,7 @@ path = _interpreter_.path
 @_entry
 @_fork_work
 def reset(**flags):
+  """A reset requires that no other thread imports Curry modules at that moment."""
   return _session.reset(_interpreter_, **flags)
 
 @_entry
