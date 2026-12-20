@@ -72,8 +72,9 @@ class TestRecordMetadata(cytest.TestCase):
     module = curry.compile('data T = A Int\ndata U = B Int\n'
                            'f :: T -> T\nf x = x\n', name='WriteValue403')
     value = module.A(7)
-    value.symbol = module.B.symbol
-    self.assertIs(value.symbol, module.B.symbol)
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      value.symbol = module.B.symbol
+    self.assertIs(value.symbol, module.A.symbol)
     self.assertIs(inspect.geticurry(value), inspect.geticurry(module.A))
     self.assertEqual(curry.show(value), 'A 7')
     self.assertEqual(curry.typeof(value), 'T')
@@ -81,11 +82,13 @@ class TestRecordMetadata(cytest.TestCase):
     self.assertIs(curry.term(value), value)
     self.assertEqual(curry.show(module.f(value)), 'f (A 7)')
     self.assertEqual(curry.show(curry.eval(module.f(value)).one()), 'A 7')
-    del value.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      del value.symbol
     self.assertIs(value.symbol, module.A.symbol)
     curry.reset()
     current = curry.compile('data U = B Int\n', name='CurrentWrite403')
-    value.symbol = current.B.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      value.symbol = current.B.symbol
     for read in (curry.show, curry.typeof, curry.term):
       with self.subTest(stale=read.__name__):
         with self.assertRaises(curry.StaleError):
@@ -108,8 +111,9 @@ class TestRecordMetadata(cytest.TestCase):
           self.assertIs(type(value), Function)
         original = value.symbol
         shown, typed = curry.show(value), curry.typeof(value)
-        value.symbol = module.B.symbol
-        self.assertIs(value.symbol, module.B.symbol)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          value.symbol = module.B.symbol
+        self.assertIs(value.symbol, original)
         with self.subTest(operation='protected metadata'):
           self.assertIs(getattr(value, '.symbol'), original)
         if label == 'partial':
@@ -123,15 +127,18 @@ class TestRecordMetadata(cytest.TestCase):
         self.assertEqual(curry.show(value), shown)
         self.assertEqual(curry.typeof(value), typed)
         with self.subTest(operation='deletion'):
-          del value.symbol
+          with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+            del value.symbol
           self.assertIs(value.symbol, original)
 
   def test_symbol_deletion(self):
     module = curry.compile('data T = A Int\ndata U = B Int\n',
                            name='DeleteValue403')
     value = module.A(7)
-    value.symbol = module.B.symbol
-    del value.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      value.symbol = module.B.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      del value.symbol
     self.assertIs(value.symbol, module.A.symbol)
 
   def test_symbol_field_assignment(self):
@@ -139,7 +146,7 @@ class TestRecordMetadata(cytest.TestCase):
     module = curry.compile('data R = R { symbol :: Int }\n',
                            name='WriteRecord403')
     value = module.R(7)
-    with self.assertRaises(AttributeError):
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
       value.symbol = 19
     self.assertEqual(value.symbol, 7)
     self.assertIs(getattr(value, '.symbol'), module.R.symbol)
@@ -189,10 +196,12 @@ class TestRecordMetadata(cytest.TestCase):
     replacement = curry.import_('Prelude').Just.symbol
     for assigned in (True, False):
       if assigned:
-        value.symbol = replacement
-        self.assertIs(value.symbol, replacement)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          value.symbol = replacement
+        self.assertIsNone(value.symbol)
       else:
-        del value.symbol
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          del value.symbol
         self.assertIsNone(value.symbol)
       self.assertIsNone(getattr(value, '.symbol'))
       self.assertEqual(curry.show(value), 'x')
@@ -210,10 +219,12 @@ class TestRecordMetadata(cytest.TestCase):
     self.assertIs(value.symbol, module.A.symbol)
     for assigned in (True, False):
       if assigned:
-        value.symbol = module.B.symbol
-        self.assertIs(value.symbol, module.B.symbol)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          value.symbol = module.B.symbol
+        self.assertIs(value.symbol, module.A.symbol)
       else:
-        del value.symbol
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          del value.symbol
         self.assertIs(value.symbol, module.A.symbol)
       self.assertEqual(curry.show(value), 'A 7')
       self.assertEqual(curry.typeof(value), 'T')
@@ -228,10 +239,12 @@ class TestRecordMetadata(cytest.TestCase):
     value = object.__new__(Derived)
     value.__dict__.update(module.A(7).__dict__)
     self.assertIs(value.symbol, module.B.symbol)
-    value.symbol = module.A.symbol
-    self.assertIs(value.symbol, module.A.symbol)
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      value.symbol = module.A.symbol
+    self.assertIs(value.symbol, module.B.symbol)
     self.assertEqual(curry.show(value), 'A 7')
-    del value.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      del value.symbol
     self.assertIs(value.symbol, module.B.symbol)
     self.assertEqual(curry.show(value), 'A 7')
     self.assertEqual(curry.typeof(value), 'T')
@@ -243,9 +256,11 @@ class TestRecordMetadata(cytest.TestCase):
     sentinel = object()
     self.assertFalse(hasattr(value, 'symbol'))
     self.assertIs(getattr(value, 'symbol', sentinel), sentinel)
-    value.symbol = sentinel
-    self.assertIs(value.symbol, sentinel)
-    del value.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      value.symbol = sentinel
+    self.assertIs(getattr(value, 'symbol', sentinel), sentinel)
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      del value.symbol
     self.assertFalse(hasattr(value, 'symbol'))
     self.assertIs(getattr(value, 'symbol', sentinel), sentinel)
 
@@ -258,12 +273,14 @@ class TestRecordMetadata(cytest.TestCase):
     original = value.symbol
     for assigned in (False, True, False):
       if assigned:
-        value.symbol = module.R.symbol
-      elif 'symbol' in vars(value):
-        del value.symbol
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          value.symbol = module.R.symbol
+      else:
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          del value.symbol
       match value:
         case Term(symbol, args):
-          self.assertIs(symbol, module.R.symbol if assigned else original)
+          self.assertIs(symbol, original)
           self.assertEqual(tuple(map(curry.show, args)), ('1',))
         case _:
           self.fail('plain term did not match')
@@ -310,13 +327,15 @@ class TestRecordMetadata(cytest.TestCase):
     right = second.import_('Prelude').Just(8)
     left_symbol, right_symbol = left.symbol, right.symbol
     self.assertIsNot(left_symbol, right_symbol)
-    left.symbol = right_symbol
-    self.assertIs(left.symbol, right_symbol)
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      left.symbol = right_symbol
+    self.assertIs(left.symbol, left_symbol)
     self.assertIs(right.symbol, right_symbol)
     self.assertIs(getattr(left, '.symbol'), left_symbol)
     self.assertEqual(str(left), 'Just 7')
     self.assertEqual(str(right), 'Just 8')
-    del left.symbol
+    with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+      del left.symbol
     self.assertIs(left.symbol, left_symbol)
     self.assertIs(right.symbol, right_symbol)
     first.reset()

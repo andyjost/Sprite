@@ -115,6 +115,7 @@ class ToPython(object):
     return result
 
   def _steps(self, value, convert_strings=True, typeexpr=None):
+    from ..objects.terms import _write_term
     value = getattr(value, 'target', value)
     if self.variable is not None:
       from ..typecheck.builder import _follow
@@ -176,16 +177,18 @@ class ToPython(object):
         # Handle is external data: it has no public constructor symbol.
         from ..objects.terms import Term
         result = object.__new__(Term)
-        result._interp = self.interp
-        result._session = self.interp._session
-        result._node = value
-        result._form = value
-        setattr(result, '.symbol', None)
-        result._args = ()
-        result._free_vars = {}
-        result._text = '<Handle>'
-        result._typeexpr = result._annotation = fc.TCons(('System.IO', 'Handle'), [])
-        result._signature = result._defaulted = 'Handle'
+        _write_term(result, '_interp', self.interp)
+        _write_term(result, '_session', self.interp._session)
+        _write_term(result, '_node', value)
+        _write_term(result, '_form', value)
+        _write_term(result, '.symbol', None)
+        _write_term(result, '_args', ())
+        _write_term(result, '_free_vars', {})
+        _write_term(result, '_text', '<Handle>')
+        _write_term(result, '_typeexpr', fc.TCons(('System.IO', 'Handle'), []))
+        _write_term(result, '_annotation', result._typeexpr)
+        _write_term(result, '_signature', 'Handle')
+        _write_term(result, '_defaulted', 'Handle')
         return result
       symbol = self._symbol(head)
       if symbol is None:
@@ -197,12 +200,12 @@ class ToPython(object):
         for x in _listiter(value.successor(0)):
           items.append((yield x, inner))
         result = self._value(value, [items], typeexpr, Values, symbol)
-        result._items = tuple(items)
+        _write_term(result, '_items', tuple(items))
         return result
       from ..backends.cxx import curryrtbindings as curryrt
       if curryrt.is_io_ref(head):
         result = self._value(value, [], typeexpr, symbol=symbol)
-        result._text = '<IORef>'
+        _write_term(result, '_text', '<IORef>')
         return result
       scheme = symbol._get_scheme()
       # Function dictionaries are implementation arguments, absent from
@@ -221,7 +224,7 @@ class ToPython(object):
       return self._value(value, args, typeexpr, cls, symbol)
 
   def _value(self, node, args, typeexpr, cls=None, symbol=None):
-    from ..objects.terms import Data, Symbol, Term, _convert, unqualify
+    from ..objects.terms import Data, Symbol, Term, _convert, unqualify, _write_term
     from ..typecheck import builder
     if symbol is None:
       symbol = self._symbol(node.info)
@@ -232,16 +235,16 @@ class ToPython(object):
     if cls is Data or cls is None:
       cls = metadata._classes.get(symbol.name, Data)
     result = object.__new__(Data if cls is None else cls)
-    result._interp = self.interp
-    result._session = self.interp._session
-    result._node = node
-    setattr(result, '.symbol', sym)
-    result._value_args = tuple(args)
+    _write_term(result, '_interp', self.interp)
+    _write_term(result, '_session', self.interp._session)
+    _write_term(result, '_node', node)
+    _write_term(result, '.symbol', sym)
+    _write_term(result, '_value_args', tuple(args))
     # Child terms were just converted in this session. Reuse their metadata
     # without walking their whole subtrees at each enclosing constructor.
-    result._args = tuple(a if isinstance(a, Term) else _convert(self.interp, a) for a in args)
-    result._form = [symbol, *result._args]
-    result._free_vars = {}
+    _write_term(result, '_args', tuple(a if isinstance(a, Term) else _convert(self.interp, a) for a in args))
+    _write_term(result, '_form', [symbol, *result._args])
+    _write_term(result, '_free_vars', {})
     stack = list(reversed(args))
     while stack:
       arg = stack.pop()
@@ -249,14 +252,14 @@ class ToPython(object):
         result._free_vars.update(arg._free_vars)
       elif isinstance(arg, (list, tuple)):
         stack.extend(reversed(arg))
-    result._signature = unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr))
+    _write_term(result, '_signature', unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr)))
     if typeexpr is None:
       b = builder.TypedBuilder(self.interp)
       problem = builder.TypedProblem(b, builder.Raw(node, walk=True))
       typeexpr = problem.typeexpr
-    result._typeexpr = typeexpr
-    result._defaulted = result._signature
-    result._annotation = typeexpr
+    _write_term(result, '_typeexpr', typeexpr)
+    _write_term(result, '_defaulted', result._signature)
+    _write_term(result, '_annotation', typeexpr)
     return result
 
 
