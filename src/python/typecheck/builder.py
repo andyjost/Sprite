@@ -1007,9 +1007,10 @@ class TypedBuilder:
       for module in modules:
         self.record_module(module)
     if marker is not None and getattr(marker, '_var', None) is not None:
+      from ..objects.terms import _write_term
       var = marker._var
-      var._operator_modules = tuple(dict.fromkeys((*getattr(var, '_operator_modules', ()),
-          *getattr(marker, '_dictionary_modules', ()))))
+      _write_term(var, '_operator_modules', tuple(dict.fromkeys((*getattr(var, '_operator_modules', ()),
+          *getattr(marker, '_dictionary_modules', ())))))
     self.count_freevar()
     return node
 

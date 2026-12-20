@@ -286,13 +286,16 @@ class Term:
   __match_args__: ClassVar[tuple[str, ...]] = ('symbol', 'args')
 
   #: The symbol at the root; None for a literal, a variable or a lazy list.
-  symbol: Symbol | None
+  @property
+  def symbol(self) -> Symbol | None: ...
   #: The arguments at the root, each a term; a list term is a cons cell
   #: ``(head, tail)``.
-  args: tuple[Term, ...]
+  @property
+  def args(self) -> tuple[Term, ...]: ...
   #: The free variables of the term by name, in order of first occurrence;
   #: the ones ``solve`` reports.
-  free_vars: Mapping[str, Var]
+  @property
+  def free_vars(self) -> Mapping[str, Var]: ...
 
   def __call__(self, *args: Convertible) -> Term:
     """
@@ -375,8 +378,10 @@ class Data(Term):
   Construction keeps literal constraints; evaluation fixes the value's type.
   """
   __match_args__: ClassVar[tuple[str, ...]] = ('symbol', 'args')
-  symbol: Symbol
-  args: tuple[PyValue, ...]  # type: ignore[assignment]
+  @property
+  def symbol(self) -> Symbol: ...
+  @property
+  def args(self) -> tuple[PyValue, ...]: ...  # type: ignore[override]
   def __lt__(self, other: Data) -> bool: ...
   def __le__(self, other: Data) -> bool: ...
   def __gt__(self, other: Data) -> bool: ...
@@ -389,21 +394,26 @@ class DataClass(Data):
 class ConstructorClass(DataClass):
   '''A constructor class with positional or record patterns and term operations.'''
   __match_args__: ClassVar[tuple[str, ...]]
-  symbol: Symbol
-  datatype: DataType
+  symbol: ClassVar[Symbol]
+  datatype: ClassVar[DataType]
 
 class Function(Term):
   """A callable function value; its application builds a typed Term."""
-  symbol: Symbol
-  args: tuple[PyValue, ...]  # type: ignore[assignment]
+  @property
+  def symbol(self) -> Symbol: ...
+  @property
+  def args(self) -> tuple[PyValue, ...]: ...  # type: ignore[override]
   def __bool__(self) -> bool: ...
 
 @final
 class Var(Term):
   """A free variable, shared by Python identity; solve reports every held variable."""
-  name: str | None
-  symbol: None  # type: ignore[assignment]
-  args: tuple[()]  # type: ignore[assignment]
+  @property
+  def name(self) -> str | None: ...
+  @property
+  def symbol(self) -> None: ...
+  @property
+  def args(self) -> tuple[()]: ...
 
 class Values(Term, Collection[T]):
   """A finite multiset of converted values returned by a set function."""

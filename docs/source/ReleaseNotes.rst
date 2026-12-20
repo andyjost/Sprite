@@ -5,6 +5,8 @@ Release Notes
 Unreleased
 ==========
 
+Assigning or deleting any attribute of a Curry term in Python now raises
+``AttributeError`` stating that the term is immutable (#450).
 Ground normalization (``$##`` and ``groundNormalForm``, including the
 ``$##>`` and ``$##<`` set-function forms) now accepts a function value
 without inspecting its stored arguments, even inside data, so a stored

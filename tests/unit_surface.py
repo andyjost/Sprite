@@ -81,6 +81,13 @@ class TestSurface(cytest.TestCase):
         [(p.name, p.kind) for p in inspect.signature(value).parameters.values()])
 
   def test_functions_and_methods(self):
+    instances = {
+        'Term': lambda: curry.term(1),
+        'Data': lambda: curry.import_('Prelude').Just(1),
+        'ConstructorClass': lambda: curry.import_('Prelude').Just(1),
+        'Function': lambda: curry.eval(curry.import_('Prelude').id).one(),
+        'Var': lambda: curry.free('x'),
+        }
     for node in self.tree.body:
       if not isinstance(node, (ast.FunctionDef, ast.ClassDef)) or node.name not in self.names:
         continue
@@ -89,10 +96,26 @@ class TestSurface(cytest.TestCase):
           self.check_function(node, getattr(curry, node.name))
       else:
         cls = getattr(curry, node.name)
+        properties = {method.name for method in node.body
+            if isinstance(method, ast.FunctionDef) and any(
+                isinstance(decorator, ast.Name) and decorator.id == 'property'
+                for decorator in method.decorator_list)}
+        setters = {decorator.value.id for method in node.body
+            if isinstance(method, ast.FunctionDef)
+            for decorator in method.decorator_list
+            if isinstance(decorator, ast.Attribute) and decorator.attr == 'setter'
+            and isinstance(decorator.value, ast.Name)}
         for method in node.body:
           if isinstance(method, ast.FunctionDef):
             with self.subTest(name=node.name, method=method.name):
-              self.check_function(method, getattr(cls, method.name))
+              if method.name in properties:
+                instance = instances[node.name]()
+                getattr(instance, method.name)
+                if method.name not in setters:
+                  with self.assertRaises(AttributeError):
+                    setattr(instance, method.name, object())
+              else:
+                self.check_function(method, getattr(cls, method.name))
 
   def test_class_bases(self):
     for node in self.tree.body:
@@ -122,6 +145,22 @@ class TestSurface(cytest.TestCase):
       self.assertIn(name, self.names)
     self.assertEqual(curry.DataClass.__bases__, (curry.Data,))
     self.assertEqual(curry.ConstructorClass.__bases__, (curry.DataClass,))
+    declaration = next(node for node in self.tree.body
+        if isinstance(node, ast.ClassDef) and node.name == 'ConstructorClass')
+    annotations = {node.target.id: ast.unparse(node.annotation)
+        for node in declaration.body if isinstance(node, ast.AnnAssign)}
+    module = curry.compile('data Box = Box Int\n', name='SurfaceMetadata450')
+    value = module.Box(7)
+    for name, cls in (('symbol', curry.Symbol), ('datatype', curry.DataType)):
+      with self.subTest(name=name):
+        self.assertEqual(annotations[name], 'ClassVar[%s]' % cls.__name__)
+        metadata = getattr(module.Box, name)
+        self.assertIsInstance(metadata, cls)
+        self.assertIs(getattr(value, name), metadata)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          setattr(value, name, metadata)
+        with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+          delattr(value, name)
 
   def test_stream_surface(self):
     self.assertIn('stream', self.names)
