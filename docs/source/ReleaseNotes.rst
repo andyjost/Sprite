@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+Ground normalization (``$##`` and ``groundNormalForm``, including the
+``$##>`` and ``$##<`` set-function forms) now accepts a function value
+without inspecting its stored arguments, even inside data, so a stored
+free variable no longer suspends the check as it does in PAKCS (#273).
 Demanded non-strict self-bindings hidden by further bindings and decided
 choices now fail instead of repeating (#448).
 

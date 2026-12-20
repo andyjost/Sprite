@@ -39,9 +39,71 @@ namespace
   InfoTable const global_value(T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
       "globalValue", "p", global_value_step, nullptr);
 
-  tag_type global_value_step(RuntimeState *, Configuration * C)
+  tag_type global_value_step(RuntimeState * rts, Configuration * C)
   {
     Cursor root = C->cursor();
+    // This step runs only in global_step's closed initialization capsule,
+    // after ground normalization. Unlike $## (#273, reading A), a global
+    // must also validate what its function values capture (#266). Retain
+    // the former structural check without evaluating stored calls: their
+    // operands are visible here, but results not yet computed are not.
+    GcClamp clamp;
+    std::unordered_set<Node *> seen;
+    std::vector<Node *> pending{root[0].target};
+    bool ground = true;
+    bool depends_on_config = false;
+    while(!pending.empty())
+    {
+      Node * node = pending.back();
+      pending.pop_back();
+      for(auto visitor = walk(node); visitor; ++visitor)
+      {
+        Cursor cur = visitor.cursor();
+        if(cur.kind != 'p' || !seen.insert(cur).second)
+          continue;
+        if(inspect::isa_freevar(cur))
+        {
+          rts->check_closed_variable(obj_id(cur));
+          xid_type const gid = C->grp_id(obj_id(cur));
+          if(Node * binding = rts->get_binding(C, gid))
+          {
+            depends_on_config = true;
+            pending.push_back(binding);
+          }
+          else if(rts->is_narrowed(C, gid))
+          {
+            depends_on_config = true;
+            pending.push_back(rts->get_generator(C, gid));
+          }
+          else
+          {
+            C->add_residual(obj_id(cur), BOUND);
+            ground = false;
+          }
+        }
+        else if(cur->info->tag == T_CHOICE)
+        {
+          ChoiceNode * choice = NodeU{cur}.choice;
+          ChoiceState const side = rts->read_fp(C, choice->cid);
+          if(side == LEFT || side == RIGHT)
+          {
+            depends_on_config = true;
+            pending.push_back(side == LEFT ? choice->lhs : choice->rhs);
+          }
+          else
+            visitor.extend();
+        }
+        else
+          visitor.extend();
+      }
+    }
+    if(!ground)
+      return E_RESIDUAL;
+    if(depends_on_config)
+    {
+      *C->root = C->scan.copy_spine(C->root, root[0].rvalue());
+      return E_RESTART;
+    }
     root->forward_to(root[0]);
     return T_FWD;
   }
