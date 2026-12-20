@@ -190,7 +190,10 @@ def compile(source: str, *, name: str | None = None, imports: Iterable[Module | 
 
 
 def reset(**flags: object) -> None:
-  """Start a new session, retaining path; invalid flags raise FlagError."""
+  """Start a new session, retaining path; invalid flags raise FlagError.
+
+  A reset requires that no other thread imports Curry modules at that moment.
+  """
 
 def save(module: Module, path: str | PathLike[str], *, main: Term | str | None = None) -> None:
   """Write the backend object, or a program that prints main's answers."""
