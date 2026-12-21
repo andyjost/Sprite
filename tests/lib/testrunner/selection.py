@@ -87,8 +87,46 @@ WINDOWS_UNIT_REQUIRED = (
 
 # Files that must run alone: nothing else runs while one of them runs.
 EXCLUSIVE = {
-    'unit_currylib.py':
+    'unit_benchmarks.py':
+        'requires stable AOT object and stamp ctime during benchmark probes'
+  , 'unit_currylib.py':
         'removes and restores products of the installed Curry library'
+  , 'unit_curry2icurry_stale.py':
+        'bounds the elapsed cost of repeated staleness checks'
+  , 'unit_cytest_limits.py':
+        'checks timeout delivery within a three-second wall-clock bound'
+  , 'unit_process_fork.py':
+        'checks timed waits within half a second of their deadline'
+  , 'unit_cxx_rotation.py':
+        'measures ticker timing and idle CPU use'
+  , 'unit_primitives_io.py':
+        'bounds interruption of a blocked I/O operation'
+  , 'unit_issue423.py':
+        'bounds signal delivery during native evaluation'
+  , 'unit_cpm_primitives.py':
+        'bounds the shutdown of command streams within three and seven seconds'
+  , 'unit_runner.py':
+        'bounds the watchdog of the runner within fifteen seconds'
+  , 'func_flat2icurry.py':
+        'reads FlatCurry pairs that a concurrent oracle run may be writing'
+  , 'unit_reserved_modules.py':
+        'compares byte snapshots of the installed library before and after'
+  , 'unit_issue364.py':
+        'runs reset-heavy memory probes under fixed 300/360-second child limits'
+  , 'func_benchmarks_community.py':
+        'runs the original benchmark workloads under a thirty-second limit'
+  , 'unit_build.py':
+        'runs a private native build under a fixed 610-second child limit'
+  , 'unit_issue404.py':
+        'runs a reset-heavy child under a fixed 240-second limit'
+  , 'unit_readshowterm.py':
+        'runs deep-term probes under fixed 180-second child limits'
+  , 'unit_prebuild.py':
+        'rebuilds a private library under fixed 180-second child limits'
+  , 'func_community.py':
+        'runs community goals under fixed twenty/thirty-second limits'
+  , 'unit_issue331.py':
+        'coordinates a compile and a reset across threads; failed once beside other files, cause not established'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of

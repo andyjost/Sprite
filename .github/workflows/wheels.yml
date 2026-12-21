@@ -132,11 +132,11 @@ jobs:
   # vendored into a macOS wheel: the runtime library and the compiled
   # Curry library are its own files, named by @rpath and by install name,
   # so the repair command checks the payload in place of delocate.
-  wheels:
+  wheels-linux-x86_64:
     needs: frontend
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
-    env:
+    env: &wheel-env
       # For cibuildwheel itself as well as the build (the setting in
       # CIBW_ENVIRONMENT_MACOS reaches the compiler alone; the first run
       # built files with a floor of 13.3 under the tags 11.0 and 10.9, which
@@ -147,10 +147,7 @@ jobs:
       matrix:
         include:
           - {name: linux-x86_64, arch: x86_64, runner: ubuntu-24.04}
-          - {name: linux-aarch64, arch: aarch64, runner: ubuntu-24.04-arm}
-          - {name: macos-arm64, arch: arm64, runner: macos-15}
-          - {name: macos-x86_64, arch: x86_64, runner: macos-15-intel}
-    steps:
+    steps: &wheel-steps
       - uses: actions/checkout@v4
         with:
           submodules: true
@@ -256,6 +253,22 @@ jobs:
             wheelhouse/*.auditwheel.txt
             wheelhouse/*.otool.txt
           if-no-files-found: error
+
+  # Same build and platform smoke steps; Linux x86-64 releases smoke-wheel
+  # independently of these three matrix entries.
+  wheels:
+    needs: frontend
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env: *wheel-env
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: linux-aarch64, arch: aarch64, runner: ubuntu-24.04-arm}
+          - {name: macos-arm64, arch: arm64, runner: macos-15}
+          - {name: macos-x86_64, arch: x86_64, runner: macos-15-intel}
+    steps: *wheel-steps
 
   # Windows x64: cibuildwheel from pip inside the developer environment of
   # Visual Studio, which only cmd can enter (vcvars64.bat); clang-cl
@@ -374,7 +387,7 @@ jobs:
           if-no-files-found: error
 
   smoke-wheel:
-    needs: wheels
+    needs: wheels-linux-x86_64
     runs-on: ubuntu-24.04
     container: python:3.11-slim
     steps:
@@ -434,7 +447,7 @@ jobs:
           python scripts/wheels/smoke.py --peano examples/Peano.curry
 
   distributions:
-    needs: [wheels, wheels-windows, sdist, smoke-wheel, smoke-sdist]
+    needs: [wheels-linux-x86_64, wheels, wheels-windows, sdist, smoke-wheel, smoke-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
