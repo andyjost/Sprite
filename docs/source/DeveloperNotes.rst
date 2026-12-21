@@ -1499,6 +1499,10 @@ peers run in separate processes. Explicit stream close and normal shutdown
 flush socket output, including at the end of a saved program. Collection only
 queues retired resources; socket operations drain that queue outside the handle
 mutex and collector, closing listeners and flushing streams before closing them.
+Retirement sends only what the socket accepts without waiting; normal shutdown
+shares a two-second flush budget across all sockets, then closes them and
+discards unsent output, while explicit ``hFlush`` and ``hClose`` keep waiting
+until completion or cancellation.
 Cancellation can interrupt a flush; a failed connection is closed even when its
 remaining output cannot be delivered. Other hosted streams keep their existing
 cleanup schedule.

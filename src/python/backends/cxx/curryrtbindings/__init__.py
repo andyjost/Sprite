@@ -635,7 +635,10 @@ def _standard_stream(index, operation, text, value):
     stream = _command_streams.pop(index, None)
     try:
       if stream is not None:
-        _close_command_stream(process, stream)
+        if operation == 'release' and isinstance(stream, _SocketStream):
+          stream.close(wait=False)
+        else:
+          _close_command_stream(process, stream)
     finally:
       _stream_lookahead.pop(index, None)
       _stream_recovered.pop(index, None)
@@ -814,9 +817,15 @@ def _shutdown_commands():
       _curryrtbindings._fork_check()
       # A failed child must not prevent bounded cleanup of later children.
       logger.exception('Command %s shutdown failed', process.pid)
+  import time
+  socket_deadline = time.monotonic() + 2
   for token, stream in list(_command_streams.items()):
-    try: _close_command_stream(_command_owners[token], stream,
-        discard=not isinstance(stream, _SocketListener))
+    try:
+      if isinstance(stream, _SocketStream):
+        stream.close(deadline=socket_deadline)
+      else:
+        _close_command_stream(_command_owners[token], stream,
+            discard=not isinstance(stream, _SocketListener))
     except Exception:
       _curryrtbindings._fork_check()
   _curryrtbindings._fork_check()
@@ -918,23 +927,27 @@ class _SocketStream(_SocketListener):
       self.flush()
     return len(text)
 
-  def flush(self):
+  def flush(self, *, wait=True, deadline=None):
+    import time
     if self.closed: raise OSError('socket stream is closed: ' + str(self.address))
     while self.output:
       _curryrtbindings._host_io_poll()
+      if deadline is not None and time.monotonic() >= deadline: return
       try:
         count = self.socket.send(self.output)
         if count == 0: raise OSError('connection closed')
         del self.output[:count]
       except BlockingIOError:
-        _socket_wait([], [self.socket])
+        if not wait: return
+        remaining = -1 if deadline is None else max(0, (deadline - time.monotonic()) * 1000)
+        if not _socket_wait([], [self.socket], remaining): return
       except OSError as error:
         raise OSError('socket write %s: %s' % (self.address, error)) from error
 
-  def close(self, discard=False):
+  def close(self, discard=False, *, wait=True, deadline=None):
     if self.closed: return
     try:
-      if not discard: self.flush()
+      if not discard: self.flush(wait=wait, deadline=deadline)
     finally:
       self.output.clear()
       super().close()

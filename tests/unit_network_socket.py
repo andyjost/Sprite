@@ -607,6 +607,88 @@ def review_scenario(name, root):
   raise AssertionError(name)
 
 
+def cleanup_scenario(name, root):
+  import gc
+  from unittest.mock import patch
+  from curry.backends.cxx import curryrtbindings as native
+  curry.reset(interpret='all', jit='off')
+  curry.path.insert(0, root)
+  network = curry.import_('Network.Socket')
+  io = curry.import_('System.IO')
+  shutdown = name.startswith('shutdown_')
+  memory = name.endswith('_memory')
+  handles, streams, peers, patches, waits = [], [], [], [], []
+  if memory:
+    def select_idle(readers, writers, errors, delay):
+      waits.append(delay)
+      time.sleep(delay)
+      return [], [], []
+    patches = [patch('socket.socket', side_effect=StalledSocket),
+               patch('select.select', side_effect=select_idle)]
+    for item in patches: item.start()
+    port = 41234
+  else:
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+    listener.settimeout(5)
+    port = listener.getsockname()[1]
+    peers.append(listener)
+  for _ in range(3 if shutdown else 1):
+    handle = evaluate(network.connectToSocket('127.0.0.1', port))
+    handles.append(handle)
+    stream = native._command_streams[max(native._command_streams)]
+    streams.append(stream)
+    if not memory:
+      peer, _ = listener.accept()
+      peers.append(peer)  # Stay connected without ever reading.
+      stream.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    evaluate(io.hPutStr(handle, 'trailing output'))
+    # Seed more than either transport can send. Going through write() for
+    # this backlog would test its explicit threshold flush before cleanup.
+    stream.output.extend(b'x' * (1 << 20))
+  del handle
+  if not shutdown:
+    handles.clear()
+    gc.collect()
+    before = native.gc_collections()
+    native.gc_collect()
+    assert native.gc_collections() > before
+    assert not streams[0].closed, 'collection must only queue retirement'
+  started = time.monotonic()
+  print(name + ': entering cleanup with full output buffers', flush=True)
+
+  def verify():
+    elapsed = time.monotonic() - started
+    try:
+      assert all(stream.closed and not stream.output for stream in streams)
+      if shutdown:
+        assert len(handles) == 3  # Keep all three handles live through exit.
+        assert 1.8 <= elapsed < 3.5, elapsed  # timing-ok: shared two-second shutdown budget
+      else:
+        assert elapsed < 1, elapsed  # timing-ok: retirement must not wait
+        if memory:
+          assert not waits, waits
+          assert streams[0].socket.sent == (b'trailing output' + b'x' * 32)[:32]
+      if memory:
+        assert len(streams[0].socket.sent) == 32
+        assert all(stream.socket.closed for stream in streams)
+      else:
+        assert all(stream.socket.fileno() == -1 for stream in streams)
+      print('%s: closed %d streams in %.3f seconds' %
+            (name, len(streams), elapsed), flush=True)
+    finally:
+      for peer in peers: peer.close()
+      for item in reversed(patches): item.stop()
+
+  if shutdown:
+    return verify  # The parent-installed atexit observer runs after native shutdown.
+  _, fresh = evaluate(network.listenOnFresh)
+  verify()
+  evaluate(network.close(fresh))
+
+
 class SocketFixture(cytest.TestCase):
   @classmethod
   def setUpClass(cls):
@@ -686,6 +768,48 @@ class MemorySocket:
   def send(self, data): self.sent.extend(data); return len(data)
 
 
+class StalledSocket(MemorySocket):
+  """A connected peer that accepts 32 bytes and never reads them."""
+  def __init__(self, *args): super().__init__()
+
+  def send(self, data):
+    count = min(len(data), 32 - len(self.sent))
+    if not count: raise BlockingIOError()
+    self.sent.extend(data[:count])
+    return count
+
+
+class TestSocketCleanup(SocketFixture):
+  def check(self, name):
+    # Register the observer before importing Curry, so actual normal-exit
+    # hooks close the sockets before the observer checks their state.
+    code = '''
+import atexit, os, sys, traceback
+state = {}
+def verify():
+  try:
+    if state.get('verify'): state['verify']()
+  except BaseException:
+    traceback.print_exc()
+    os._exit(1)
+atexit.register(verify)
+from unit_network_socket import cleanup_scenario
+state['verify'] = cleanup_scenario(*sys.argv[1:])
+'''
+    try:
+      result = subprocess.run([sys.executable, '-c', code, name, self.directory.name],
+                              capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired as error:
+      self.fail('%s exceeded the 10-second child bound; output: %r' % (name, error.stdout))
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    print(result.stdout, end='')
+
+  def test_shutdown_stalled_memory(self): self.check('shutdown_memory')
+  def test_shutdown_stalled_socket(self): self.check('shutdown_socket')
+  def test_retirement_stalled_memory(self): self.check('retirement_memory')
+  def test_retirement_stalled_socket(self): self.check('retirement_socket')
+
+
 class TestSocketBridge(SocketFixture):
   @cytest.posix_only('SIGINT delivery uses POSIX signals')
   def test_polling_interrupt_latency(self):
@@ -722,6 +846,32 @@ class TestSocketBridge(SocketFixture):
       self.assertEqual(evaluate(probe.client('127.0.0.1', 41234)), 'hello reply')
     self.assertEqual(peer.sent, b'hello\n')
     self.assertTrue(peer.closed)
+
+  def test_explicit_stalled_flush_and_close(self):
+    from unittest.mock import patch
+    from curry.backends.cxx import curryrtbindings as native
+    network, _ = self.modules()
+    io = curry.import_('System.IO')
+    for name in ('hFlush', 'hClose'):
+      with self.subTest(operation=name):
+        peer = StalledSocket()
+        with patch('socket.socket', return_value=peer):
+          handle = evaluate(network.connectToSocket('127.0.0.1', 41234))
+        stream = native._command_streams[max(native._command_streams)]
+        evaluate(io.hPutStr(handle, 'x' * 64))
+        with patch.object(native, '_socket_wait', side_effect=KeyboardInterrupt) as wait:
+          with self.assertRaises(KeyboardInterrupt):
+            evaluate(getattr(io, name)(handle))
+        wait.assert_called_once_with([], [peer], -1)
+        self.assertEqual(peer.sent, b'x' * 32)
+        if name == 'hClose':
+          self.assertTrue(peer.closed)
+          self.assertFalse(stream.output)
+        else:
+          self.assertFalse(peer.closed)
+          self.assertEqual(stream.output, b'x' * 32)
+          stream.output.clear()
+          evaluate(io.hClose(handle))
 
   def test_maybe_and_port(self):
     from unittest.mock import patch
