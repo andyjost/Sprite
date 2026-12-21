@@ -2,7 +2,7 @@ name: Curry front end from source
 
 'on':
   push:
-    branches: [master, wt/frontend]
+    branches: [master]
     paths:
       - frontend/**
       - conda/curry-frontend/**
