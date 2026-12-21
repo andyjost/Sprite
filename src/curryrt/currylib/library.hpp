@@ -7,9 +7,21 @@
 namespace curryrt
 {
   bool is_handle(InfoTable const * info);
+  bool is_socket(InfoTable const * info);
+  Node * make_host_handle(int token, bool socket);
+  int host_handle_token(Node * node, bool socket);
+  // Propagate the evaluating worker's cancellation to hosted IO waits.
+  struct HostIOScope
+  {
+    RuntimeState * previous;
+    explicit HostIOScope(RuntimeState *);
+    ~HostIOScope();
+  };
+  bool host_io_cancelled();
   // Host control flow must bypass native IO error handlers.
   struct stream_control { std::exception_ptr cause; };
   void shutdown_handles();
+  void drain_retired_sockets();
   bool test_handle_shutdown_race();
   bool test_handle_mutex_held();
   void release_handle(Node * node);

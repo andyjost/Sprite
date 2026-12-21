@@ -174,7 +174,8 @@ class ToPython(object):
       head, stored = _partial_parts(value) if value.info.is_partial else (value.info, value.successors)
       from ..backends.cxx import curryrtbindings as curryrt
       if curryrt.is_handle(head):
-        # Handle is external data: it has no public constructor symbol.
+        # These resources are external data with no public constructor symbol.
+        module, name = ('Network.Socket', 'Socket') if curryrt.is_socket(head) else ('System.IO', 'Handle')
         from ..objects.terms import Term
         result = object.__new__(Term)
         _write_term(result, '_interp', self.interp)
@@ -184,11 +185,11 @@ class ToPython(object):
         _write_term(result, '.symbol', None)
         _write_term(result, '_args', ())
         _write_term(result, '_free_vars', {})
-        _write_term(result, '_text', '<Handle>')
-        _write_term(result, '_typeexpr', fc.TCons(('System.IO', 'Handle'), []))
+        _write_term(result, '_text', '<' + name + '>')
+        _write_term(result, '_typeexpr', fc.TCons((module, name), []))
         _write_term(result, '_annotation', result._typeexpr)
-        _write_term(result, '_signature', 'Handle')
-        _write_term(result, '_defaulted', 'Handle')
+        _write_term(result, '_signature', name)
+        _write_term(result, '_defaulted', name)
         return result
       symbol = self._symbol(head)
       if symbol is None:

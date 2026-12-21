@@ -507,7 +507,7 @@ namespace
         auto * info = cur->info;
         if(is_handle(info))
         {
-          this->os() << "<Handle>";
+          this->os() << (is_socket(info) ? "<Socket>" : "<Handle>");
           continue;
         }
         if(is_io_ref(info))

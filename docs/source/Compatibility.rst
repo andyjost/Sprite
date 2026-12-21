@@ -290,8 +290,10 @@ using the same index snapshot. It imports source modules and executable
 mains without running goals. Loading does not establish that every
 operation works. A call to an external without a runtime primitive raises
 ``EvaluationError: MODULE.FUNCTION: not implemented (no primitive in the runtime)``.
-The record lists 19 missing primitives separately from load results: six in
-``Network.Socket``, eleven in ``Network.Ports`` and two in ``Data.Assoc``.
+The record lists 13 missing primitives separately from load results: eleven in
+``Network.Ports`` and two in ``Data.Assoc``.
+The six primitives of ``Network.Socket`` use Python's socket module;
+accepted and connected streams support the operations of ``System.IO``.
 The nine constants of ``Language.Curry.Distribution`` have runtime primitives.
 
 These eleven versions have class 5 exceptions under the pinned tools.

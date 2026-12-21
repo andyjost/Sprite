@@ -167,7 +167,11 @@ namespace
       for(unsigned i=0; i<record.n_types; ++i)
       {
         bom::Type const & type = record.types[i];
-        DataType const * bound = Module::builtin_type(record.fullname, type.type->name);
+        bool const socket = std::string(record.fullname) == "Network.Socket"
+                         && std::string(type.type->name) == "Socket";
+        DataType const * bound = (!socket || type.type->size == 0
+                                  || (type.type->flags & F_BUILTIN))
+            ? Module::builtin_type(record.fullname, type.type->name) : nullptr;
         if(!bound) bound = owner ? owner->bind_type(type.type) : type.type;
         *type.slot = bound;
         for(index_type j=0; j<type.type->size; ++j)

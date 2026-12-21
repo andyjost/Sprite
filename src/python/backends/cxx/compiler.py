@@ -85,7 +85,8 @@ __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 # Format 33: named diagnostics for externals refused by design.
 # Format 34: refusal diagnostics link to the compatibility page.
 # Format 35: keep free declarations in their original functions (#275).
-FORMAT_VERSION = 35
+# Format 36: optional native Socket types require an external declaration.
+FORMAT_VERSION = 36
 
 # The runtime headers every generated file includes, as vEmitHeader writes
 # them: one directive per name.  The toolchain digests the include closure
@@ -184,9 +185,15 @@ class CxxCompiler(compiler.CompilerBase):
         from .materialize import function_primitive
         return function_primitive(self.cxxmodule, declaration, self.iroot) is not None
       if isinstance(iobj, icurry.IConstructor):
+        if iobj.modulename == 'Network.Socket':
+          from .materialize import type_primitive
+          datatype = self.iroot.types.get('Socket')
+          if datatype is None or type_primitive(self.cxxmodule, datatype) is None:
+            return False
         return self.cxxmodule.get_builtin_symbol(iobj.name) is not None
       elif isinstance(iobj, icurry.IDataType):
-        return self.cxxmodule.get_builtin_type(iobj.name) is not None
+        from .materialize import type_primitive
+        return type_primitive(self.cxxmodule, iobj) is not None
       else:
         assert False
     return False
@@ -451,7 +458,7 @@ class CxxCompiler(compiler.CompilerBase):
         ctor_array = record_type + '_ctors'
         lines.append('static InfoTable const * const %s[] = {%s};' % (
             ctor_array, ', '.join(record_ctors) or 'nullptr'))
-        lines.append('DataType const %s{%s, %d, \'t\', F_STATIC_OBJECT, %s};' % (
+        lines.append('DataType const %s{%s, %d, \'t\', F_STATIC_OBJECT | F_BUILTIN, %s};' % (
             record_type, ctor_array, len(record_ctors), _dquote(itype.name)))
         lines.append('}')
       type_rows.append(

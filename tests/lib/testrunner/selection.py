@@ -67,6 +67,7 @@ WINDOWS_UNIT_REQUIRED = (
     'unit_issue404.py',
     'unit_jit_cache.py',
     'unit_modules_review.py',
+    'unit_network_socket.py',
     'unit_one_object.py',
     'unit_optimize_perfcomp.py',
     'unit_primitives.py',

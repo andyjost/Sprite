@@ -109,7 +109,8 @@ namespace curryrt
                                    InfoTable const * info);
 
     static void register_builtin_module(
-        std::string const & name, TypeTable && types, SymbolTable && symbols
+        std::string const & name, TypeTable && types, SymbolTable && symbols,
+        bool reserved = true
       );
 
     // Ordinary lookup falls back to the process. Runtime construction
