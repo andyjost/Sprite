@@ -258,8 +258,12 @@ SPRITE_TEST_FLAGS.
 Every landing runs the local Ubuntu gates; platform changes also dispatch
 ``tier: platform`` to CI (the two macOS arm64 shards) and Windows (three
 shards), while ``tier: full`` runs the master matrix in both workflows.
-Master runs the full matrix after landing without blocking the landing;
-after a red master run, the coordinator fixes or reverts before the next
+Master runs the full matrix, including the ordinary default and legacy
+functional suites, after landing without blocking the landing; other Python
+versions, macOS Intel, and coverage outside the local gates wait for this run
+(docs/local changes also defer Windows and macOS arm64). Collector stress
+and interpreter-mode suites wait for the nightly run unless requested explicitly.
+After a red master run, the coordinator fixes or reverts before the next
 landing, and a release tag may name only a master commit whose full run is green.
 
 Under 'new' with jit 'off', modules without current objects stay

@@ -25,10 +25,10 @@ run-name: Windows ${{ inputs.tier || github.event_name }} ${{ inputs.landing_id 
         type: string
         default: ''
 
-# Keep complementary events independent. Unique keys also protect pending
-# master and tag runs: cancel-in-progress alone only protects running jobs.
+# Separate events and dispatch tiers; newer runs of the same branch/tier
+# may cancel older ones. Unique keys also protect pending master and tag runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.tier || 'default' }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' }}
 
 permissions:

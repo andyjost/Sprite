@@ -19,10 +19,6 @@ on:
         description: Optional receipt token for the landing scripts
         type: string
         default: ''
-      functional:
-        description: Add the functional suites to the full tier
-        type: boolean
-        default: false
       stress:
         description: Run the unit suite on the C++ backend in the collector stress mode as well
         type: boolean
@@ -40,10 +36,10 @@ on:
         type: boolean
         default: false
 
-# Keep separate dispatches independent. Unique keys also protect pending
-# master and tag runs: cancel-in-progress alone only protects running jobs.
+# Separate events and dispatch tiers; newer runs of the same branch/tier
+# may cancel older ones. Unique keys also protect pending master and tag runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.tier || 'default' }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' }}
 
 env:
@@ -124,8 +120,8 @@ jobs:
       # output of the Curry front end between runs.  It is saved after the
       # tests even when one fails, so a failing run still pays for the next.
       # A cache entry cannot be overwritten, so the saved key names the run:
-      # the nightly schedule, which alone runs the functional suites, runs on
-      # the sha of the last push and must save under a key of its own.  The
+      # the nightly schedule runs on the sha of the last push and must save
+      # under a key of its own, as must repeated full dispatches.  The
       # restore takes the newest entry of this job, or of any job.
       - name: Restore the ICurry cache
         uses: actions/cache/restore@v4
@@ -163,7 +159,7 @@ jobs:
       - name: Unit tests
         run: .github/scripts/run-tests.sh ${{ matrix.backend }} 'unit_*.py' ${{ matrix.shard }}
       - name: Functional tests
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.functional)
+        if: github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'full')
         run: .github/scripts/run-tests.sh ${{ matrix.backend }} 'func_*.py' ${{ matrix.shard }}
       # Nothing to save when the stage failed before any test ran: the
       # directory does not exist then, and the save step would add a second
@@ -243,7 +239,7 @@ jobs:
         if: matrix.suite == 'unit'
         run: .github/scripts/run-tests.sh cxx 'unit_*.py' ${{ matrix.shard }}
       - name: Functional shard
-        if: matrix.suite == 'func' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.functional))
+        if: matrix.suite == 'func' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.tier == 'full'))
         run: .github/scripts/run-tests.sh cxx 'func_*.py' ${{ matrix.shard }}
       - name: Save the legacy-tools ICurry cache
         if: always() && hashFiles('tests/.cache/**') != ''

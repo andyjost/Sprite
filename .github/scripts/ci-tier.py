@@ -4,7 +4,9 @@
 The old docs route is preserved exactly: a nonempty list entirely matching
 ``docs/*``, ``*.md`` or ``*.rst`` is docs (including AGENTS.md). These shell
 patterns match slashes too. Unknown paths and an empty list require platform.
-Mixed changes take platform over local over docs. Feed both names of a rename
+The inherited docs rule takes precedence even inside src/. All other src/
+paths require platform; unrecognized text files do too. Mixed changes take
+platform over local over docs. Feed both names of a rename
 with ``git diff --no-renames --name-only -z BASE...HEAD | ... --null``.
 """
 
@@ -18,21 +20,7 @@ RULES = (
     ('docs/*', 'docs', 'Existing documentation route'),
     ('*.md', 'docs', 'Existing Markdown route'),
     ('*.rst', 'docs', 'Existing reStructuredText route'),
-    ('src/curryrt/*', 'platform', 'Native runtime and generated-code ABI'),
-    ('src/python/backends/*', 'platform', 'Bindings, emitters and execution backends'),
-    ('src/python/config.py', 'platform', 'Platform and installed tool discovery'),
-    ('src/python/toolchain/flat2icurry/*.py', 'local', 'Pure Python FlatCurry translation'),
-    ('src/python/toolchain/*', 'platform', 'Compiler processes, products and filesystem publication'),
-    ('src/python/utility/locking.py', 'platform', 'Operating system locking'),
-    ('src/python/utility/windowsjob.py', 'platform', 'Windows process ownership'),
-    ('src/python/utility/procfork.py', 'platform', 'Process creation and signals'),
-    ('src/python/utility/filesys.py', 'platform', 'Filesystem behavior'),
-    ('src/python/utility/encoding.py', 'platform', 'Platform text encoding'),
-    ('src/python/tools/repl/*.py', 'local', 'Python REPL behavior'),
-    ('src/python/tools/*', 'platform', 'Command launchers and build tools'),
-    ('src/python/interpreter/import_/*', 'platform', 'Module loading and installed products'),
-    ('src/python/interpreter/loadsave.py', 'platform', 'Executable and object publication'),
-    ('src/export/*', 'platform', 'Installed executable launchers'),
+    ('src/*', 'platform', 'All package, runtime, binding and launcher code'),
     ('CMakeLists.txt', 'platform', 'Build configuration'),
     ('Makefile', 'platform', 'Build and stage commands'),
     ('pyproject.toml', 'platform', 'Distribution configuration'),
@@ -49,14 +37,12 @@ RULES = (
     ('tests/manifest.json', 'platform', 'CI selection and resource budgets'),
     ('curry/lib/*/.curry/*', 'platform', 'Pinned compiler products'),
     ('curry/lib/.curry/*', 'platform', 'Pinned root compiler products'),
-    ('curry/*.curry', 'local', 'Curry source without changed pinned products'),
+    ('curry/lib/*.curry', 'local', 'Curry source without changed pinned products'),
     ('tests/unit_*.py', 'local', 'Unit test code'),
     ('tests/func_*.py', 'local', 'Functional test code'),
     ('tests/data/*', 'local', 'Test data and Curry programs'),
     ('examples/*', 'local', 'Example programs'),
-    ('src/python/*.py', 'local', 'Python package modules outside platform boundaries'),
-    ('src/python/*.pyi', 'local', 'Python type declarations'),
-    ('src/python/py.typed', 'local', 'Python typing marker'),
+    ('tests/README', 'local', 'Unbuilt test guide'),
 )
 
 
@@ -78,7 +64,7 @@ def classify(paths):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, add_help=False)
     parser.add_argument('--null', action='store_true', help='read NUL-separated stdin')
     parser.add_argument('paths', nargs='*', help='changed paths; default: one per stdin line')
     args = parser.parse_args(argv)
@@ -92,7 +78,10 @@ def main(argv=None):
         paths = text.split(delimiter) if text else []
         if paths and paths[-1] == '':
             paths.pop()
-    print(classify(paths))
+    tier = classify(paths)
+    if tier not in ('docs', 'local', 'platform'):
+        parser.error('classifier returned an invalid tier')
+    print(tier)
 
 
 if __name__ == '__main__':
