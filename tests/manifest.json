@@ -2152,12 +2152,12 @@
     },
     "unit_issue364.py": {
       "cxx": {
-        "duration_s": 40.5,
+        "duration_s": 162.1,
         "failures": 0,
-        "measured_on_cores": 4,
+        "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 224,
-        "tests": 4
+        "peak_rss_mb": 236,
+        "tests": 20
       }
     },
     "unit_issue365.py": {
@@ -2642,12 +2642,12 @@
     },
     "unit_network_socket.py": {
       "cxx": {
-        "duration_s": 5.0,
-        "failures": 11,
+        "duration_s": 15.5,
+        "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 167,
-        "tests": 16
+        "peak_rss_mb": 334,
+        "tests": 30
       }
     },
     "unit_no_reload.py": {
