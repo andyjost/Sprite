@@ -70,9 +70,11 @@ if [ ${#files[@]} -eq 0 ]; then
   echo "no files selected for $pattern, shard $shard" >&2
   exit 2
 fi
-memory=()
+# Bash 3.2 treats an empty array as unset under nounset. Keep the shared
+# argument array nonempty, including when no memory override was requested.
+runner_args=(--backend "$backend")
 if [ -n "${SPRITE_TEST_MEM_GB:-}" ]; then
-  memory=(--mem "$SPRITE_TEST_MEM_GB")
+  runner_args+=(--mem "$SPRITE_TEST_MEM_GB")
 fi
 case "$backend,$SPRITE_INTERPRETER_FLAGS," in
   cxx,*,interpret:all,*|cxx,*,interpret:new,*) prepare=no ;;
@@ -83,7 +85,7 @@ if [ "$prepare" = yes ] && [ ${#files[@]} -gt 0 ]; then
   echo "::group::$backend prepare pass"
   start=$(date +%s)
   if "$timeout" 3600 "$SPRITE_HOME/bin/python" -B -m testrunner -v \
-       --backend "$backend" "${memory[@]}" --prepare-only "${files[@]}"; then
+       "${runner_args[@]}" --prepare-only "${files[@]}"; then
     status=ok
   else
     status=FAILED
@@ -100,4 +102,4 @@ fi
 # manifest caps limit admission to 60% of available memory by default.
 # -v prints each file's complete output when it finishes, including failures.
 exec "$SPRITE_HOME/bin/python" -B -m testrunner -v \
-  --backend "$backend" -j auto "${memory[@]}" --timeout 1800 "${files[@]}"
+  "${runner_args[@]}" -j auto --timeout 1800 "${files[@]}"

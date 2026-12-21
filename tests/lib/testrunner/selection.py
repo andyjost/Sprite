@@ -110,6 +110,22 @@ EXCLUSIVE = {
         'reads FlatCurry pairs that a concurrent oracle run may be writing'
   , 'unit_reserved_modules.py':
         'compares byte snapshots of the installed library before and after'
+  , 'unit_issue364.py':
+        'runs reset-heavy memory probes under fixed 300/360-second child limits'
+  , 'func_benchmarks_community.py':
+        'runs the original benchmark workloads under a thirty-second limit'
+  , 'unit_build.py':
+        'runs a private native build under a fixed 610-second child limit'
+  , 'unit_issue404.py':
+        'runs a reset-heavy child under a fixed 240-second limit'
+  , 'unit_readshowterm.py':
+        'runs deep-term probes under fixed 180-second child limits'
+  , 'unit_prebuild.py':
+        'rebuilds a private library under fixed 180-second child limits'
+  , 'func_community.py':
+        'runs community goals under fixed twenty/thirty-second limits'
+  , 'unit_issue331.py':
+        'coordinates a compile and a reset across threads; failed once beside other files, cause not established'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of
