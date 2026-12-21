@@ -2312,14 +2312,7 @@
       "modules": {
         "src/Network/Socket.curry": "pass"
       },
-      "missing_primitives": [
-        "Network.Socket.listenOnFresh",
-        "Network.Socket.prim_connectToSocket",
-        "Network.Socket.prim_listenOn",
-        "Network.Socket.prim_sClose",
-        "Network.Socket.prim_socketAccept",
-        "Network.Socket.prim_waitForSocketAccept"
-      ],
+      "missing_primitives": [],
       "resolution": [],
       "measured_seconds": 0.157,
       "measured_range_seconds": [

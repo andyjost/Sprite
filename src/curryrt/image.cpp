@@ -243,19 +243,23 @@ namespace curryrt
       auto md = r.metadata(*bom);
       std::vector<InfoTable const *> ctors;
       std::vector<Metadata const *> cmd;
-      for(auto k=r.count(), i=0u; i<k; ++i)
+      auto const nctors = r.count();
+      // Only the package's external type may use the opaque native table.
+      bool const native_type = owner.name != "Network.Socket"
+                            || (name == "Socket" && nctors == 0);
+      for(auto i=0u; i<nctors; ++i)
       {
         auto cname = r.text();
         auto arity = r.word();
         auto cflags = r.word();
         cmd.push_back(r.metadata(*bom));
-        auto info = owner.get_builtin_symbol(cname);
+        auto info = native_type ? owner.get_builtin_symbol(cname) : nullptr;
         if(!info) info = owner.get_infotable(cname);
         if(!info && attach_code) info = owner.create_infotable(cname, arity, i, cflags);
         if(!info) Reader::fail("missing summary constructor");
         ctors.push_back(info);
       }
-      auto type = owner.get_builtin_type(name);
+      auto type = native_type ? owner.get_builtin_type(name) : nullptr;
       if(!type) type = owner.get_type(name);
       if(!type && attach_code) type = owner.create_type(name, ctors, flags);
       if(!type) Reader::fail("missing summary type");

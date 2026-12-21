@@ -30,6 +30,12 @@ def _primitive_value(value, typeexpr, result=False, interp=None):
     if not isinstance(value, tuple) or len(value) != 2:
       raise TypeError('primitive value does not match declared pair type')
     return tuple(_primitive_value(x, t, result, interp) for x, t in zip(value, args))
+  elif name == fc.prelude('Maybe') and result:
+    inner = None if value is None else _primitive_value(value, args[0], True, interp)
+    return _curryrtbindings._primitive_maybe(interp, inner)
+  elif name in (('Network.Socket', 'Socket'), ('System.IO', 'Handle')):
+    valid = (isinstance(value, Node) and is_handle(value.info)
+             and is_socket(value.info) == (name[1] == 'Socket'))
   elif name == fc.prelude('()'): valid = value is None
   elif name == fc.prelude('Int'): valid = type(value) is int
   elif name == fc.prelude('Float'): valid = type(value) is float
@@ -293,6 +299,9 @@ def _wait_command(process, timeout=0):
 
 
 def _close_command_stream(process, stream, discard=False):
+  if isinstance(stream, _SocketListener):
+    stream.close(discard=discard)
+    return
   if process is None: process = stream
   if isinstance(stream, _CommandStream):
     try:
@@ -463,6 +472,14 @@ def _peek_standard_char(stream, index, nonblocking=False):
   pending = _stream_lookahead[index]
   if pending is not None and pending[0] is stream:
     return pending
+  if isinstance(stream, _SocketStream):
+    try:
+      char = stream.read_available() if nonblocking else stream.read(1)
+    except BlockingIOError:
+      return None
+    pending = (stream, char, None)
+    _stream_lookahead[index] = pending
+    return pending
   try:
     position = stream.tell()
   except (OSError, ValueError, AttributeError):
@@ -617,7 +634,11 @@ def _standard_stream(index, operation, text, value):
   if operation in ('release', 'prim_hClose') and index >= 3:
     stream = _command_streams.pop(index, None)
     try:
-      if stream is not None: _close_command_stream(process, stream)
+      if stream is not None:
+        if operation == 'release' and isinstance(stream, _SocketStream):
+          stream.close(wait=False)
+        else:
+          _close_command_stream(process, stream)
     finally:
       _stream_lookahead.pop(index, None)
       _stream_recovered.pop(index, None)
@@ -643,7 +664,11 @@ def _standard_stream(index, operation, text, value):
       if _peek_standard_char(item, indices[i], nonblocking=True) is not None:
         return str(i)
       import stat
-      if stat.S_ISREG(_os.fstat(item.fileno()).st_mode): return str(i)
+      if not isinstance(item, _SocketStream) and stat.S_ISREG(_os.fstat(item.fileno()).st_mode):
+        return str(i)
+    if all(isinstance(item, _SocketStream) for item in selected):
+      ready = _socket_wait([item.socket for item in selected], [], value)
+      return str(next((i for i, item in enumerate(selected) if item.socket in ready), -1))
     if sys.platform == 'win32':
       # select on Windows supports sockets only; console and pipes use msvcrt
       # and PeekNamedPipe, through Python's platform libraries.
@@ -652,7 +677,9 @@ def _standard_stream(index, operation, text, value):
       deadline = None if value < 0 else time.monotonic() + value / 1000
       while True:
         for i, item in enumerate(selected):
-          if item.isatty():
+          if isinstance(item, _SocketStream):
+            if _socket_wait([item.socket], [], 0): return str(i)
+          elif item.isatty():
             if msvcrt.kbhit(): return str(i)
           else:
             available = ctypes.c_ulong()
@@ -666,6 +693,9 @@ def _standard_stream(index, operation, text, value):
               raise ctypes.WinError(error)
         if deadline is not None and time.monotonic() >= deadline: return '-1'
         time.sleep(.001)
+    if any(isinstance(item, _SocketStream) for item in selected):
+      ready = _socket_wait(selected, [], value)
+      return str(next((i for i, item in enumerate(selected) if item in ready), -1))
     ready, _, _ = select.select(selected, [], [], None if value < 0 else value / 1000)
     return str(next((i for i, item in enumerate(selected) if item in ready), -1))
   if operation == 'prim_hClose':
@@ -678,7 +708,10 @@ def _standard_stream(index, operation, text, value):
   pending = _stream_lookahead[index]
   if pending is not None and pending[0] is not stream:
     _stream_lookahead[index] = pending = None
-  if operation in ('prim_hPutChar', 'prim_hFlush') and index >= 3:
+  if operation in ('prim_hPutChar', 'prim_hFlush') and isinstance(stream, _SocketStream):
+    if operation == 'prim_hPutChar': stream.write(text)
+    else: stream.flush()
+  elif operation in ('prim_hPutChar', 'prim_hFlush') and index >= 3:
     writer = stream.writer if isinstance(stream, _CommandStream) else stream
     if process is None: process = stream
     if operation == 'prim_hPutChar': _command_call(process, writer.write, text)
@@ -701,7 +734,7 @@ def _standard_stream(index, operation, text, value):
     return _read_standard_char(stream, index)
   elif operation == 'prim_hSeek':
     def seek(*args):
-      if index < 3: return stream.seek(*args)
+      if index < 3 or isinstance(stream, _SocketStream): return stream.seek(*args)
       reader = stream.reader if isinstance(stream, _CommandStream) else stream
       return _command_call(process if process is not None else stream, reader.seek, *args)
     if int(text) == 1 and pending is not None and pending[2] is not None:
@@ -784,8 +817,15 @@ def _shutdown_commands():
       _curryrtbindings._fork_check()
       # A failed child must not prevent bounded cleanup of later children.
       logger.exception('Command %s shutdown failed', process.pid)
+  import time
+  socket_deadline = time.monotonic() + 2
   for token, stream in list(_command_streams.items()):
-    try: _close_command_stream(_command_owners[token], stream, discard=True)
+    try:
+      if isinstance(stream, _SocketStream):
+        stream.close(deadline=socket_deadline)
+      else:
+        _close_command_stream(_command_owners[token], stream,
+            discard=not isinstance(stream, _SocketListener))
     except Exception:
       _curryrtbindings._fork_check()
   _curryrtbindings._fork_check()
@@ -806,3 +846,252 @@ def _exit_with(code):
 
 register_primitive('System.Process.getPID', 0, _os.getpid, True)
 register_primitive('System.Process.prim_exitWith', 1, _exit_with, True)
+
+
+# Socket resources share the hosted-handle registry and collector lifecycle.
+# The runtime serializes Curry evaluations; waits release the GIL, never hold
+# the registry mutex, and poll the evaluating worker's cancellation flag.
+def _socket_wait(readers, writers, milliseconds=-1):
+  import select
+  import time
+  deadline = None if milliseconds < 0 else time.monotonic() + milliseconds / 1000
+  while True:
+    _curryrtbindings._host_io_poll()
+    delay = .01 if deadline is None else min(.01, max(0, deadline - time.monotonic()))
+    readable, writable, exceptional = select.select(readers, writers, writers, delay)
+    _curryrtbindings._host_io_poll()
+    if readable or writable or exceptional:
+      return readable + writable + exceptional
+    if deadline is not None and time.monotonic() >= deadline:
+      return []
+
+
+class _SocketListener:
+  def __init__(self, sock, address):
+    self.socket, self.address = sock, address
+    self.closed = False
+    self._command_creator_pid = _os.getpid()
+
+  def close(self, discard=False):
+    if not self.closed:
+      self.closed = True
+      try:
+        self.socket.close()
+      except OSError as error:
+        raise OSError('socket close %s: %s' % (self.address, error)) from error
+
+
+class _SocketStream(_SocketListener):
+  def __init__(self, sock, address):
+    import codecs
+    super().__init__(sock, address)
+    self.decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    self.decoded = ''
+    self.eof = False
+    self.output = bytearray()
+
+  def fileno(self): return self.socket.fileno()
+  def isatty(self): return False
+  def readable(self): return not self.closed
+  def writable(self): return not self.closed
+  def tell(self): raise OSError('socket stream is not seekable')
+  def seek(self, *args): raise OSError('socket stream is not seekable')
+
+  def read_available(self):
+    if self.closed: raise OSError('socket stream is closed: ' + str(self.address))
+    while not self.decoded and not self.eof:
+      try:
+        data = self.socket.recv(4096)
+      except BlockingIOError:
+        raise
+      except OSError as error:
+        raise OSError('socket read %s: %s' % (self.address, error)) from error
+      self.eof = not data
+      self.decoded += self.decoder.decode(data, final=self.eof)
+    char, self.decoded = self.decoded[:1], self.decoded[1:]
+    return char
+
+  def read(self, count):
+    assert count == 1
+    while True:
+      try:
+        return self.read_available()
+      except BlockingIOError:
+        _socket_wait([self.socket], [])
+
+  def write(self, text):
+    if self.closed: raise OSError('socket stream is closed: ' + str(self.address))
+    self.output.extend(text.encode('utf-8'))
+    # Bound buffering even when callers omit hFlush on a large output.
+    if len(self.output) >= 8192:
+      self.flush()
+    return len(text)
+
+  def flush(self, *, wait=True, deadline=None):
+    import time
+    if self.closed: raise OSError('socket stream is closed: ' + str(self.address))
+    while self.output:
+      _curryrtbindings._host_io_poll()
+      if deadline is not None and time.monotonic() >= deadline: return
+      try:
+        count = self.socket.send(self.output)
+        if count == 0: raise OSError('connection closed')
+        del self.output[:count]
+      except BlockingIOError:
+        if not wait: return
+        remaining = -1 if deadline is None else max(0, (deadline - time.monotonic()) * 1000)
+        if not _socket_wait([], [self.socket], remaining): return
+      except OSError as error:
+        raise OSError('socket write %s: %s' % (self.address, error)) from error
+
+  def close(self, discard=False, *, wait=True, deadline=None):
+    if self.closed: return
+    try:
+      if not discard: self.flush(wait=wait, deadline=deadline)
+    finally:
+      self.output.clear()
+      super().close()
+
+
+def _socket_publish(resource, listener=False):
+  global _next_command_stream
+  with _command_lock:
+    token = _next_command_stream
+    _next_command_stream += 1
+    _command_streams[token] = resource
+    _command_owners[token] = None
+  try:
+    return make_host_handle(token, listener)
+  except BaseException:
+    _command_streams.pop(token, None)
+    _command_owners.pop(token, None)
+    resource.close(discard=True)
+    raise
+
+
+def _socket_listen(port, fresh=False):
+  _curryrtbindings._drain_retired_sockets()
+  import socket
+  address = ('0.0.0.0', port)
+  sock = None
+  try:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    # Linux reuse permits TIME_WAIT restarts without sharing a listener.
+    # BSD reuse can admit wildcard/specific-address overlap; keep its default.
+    if sys.platform == 'win32':
+      sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    elif sys.platform.startswith('linux'):
+      sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(address)
+    sock.listen()
+    sock.setblocking(False)
+    port = sock.getsockname()[1]
+    result = _socket_publish(_SocketListener(sock, ('0.0.0.0', port)), True)
+    return (port, result) if fresh else result
+  except BaseException as error:
+    if sock is not None: sock.close()
+    if isinstance(error, (OSError, OverflowError)):
+      raise OSError('listenOn %s: %s' % (address, error)) from error
+    raise
+
+
+def _socket_accept(node, milliseconds=-1):
+  _curryrtbindings._drain_retired_sockets()
+  token = host_handle_token(node, True)
+  listener = _command_streams.get(token)
+  if listener is None or listener.closed:
+    raise OSError('socketAccept: listener is closed (stream %d)' % token)
+  import time
+  deadline = None if milliseconds < 0 else time.monotonic() + milliseconds / 1000
+  conn = None
+  try:
+    while True:
+      remaining = -1 if deadline is None else max(0, (deadline - time.monotonic()) * 1000)
+      if not _socket_wait([listener.socket], [], remaining): return None
+      try:
+        conn, peer = listener.socket.accept()
+        break
+      except BlockingIOError:
+        if deadline is not None and time.monotonic() >= deadline: return None
+    conn.setblocking(False)
+    return peer[0], _socket_publish(_SocketStream(conn, peer))
+  except BaseException as error:
+    if conn is not None: conn.close()
+    if isinstance(error, OSError):
+      raise OSError('socketAccept %s: %s' % (listener.address, error)) from error
+    raise
+
+
+def _socket_close(node):
+  _curryrtbindings._drain_retired_sockets()
+  token = host_handle_token(node, True)
+  _standard_stream(token, 'prim_hClose', '', 0)
+
+
+def _socket_addresses(host, port):
+  import socket
+  # Name service can block inside the OS resolver. Its worker never calls the
+  # runtime; a cancelled caller can leave it to finish without holding a lock.
+  try:
+    socket.inet_pton(socket.AF_INET, host)
+  except OSError:
+    import queue
+    result = queue.Queue(maxsize=1)
+    def resolve():
+      try:
+        result.put(socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM))
+      except Exception as error:
+        result.put(error)
+    _threading.Thread(target=resolve, daemon=True).start()
+    while True:
+      _curryrtbindings._host_io_poll()
+      try:
+        addresses = result.get(timeout=.01)
+        if isinstance(addresses, Exception): raise addresses
+        return [item[4] for item in addresses]
+      except queue.Empty:
+        pass
+  else:
+    return [(host, port)]
+
+
+def _socket_connect(host, port):
+  _curryrtbindings._drain_retired_sockets()
+  import errno
+  import socket
+  sock = None
+  address = (host, port)
+  pending = {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY,
+             getattr(errno, 'WSAEWOULDBLOCK', 10035)}
+  try:
+    if not 0 <= port <= 65535: raise OSError('port is outside 0..65535')
+    failure = None
+    for endpoint in _socket_addresses(host, port):
+      sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+      sock.setblocking(False)
+      try:
+        error = sock.connect_ex(endpoint)
+        if error in pending:
+          _socket_wait([], [sock])
+          error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        if error: raise OSError(error, _os.strerror(error))
+        return _socket_publish(_SocketStream(sock, endpoint))
+      except OSError as error:
+        failure = error
+        sock.close()
+    raise failure or OSError('no IPv4 address')
+  except BaseException as error:
+    if sock is not None: sock.close()
+    if isinstance(error, OSError):
+      raise OSError('connectToSocket %s: %s' % (address, error)) from error
+    raise
+
+
+for _name, _arity, _function in (
+    ('prim_listenOn', 1, _socket_listen),
+    ('listenOnFresh', 0, lambda: _socket_listen(0, fresh=True)),
+    ('prim_socketAccept', 1, _socket_accept),
+    ('prim_waitForSocketAccept', 2, _socket_accept),
+    ('prim_sClose', 1, _socket_close),
+    ('prim_connectToSocket', 2, _socket_connect)):
+  register_primitive('Network.Socket.' + _name, _arity, _function, True)
