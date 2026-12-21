@@ -100,6 +100,10 @@ EXCLUSIVE = {
         'bounds interruption of a blocked I/O operation'
   , 'unit_issue423.py':
         'bounds signal delivery during native evaluation'
+  , 'unit_cpm_primitives.py':
+        'bounds the shutdown of command streams within three and seven seconds'
+  , 'unit_runner.py':
+        'bounds the watchdog of the runner within fifteen seconds'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of
