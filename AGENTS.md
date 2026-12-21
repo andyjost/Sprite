@@ -9,8 +9,8 @@ https://doi.org/10.15760/etd.3564
 
 The default tool pair is front end 3.1.0 with PAKCS 3.10.0; CI keeps
 front end 2.0.0 with PAKCS 3.4.1 in advisory `legacy-tools` shards.
-The distribution `curry` 0.9.0a4 is being prepared; it is not yet tagged.
-The current release, 0.9.0a3, has wheels for Linux x86-64 and aarch64
+The distribution `curry` 0.9.0a4 is the current release.
+It has wheels for Linux x86-64 and aarch64
 (manylinux_2_28), macOS 15 or newer on arm64 and x86-64, and Windows x64,
 for CPython 3.11 to 3.15 and the free-threaded 3.14. `curry-frontend`
 3.1.0.post2 is on PyPI since 2026-10-31 for the same platforms.
