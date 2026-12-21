@@ -66,10 +66,11 @@ run with clang-cl; Microsoft cl is not supported.
 Sprite finds Visual Studio itself; no developer prompt is needed.
 
 LLVM JIT batches persist beside module images as relocatable ``.jit``
-objects on supported Unix platforms. Current objects link before evaluation;
-``SPRITE_JIT_CACHE`` supplies a fallback for read-only products. Local stages
-fill the library cache when llvmlite is present. Wheels omit native JIT
-objects and Windows persistence remains future work.
+objects on supported Unix platforms and Windows. Cached functions link on
+first use in hot mode; eager mode links them when the module loads.
+``SPRITE_JIT_CACHE`` supplies a fallback for read-only products.
+Local stages fill the library cache when llvmlite is present, except on
+Windows. Wheels omit native JIT objects.
 
 The typed boundary
 ==================
@@ -110,8 +111,15 @@ Known limits
   Sprite gives four pairs. Call-time choice and PAKCS 3.10.0 give only
   ``(0,0)`` and ``(1,1)``. The same mechanism makes currypp's contract check
   of a seven-element sort recompute exponentially (#247).
-  0.9.0a3 ships with this known defect. The general fix comes after the
-  release (decision #269, 2026-11-08).
+  0.9.0a3 shipped with this known defect (decision #269, 2026-11-08).
+  It remains a known limit of 0.9.0a4, which is being prepared.
+* The Contracts and DefaultRules seven-element bubble-sort checks in
+  ``currypp`` 3.2.0 exceed their recorded time limits (#247, #242). The
+  sharing defect in #251 makes the Contracts check recompute exponentially.
+  IntegratedCode passes 31 checks, DeterministicOperations passes nine, and
+  DefaultRules passes its two BreakWhere checks before timing out; optional
+  SQL integration was skipped. The pinned index contains 60 packages with test
+  suites: 46 pass, 13 have documented exceptions, and currypp remains open.
 * Replacing a compiled object already loaded for a module name needs a
   new process (:doc:`AfterAnEdit`). Under the C++ backend of the JIT,
   a program shorter than its compile ends interpreted with no object
