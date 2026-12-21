@@ -108,6 +108,8 @@ EXCLUSIVE = {
         'bounds the watchdog of the runner within fifteen seconds'
   , 'func_flat2icurry.py':
         'reads FlatCurry pairs that a concurrent oracle run may be writing'
+  , 'unit_reserved_modules.py':
+        'compares byte snapshots of the installed library before and after'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of
