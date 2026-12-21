@@ -1,4 +1,5 @@
 name: Windows
+run-name: Windows ${{ inputs.tier || github.event_name }} ${{ inputs.landing_id }}
 
 # The runtime, its Python bindings and the staged package built on Windows
 # (the portability memo of 2026-10-18, step 4; the owner's go of 2026-10-29).
@@ -10,25 +11,24 @@ name: Windows
 # library uses its pinned products; curry-frontend compiles test sources.
 
 'on':
-  # Every push of master and of the Windows branches runs it: the line
-  # endings of the checkout and the attributes matter as much as the
-  # sources.  The clang-cl job is the port's gate.
   push:
-    branches: [master, wt/windows, 'wt/windows-*']
+    branches: [master]
   workflow_dispatch:
     inputs:
       tier:
-        description: Unit tier to run
+        description: Landing platform checks or the full master matrix
         type: choice
-        default: fast
-        options:
-          - fast
-          - full
+        default: full
+        options: [platform, full]
+      landing_id:
+        description: Optional receipt token for the landing scripts
+        type: string
+        default: ''
 
-# Keep complementary events independent. Unique keys also protect pending
-# master and tag runs: cancel-in-progress alone only protects running jobs.
+# Separate events and dispatch tiers; newer runs of the same branch/tier
+# may cancel older ones. Unique keys also protect pending master and tag runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.tier || 'default' }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' }}
 
 permissions:
@@ -36,9 +36,13 @@ permissions:
 
 jobs:
   build:
-    name: runtime (clang-cl)
+    name: runtime (clang-cl) ${{ matrix.shard }}/3
     runs-on: windows-2025
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         shell: bash
@@ -104,7 +108,7 @@ jobs:
       # The interpreter over the staged tree: the extension loads the runtime
       # library from lib/, the Prelude comes from its pinned ICurry.
       - name: Smoke test of the interpreter
-        if: always()
+        if: always() && matrix.shard == 1
         env:
           SPRITE_HOME: ${{ github.workspace }}\build\stage
           PYTHONPATH: ${{ github.workspace }}\build\stage\python
@@ -118,7 +122,7 @@ jobs:
       # runner, llvmlite's LLJIT, the hot tier beside an evaluation long
       # enough to cross the threshold.
       - name: Smoke test of the JIT
-        if: always()
+        if: always() && matrix.shard == 1
         env:
           SPRITE_HOME: ${{ github.workspace }}\build\stage
           PYTHONPATH: ${{ github.workspace }}\build\stage\python
@@ -164,7 +168,8 @@ jobs:
           call "%VSPATH%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
           python -c "import curry; print(curry.flags['interpret']); assert curry.flags['interpret'] == 'new'" || exit /b 1
           cd tests
-          python -m unittest -v unit_windows_aot unit_cxx_tiered.TestSwap.test_edited_module_swaps_to_its_new_code unit_make.TestMake.test_sprite_make_so unit_cxx_interp.TestFirstUse.test_compiled_on_first_use unit_cxx_interp.TestFirstUse.test_pending_import_compiles_first unit_loadsave.TestRoundTrip.test_round_trip unit_loadsave.TestRoundTrip.test_cold_cache_hot_cxx unit_loadsave.TestRoundTrip.test_all_refuses_the_swap_with_a_reason unit_loadsave.TestSavedProgram unit_loadsave.TestPublicObjects.test_saved_constrained_program_prints_the_defaulted_goal unit_loadsave.TestPublicObjects.test_nonstandard_suffix_maps_the_requested_file || exit /b 1
+          python ../.github/scripts/run-windows-tests.py --shard ${{ matrix.shard }}/3 --probes aot || exit /b 1
+          if not "${{ matrix.shard }}"=="1" exit /b 0
           cd ..\examples\04-static-compile
           python -c "import subprocess, sys; from pathlib import Path; result = subprocess.run([sys.executable, 'go.py'], capture_output=True, text=True); print(result.stdout, end=''); print(result.stderr, end='', file=sys.stderr); assert result.returncode == 0, result.returncode; assert result.stdout.splitlines() == Path('expected.out').read_text().splitlines()[1:]" || exit /b 1
       - name: C++ compiler discovery from a plain shell
@@ -179,39 +184,19 @@ jobs:
           set -euxo pipefail
           cd tests
           python -c "import os; from pathlib import Path; from curry.backends.cxx import msvc; c, e = msvc.discover(); print('Selected compiler:', c); root = os.environ.get('VSINSTALLDIR') or msvc._lookup_cached()[1]; candidate = Path(root) / 'VC/Tools/Llvm/x64/bin/clang-cl.exe' if root else None; assert candidate is None or not candidate.is_file() or Path(c).resolve() == candidate.resolve(), (c, candidate); assert c and e.get('INCLUDE') and e.get('LIB'), (c, sorted(e))"
-          python -m unittest -v unit_windows_aot unit_make.TestMake.test_sprite_make_so
+          python ../.github/scripts/run-windows-tests.py --shard ${{ matrix.shard }}/3 --probes discovery
       - name: Unit tier
-        # The fast tier took 1764 s to 3096 s in the runs of 2026-12-08 that
-        # finished (210 to 215 files), and two runs of 216 files were cut at
-        # 3300 s with seven short files left; allow 1.5 times the slowest
-        # recent run, rounded up to the next quarter of an hour: 90 minutes.
-        # --windows-unit keeps the fast tier plus WINDOWS_UNIT_REQUIRED in
-        # tests/lib/testrunner/selection.py, preserving the Windows coverage
-        # after calibration (#384).  The job's limit of 120 minutes leaves
-        # room for the steps before this one (about 11 minutes) and after it.
+        # The same Windows selection as master, split after selection by
+        # sorted index as in run-tests.sh. Each job owns its build and products.
+        # The runner still serializes EXCLUSIVE files inside each shard.
         timeout-minutes: 90
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
-          UNIT_TIER: ${{ inputs.tier || 'fast' }}
           SPRITE_HOME: ${{ github.workspace }}\build\stage
           PYTHONPATH: ${{ github.workspace }}\build\stage\python
           SPRITE_INTERPRETER_FLAGS: interpret:new,jit:off
           SPRITE_ROTATION: steps:65536
-        run: |
-          if [ "$UNIT_TIER" = full ]; then
-            python tests/run_tests.py 'unit_*.py' -j 2 --timeout 1200
-          else
-            python tests/run_tests.py --windows-unit -j 2 --timeout 600
-          fi
-      - name: Persistent LLVM cache
-        timeout-minutes: 10
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          SPRITE_HOME: ${{ github.workspace }}\build\stage
-          PYTHONPATH: ${{ github.workspace }}\build\stage\python
-          SPRITE_INTERPRETER_FLAGS: interpret:new,jit:off
-          SPRITE_ROTATION: steps:65536
-        run: python tests/run_tests.py -j 1 --timeout 480 --logdir .cache/jit-cache-runner unit_jit_cache.py
+        run: python .github/scripts/run-windows-tests.py --shard ${{ matrix.shard }}/3
       - name: Errors by file and by kind
         if: always()
         run: |
@@ -232,14 +217,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-clang-cl-${{ github.run_attempt }}
+          name: windows-clang-cl-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
             configure.log
             runtime-build.log
             runtime-exports.log
             build.log
             tests/.cache/runner/cxx/*.log
-            tests/.cache/jit-cache-runner/
             build/CMakeFiles/CMakeConfigureLog.yaml
             build/CMakeCache.txt
           include-hidden-files: true

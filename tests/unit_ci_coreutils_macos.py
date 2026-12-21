@@ -123,7 +123,26 @@ printf 'all:\n\t@true\ninstall:\n\tmkdir -p "%%s/bin"\n\tcp timeout "%%s/bin/tim
       with self.subTest(workflow=name):
         text = (ROOT / ('.github/workflows/' + name + '.yml')).read_text()
         job = re.split(r'\n  [\w-]+:\n', text.split('\n  macos:\n', 1)[1])[0]
-        self.assertIn('runner: macos-15-intel', job)
+        if name == 'ci':
+          # The platform tier omits Intel; full and master retain both shards.
+          # A literal Intel include would add it back to the platform tier.
+          # Pin the whole matrix so that runner selection, architecture and
+          # mandatory status cannot drift away from the coreutils conditions.
+          matrix = job.split('      matrix:\n', 1)[1].split('    env:\n', 1)[0]
+          self.assertEqual(matrix, '''\
+        runner: ${{ fromJSON(inputs.tier == 'platform' && '["macos-15"]' || '["macos-15", "macos-15-intel"]') }}
+        shard: ['1/2', '2/2']
+        include:
+          - arch: x86_64
+            experimental: false
+          - runner: macos-15
+            arch: arm64
+            experimental: false
+''')
+          self.assertIn('    runs-on: ${{ matrix.runner }}\n', job)
+          self.assertIn('    continue-on-error: ${{ matrix.experimental }}\n', job)
+        else:
+          self.assertIn('runner: macos-15-intel', job)
         condition = selector + " == '" + intel + "'"
         branch = job.split('if [ "${{ ' + selector + ' }}" = ' + intel + ' ]; then', 1)[1].split('fi', 1)[0]
         intel_branch, arm_branch = branch.split('else', 1)

@@ -255,11 +255,21 @@ job for both) and under interpret:off (a job per suite); a workflow_dispatch wit
 request.  The job passes the flag to run-tests.sh through
 SPRITE_TEST_FLAGS.
 
-A CI dispatch with skip_push_checks:true skips repeated unit steps and the docs
-job (unless cpm_outage:true); use only on master or a wt/ branch, named in lower
-case (refs/heads/master or refs/heads/wt/*), whose push run of this commit has
-passed. Landing requires successful push and complementary dispatch runs for the
-same SHA; the workflow does not verify that prerequisite.
+Every landing runs the local Ubuntu gates; platform changes also dispatch
+``tier: platform`` to CI (the two macOS arm64 shards) and Windows (three
+shards), while ``tier: full`` runs the master matrix in both workflows.
+The classifier (.github/scripts/ci-tier.py) treats unit and functional test
+files as local, except for individual files named as probes, compile inputs
+or path filters by workflows or their scripts. Suite globs do not promote
+tests to platform. Curry test programs under tests/data/curry/ and this guide
+are local; library sources, runner code and build inputs remain platform.
+Master runs the full matrix, including the ordinary default and legacy
+functional suites, after landing without blocking the landing; other Python
+versions, macOS Intel, and coverage outside the local gates wait for this run
+(docs/local changes also defer Windows and macOS arm64). Collector stress
+and interpreter-mode suites wait for the nightly run unless requested explicitly.
+After a red master run, the coordinator fixes or reverts before the next
+landing, and a release tag may name only a master commit whose full run is green.
 
 Under 'new' with jit 'off', modules without current objects stay
 interpreted. Hot cxx jobs use private snapshots, including text modules;
