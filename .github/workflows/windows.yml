@@ -25,6 +25,12 @@ name: Windows
           - fast
           - full
 
+# Keep complementary events independent. Unique keys also protect pending
+# master and tag runs: cancel-in-progress alone only protects running jobs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ (startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master') && 'branch' || github.run_id }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/master' }}
+
 permissions:
   contents: read
 

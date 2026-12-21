@@ -8,7 +8,7 @@
 # of SPRITE_INTERPRETER_FLAGS (for one, interpret:all).
 # On the C++ backend the prepare pass of the runner (./run_tests
 # --prepare-only; section 10 of tests/README) compiles the shared Curry
-# products that the files of the shard use, once, before the loop.  Under
+# products that the files of the shard use, once, before the test files.  Under
 # the tiered default a test process interprets a module whose object is
 # missing and never compiles it: without the pass, the files that inspect a
 # compiled object fail on a fresh checkout, and the rest run interpreted.  A
@@ -17,6 +17,8 @@
 # lacks (poker_four_of_a_kind of smap, currypp) from its archived FlatCurry.
 # Under interpret:all and interpret:new a test process never compiles, and
 # the pass is skipped.
+# Files run in parallel under the runner's core count and memory budget.
+# SPRITE_TEST_MEM_GB optionally fixes that budget for a local CI measurement.
 set -uo pipefail
 backend=$1
 [ "$backend" = cxx ] || { echo "the backend must be cxx" >&2; exit 2; }
@@ -24,6 +26,10 @@ pattern=$2
 shard=${3:-1/1}
 k=${shard%/*}
 n=${shard#*/}
+if ! [[ "$shard" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || [ "$k" -gt "$n" ]; then
+  echo "invalid shard: $shard (expected k/n, 1 <= k <= n)" >&2
+  exit 2
+fi
 cd "$(dirname "$0")/../../tests"
 export SPRITE_HOME
 SPRITE_HOME="$(cd ../install && pwd)"
@@ -59,6 +65,15 @@ for file in $(ls $pattern | sort); do
     files+=("$file")
   fi
 done
+# An empty shard must not become the runner's default selection (all files).
+if [ ${#files[@]} -eq 0 ]; then
+  echo "no files selected for $pattern, shard $shard" >&2
+  exit 2
+fi
+memory=()
+if [ -n "${SPRITE_TEST_MEM_GB:-}" ]; then
+  memory=(--mem "$SPRITE_TEST_MEM_GB")
+fi
 case "$backend,$SPRITE_INTERPRETER_FLAGS," in
   cxx,*,interpret:all,*|cxx,*,interpret:new,*) prepare=no ;;
   cxx,*) prepare=yes ;;
@@ -68,7 +83,7 @@ if [ "$prepare" = yes ] && [ ${#files[@]} -gt 0 ]; then
   echo "::group::$backend prepare pass"
   start=$(date +%s)
   if "$timeout" 3600 "$SPRITE_HOME/bin/python" -B -m testrunner -v \
-       --backend "$backend" --prepare-only "${files[@]}"; then
+       --backend "$backend" "${memory[@]}" --prepare-only "${files[@]}"; then
     status=ok
   else
     status=FAILED
@@ -80,24 +95,9 @@ if [ "$prepare" = yes ] && [ ${#files[@]} -gt 0 ]; then
     exit 1
   fi
 fi
-failed=()
-for file in "${files[@]}"; do
-  echo "::group::$backend $file"
-  start=$(date +%s)
-  if "$timeout" 1800 "$SPRITE_HOME/bin/python" -B -m unittest discover "$PWD" "$file"; then
-    status=ok
-  else
-    status=FAILED
-    failed+=("$file")
-  fi
-  echo "$backend $file $status $(( $(date +%s) - start ))s"
-  echo "::endgroup::"
-  if [ "$status" = FAILED ]; then
-    echo "::error::$backend $file failed"
-  fi
-done
-if [ ${#failed[@]} -gt 0 ]; then
-  echo "failed on the $backend backend: ${failed[*]}"
-  exit 1
-fi
-echo "all files of shard $shard passed on the $backend backend"
+# --prepare is advisory in the runner; keep the strict prepare-only call
+# above. auto respects CPU affinity and the platform core count, and the
+# manifest caps limit admission to 60% of available memory by default.
+# -v prints each file's complete output when it finishes, including failures.
+exec "$SPRITE_HOME/bin/python" -B -m testrunner -v \
+  --backend "$backend" -j auto "${memory[@]}" --timeout 1800 "${files[@]}"

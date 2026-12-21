@@ -88,6 +88,18 @@ WINDOWS_UNIT_REQUIRED = (
 EXCLUSIVE = {
     'unit_currylib.py':
         'removes and restores products of the installed Curry library'
+  , 'unit_curry2icurry_stale.py':
+        'bounds the elapsed cost of repeated staleness checks'
+  , 'unit_cytest_limits.py':
+        'checks timeout delivery within a three-second wall-clock bound'
+  , 'unit_process_fork.py':
+        'checks timed waits within half a second of their deadline'
+  , 'unit_cxx_rotation.py':
+        'measures ticker timing and idle CPU use'
+  , 'unit_primitives_io.py':
+        'bounds interruption of a blocked I/O operation'
+  , 'unit_issue423.py':
+        'bounds signal delivery during native evaluation'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of
