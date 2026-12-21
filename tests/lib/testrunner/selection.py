@@ -86,7 +86,9 @@ WINDOWS_UNIT_REQUIRED = (
 
 # Files that must run alone: nothing else runs while one of them runs.
 EXCLUSIVE = {
-    'unit_currylib.py':
+    'unit_benchmarks.py':
+        'requires stable AOT object and stamp ctime during benchmark probes'
+  , 'unit_currylib.py':
         'removes and restores products of the installed Curry library'
   , 'unit_curry2icurry_stale.py':
         'bounds the elapsed cost of repeated staleness checks'
@@ -104,6 +106,8 @@ EXCLUSIVE = {
         'bounds the shutdown of command streams within three and seven seconds'
   , 'unit_runner.py':
         'bounds the watchdog of the runner within fifteen seconds'
+  , 'func_flat2icurry.py':
+        'reads FlatCurry pairs that a concurrent oracle run may be writing'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of
