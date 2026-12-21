@@ -258,6 +258,11 @@ SPRITE_TEST_FLAGS.
 Every landing runs the local Ubuntu gates; platform changes also dispatch
 ``tier: platform`` to CI (the two macOS arm64 shards) and Windows (three
 shards), while ``tier: full`` runs the master matrix in both workflows.
+The classifier (.github/scripts/ci-tier.py) treats unit and functional test
+files as local, except for individual files named as probes, compile inputs
+or path filters by workflows or their scripts. Suite globs do not promote
+tests to platform. Curry test programs under tests/data/curry/ and this guide
+are local; library sources, runner code and build inputs remain platform.
 Master runs the full matrix, including the ordinary default and legacy
 functional suites, after landing without blocking the landing; other Python
 versions, macOS Intel, and coverage outside the local gates wait for this run

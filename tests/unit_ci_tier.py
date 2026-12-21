@@ -24,9 +24,50 @@ class TestTier(unittest.TestCase):
                                  'AGENTS.md', 'src/curryrt/design.md', 'notes.rst'])
 
     def test_local(self):
-        self.check_paths('local', ['tests/unit_issue184.py', 'tests/func_expr.py',
-            'tests/data/curry/Foo.curry', 'examples/one/go.py',
-            'tests/data/sample.txt', 'tests/README', 'curry/lib/Data/List.curry'])
+        self.check_paths('local', ['examples/one/go.py',
+            'tests/data/sample.txt', 'tests/README',
+            'tests/unit_issue184.py', 'tests/func_goal_defaulting.py',
+            'tests/unit_future.py', 'tests/func_future.py',
+            'tests/unit_jit.py', 'tests/unit_cxx_gc.py',
+            'tests/unit_cxx_gc_counters.py', 'tests/unit_cxx_heap.py',
+            'tests/data/curry/Foo.curry', 'tests/data/curry/kiel/Foo.curry',
+            'tests/data/curry/benchmarks/QueensSet9.curry',
+            'tests/data/curry/benchmarks/community/MANIFEST.tsv',
+            'tests/data/curry/benchmarks/split/QueensSplit.curry'])
+
+    def test_library_source_always_requires_platform(self):
+        self.check_paths('platform', ['curry/lib/Data/List.curry',
+            'curry/lib/Prelude.curry', 'curry/lib/New/Nested/Module.curry'])
+
+    def test_workflow_inputs_require_platform(self):
+        # Inventory of workflow inputs, including relative names in wrappers.
+        # Individual probes and path filters precede the local suite rules.
+        self.check_paths('platform', [
+            'tests/unit_build.py', 'tests/unit_free_threading.py',
+            'tests/unit_cpm_repl.py',
+            'tests/unit_readshowterm.py', 'tests/unit_community.py',
+            'tests/unit_cpm_search.py', 'tests/unit_windows_aot.py',
+            'tests/unit_cxx_tiered.py', 'tests/unit_make.py',
+            'tests/unit_cxx_interp.py', 'tests/unit_loadsave.py',
+            'tests/unit_ci_tier.py', 'tests/run_tests', 'tests/run_tests.py',
+            'tests/run_benchmarks', 'tests/lib/testrunner/cli.py',
+            'tests/lib/benchmarks/history.py', 'tests/manifest.json',
+            'tests/data/cxx/literals_test.cpp', 'tests/data/cxx/new.hpp',
+            'tests/data/cpm/index-expected.json', 'tests/data/cpm/load-expected.json',
+            'tests/data/cpm/new.json',
+            'tests/overlay/overlay-pakcs-3.10.0.tgz',
+            'tests/overlay/overlay-pakcs-3.4.1.tgz',
+            'tests/new/Example.curry', 'tests/new/Example.lcurry', 'tests/new/Example.icy',
+            'tests/new/.curry/pakcs/Example.fcy',
+            'tests/.cache/icurry.db', 'tests/.cache/runner/cxx/unit_build.py.log',
+            'examples/Peano.curry', 'examples/.curry/sprite-pakcs-3.10.0/Peano.so',
+            'examples/04-static-compile/go.py',
+            'examples/04-static-compile/expected.out',
+            'examples/01-run-with-python/Hello.curry',
+            'examples/15-dependency-solver/Deps.curry',
+            'examples/21-cxx-types-overloads/Overloads.curry',
+            'examples/cxx/CxxType.curry', 'examples/cxx/CxxLimits.curry',
+            'examples/cxx/CxxOverload.curry'])
 
     def test_platform_boundaries(self):
         self.check_paths('platform', ['src/curryrt/tiered.hpp',
@@ -74,6 +115,7 @@ class TestTier(unittest.TestCase):
         self.assertEqual(ci_tier.classify([]), 'platform')
 
     def test_mixed_change_and_renamed_paths(self):
+        self.assertEqual(ci_tier.classify(['README.md', 'examples/one/go.py']), 'local')
         self.assertEqual(ci_tier.classify(['README.md', 'tests/unit_issue184.py']), 'local')
         self.assertEqual(ci_tier.classify(['src/python/typecheck/builder.py',
             'src/python/backends/cxx/builder.py']), 'platform')
