@@ -112,7 +112,7 @@ Known limits
   ``(0,0)`` and ``(1,1)``. The same mechanism makes currypp's contract check
   of a seven-element sort recompute exponentially (#247).
   0.9.0a3 shipped with this known defect (decision #269, 2026-11-08).
-  It remains a known limit of 0.9.0a4, which is being prepared.
+  It remains a known limit of 0.9.0a4.
 * The Contracts and DefaultRules seven-element bubble-sort checks in
   ``currypp`` 3.2.0 exceed their recorded time limits (#247, #242). The
   sharing defect in #251 makes the Contracts check recompute exponentially.
