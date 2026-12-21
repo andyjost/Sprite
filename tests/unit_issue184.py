@@ -506,11 +506,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') 
     assert len(compiled) == (2 if between else 1 if posted else 0), ('stale batches compiled', len(compiled))
     if not between and not posted:
         assert not posts, ('retired steps posted', posts)
-    assert first.eval(again.f0(0)).one() == 33
-    assert second.eval(b.f(0)).one() == 22
+    # Observe the taken group's log before heating the replacement generation,
+    # whose valid hot work has the same qualified function names.
     assert logged.wait(30), logs
     if not between and not posted:
         assert not any('jit hot: compiled RetiredHot.' in line for line in logs), logs
+    assert first.eval(again.f0(0)).one() == 33
+    assert second.eval(b.f(0)).one() == 22
 ''' % (lazy, cross, hard, lazy, posted, between))
 
   def test_eager_reset_preserves_other_cxx_hot_threshold(self):
