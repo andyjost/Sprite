@@ -1488,6 +1488,9 @@ binary streams and UTF-8 code points; seek offsets count bytes. The pinned
 ``Network.Socket`` uses Python's IPv4 TCP sockets. Its opaque listener shares
 the native handle lifecycle; accepted and connected streams are ordinary
 duplex ``System.IO.Handle`` values with UTF-8 input and buffered output.
+Listeners set ``SO_EXCLUSIVEADDRUSE`` on Windows, ``SO_REUSEADDR`` on Linux,
+and no reuse option on other POSIX systems to refuse occupied ports; a restart
+on macOS can meet a refused bind while old connections linger.
 The package remains optional: its native type registration does not reserve
 the module's source location, and only its external ``Socket`` declaration
 selects the native type. A source-defined type retains its own constructors.

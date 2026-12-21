@@ -976,10 +976,12 @@ def _socket_listen(port, fresh=False):
   sock = None
   try:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    # Windows needs exclusive binding; POSIX reuse permits server restarts
-    # while old connections are in TIME_WAIT, without sharing a listener.
-    option = socket.SO_EXCLUSIVEADDRUSE if sys.platform == 'win32' else socket.SO_REUSEADDR
-    sock.setsockopt(socket.SOL_SOCKET, option, 1)
+    # Linux reuse permits TIME_WAIT restarts without sharing a listener.
+    # BSD reuse can admit wildcard/specific-address overlap; keep its default.
+    if sys.platform == 'win32':
+      sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    elif sys.platform.startswith('linux'):
+      sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind(address)
     sock.listen()
     sock.setblocking(False)

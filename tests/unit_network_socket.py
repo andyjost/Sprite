@@ -381,14 +381,14 @@ def scenario(name, root):
   try:
     if name == 'fresh':
       return
-    if name == 'listen':
+    if name in ('listen', 'restart'):
       evaluate(network.close(listener))
       listener = evaluate(network.listenOn(port))
       with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
         assert evaluate(probe.timed(listener, 5000)) == '127.0.0.1'
         with client.makefile('rb') as incoming:
           assert incoming.read() == b'accepted\n'  # Read through the server's FIN.
-      if sys.platform != 'win32':
+      if name == 'restart':
         # Restart after an active close, while the connection is in TIME_WAIT.
         evaluate(network.close(listener))
         listener = evaluate(network.listenOn(port))
@@ -739,6 +739,9 @@ class TestNetworkSocket(SocketFixture):
 
   def test_fresh(self): self.check('fresh')
   def test_listen(self): self.check('listen')
+  @unittest.skipUnless(sys.platform.startswith('linux'),
+                       'only Linux uses SO_REUSEADDR without admitting an occupied port')
+  def test_restart(self): self.check('restart')
   def test_accept(self): self.check('accept')
   def test_connect(self): self.check('connect')
   def test_timeout(self): self.check('timeout')
@@ -859,8 +862,13 @@ class TestSocketBridge(SocketFixture):
          patch('select.select', side_effect=lambda r, w, x, t: (r, w, [])):
       port, resource = evaluate(network.listenOnFresh)
       self.assertEqual(port, 41234)
-      option = socket.SO_EXCLUSIVEADDRUSE if sys.platform == 'win32' else socket.SO_REUSEADDR
-      self.assertEqual(listener.options, {(socket.SOL_SOCKET, option): 1})
+      if sys.platform == 'win32':
+        options = {(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE): 1}
+      elif sys.platform.startswith('linux'):
+        options = {(socket.SOL_SOCKET, socket.SO_REUSEADDR): 1}
+      else:
+        options = {}
+      self.assertEqual(listener.options, options)
       self.assertEqual(curry.show(resource), '<Socket>')
       self.assertEqual(evaluate(probe.receive(resource)), ('127.0.0.1', 'hello \u03bb'))
       self.assertEqual(peer.sent, 'hello \u03bb reply\n'.encode())
