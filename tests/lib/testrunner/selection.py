@@ -101,6 +101,8 @@ EXCLUSIVE = {
         'measures ticker timing and idle CPU use'
   , 'unit_primitives_io.py':
         'bounds interruption of a blocked I/O operation'
+  , 'unit_network_socket.py':
+        'bounds socket shutdown, cleanup and cancellation by wall-clock time'
   , 'unit_issue423.py':
         'bounds signal delivery during native evaluation'
   , 'unit_cpm_primitives.py':
