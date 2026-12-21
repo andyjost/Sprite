@@ -23,6 +23,15 @@ class TestTier(unittest.TestCase):
                                  'docs/source/conf.py', 'README.pypi.md',
                                  'AGENTS.md', 'src/curryrt/design.md', 'notes.rst'])
 
+    def test_frontend_packaging_readme_precedes_markdown_rule(self):
+        # package.py copies this input even for the macOS --bundle-only build.
+        path = 'frontend/README.pypi.md'
+        self.check_paths('platform', [path])
+        self.assertEqual(ci_tier.classify(['README.md', path]), 'platform')
+        # Both names of a rename retain the old packaging input's requirement.
+        self.assertEqual(ci_tier.classify([path, 'frontend/description.md']), 'platform')
+        self.check_paths('docs', ['frontend/README.md', 'frontend/description.md'])
+
     def test_local(self):
         self.check_paths('local', ['examples/one/go.py',
             'tests/data/sample.txt', 'tests/README',

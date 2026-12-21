@@ -777,9 +777,9 @@ class TestWorkflow(unittest.TestCase):
   def test_interpreter_job(self):
     '''
     The CI workflow runs the unit and functional suites under interpret:all
-    and under interpret:off on the nightly schedule and on request (the
-    input ``interpreter``), through the extra flags of run-tests.sh (issue
-    #82: the month of the removal gate).  The interpreter is slow, so each
+    and under interpret:off on the nightly schedule and on a full-tier
+    request (the input ``interpreter``), through the extra flags of
+    run-tests.sh (issue #82: the month of the removal gate).  The interpreter is slow, so each
     suite under all runs in two shards of run-tests.sh, each a job of its
     own, and under off a job per suite: six jobs, each with 240 minutes
     and caches of its own (the tag of the matrix entry).
@@ -791,7 +791,8 @@ class TestWorkflow(unittest.TestCase):
         '  interpreter:\n    name: cxx backend, interpret:${{ matrix.mode }}, '
         '${{ matrix.suite }} ${{ matrix.shard }}', ci
       )
-    job = ci[ci.index('  interpreter:\n'):ci.index('  docs:\n')]
+    # Match the job at the start of its line, not the identically named input.
+    job = re.split(r'\n  [\w-]+:\n', ci.split('\n  interpreter:\n', 1)[1])[0]
     for entry in [
         "- {mode: 'all', suite: unit, pattern: 'unit_*.py', shard: 1/2, tag: all-unit-1}"
       , "- {mode: 'all', suite: unit, pattern: 'unit_*.py', shard: 2/2, tag: all-unit-2}"
@@ -807,12 +808,12 @@ class TestWorkflow(unittest.TestCase):
         "run-tests.sh cxx '${{ matrix.pattern }}' ${{ matrix.shard }}", job
       )
     self.assertNotIn('unit_cxx_interp.py', job)
-    # The job runs on the schedule and on request; the push jobs are
-    # unchanged.
-    self.assertIn(
-        "if: github.event_name == 'schedule' || "
-        "(github.event_name == 'workflow_dispatch' && inputs.interpreter)"
-      , job
+    # Nightly runs stay unconditional; explicit requests belong to the full
+    # tier. Platform receipts must not pick up these six additional jobs.
+    self.assertEqual(
+        re.findall(r'^    if: (.+)$', job, re.M)
+      , ["github.event_name == 'schedule' || "
+         "(github.event_name == 'workflow_dispatch' && inputs.tier == 'full' && inputs.interpreter)"]
       )
     # The cache keys of the six jobs differ by the tag.
     self.assertIn('ccache-cxx-interpreter-${{ matrix.tag }}-', job)

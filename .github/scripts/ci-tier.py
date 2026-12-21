@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Classify repository-relative changed paths for landing checks.
 
-The old docs route is preserved exactly: a nonempty list entirely matching
-``docs/*``, ``*.md`` or ``*.rst`` is docs (including AGENTS.md). These shell
-patterns match slashes too. Unknown paths and an empty list require platform.
-The inherited docs rule takes precedence even inside src/. All other src/
-paths require platform; unrecognized text files do too. Mixed changes take
+Except for the front-end packaging input ``frontend/README.pypi.md``, a
+nonempty list entirely matching ``docs/*``, ``*.md`` or ``*.rst`` is docs
+(including AGENTS.md). These shell patterns match slashes too. Unknown paths
+and an empty list require platform. The inherited docs rule takes precedence
+even inside src/. All other src/ paths require platform; unrecognized text
+files do too. Mixed changes take
 platform over local over docs. Feed both names of a rename
 with ``git diff --no-renames --name-only -z BASE...HEAD | ... --null``.
 """
@@ -15,8 +16,9 @@ from fnmatch import fnmatchcase
 import sys
 
 
-# First match wins. Keep the docs rule first, including inside build directories.
+# First match wins. The packaging README precedes the inherited docs rules.
 RULES = (
+    ('frontend/README.pypi.md', 'platform', 'Required front-end packaging input'),
     ('docs/*', 'docs', 'Existing documentation route'),
     ('*.md', 'docs', 'Existing Markdown route'),
     ('*.rst', 'docs', 'Existing reStructuredText route'),
