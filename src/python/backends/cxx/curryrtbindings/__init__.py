@@ -635,8 +635,7 @@ def _standard_stream(index, operation, text, value):
     stream = _command_streams.pop(index, None)
     try:
       if stream is not None:
-        _close_command_stream(process, stream,
-            discard=operation == 'release' and isinstance(stream, _SocketListener))
+        _close_command_stream(process, stream)
     finally:
       _stream_lookahead.pop(index, None)
       _stream_recovered.pop(index, None)
@@ -691,6 +690,9 @@ def _standard_stream(index, operation, text, value):
               raise ctypes.WinError(error)
         if deadline is not None and time.monotonic() >= deadline: return '-1'
         time.sleep(.001)
+    if any(isinstance(item, _SocketStream) for item in selected):
+      ready = _socket_wait(selected, [], value)
+      return str(next((i for i, item in enumerate(selected) if item in ready), -1))
     ready, _, _ = select.select(selected, [], [], None if value < 0 else value / 1000)
     return str(next((i for i, item in enumerate(selected) if item in ready), -1))
   if operation == 'prim_hClose':
@@ -813,7 +815,8 @@ def _shutdown_commands():
       # A failed child must not prevent bounded cleanup of later children.
       logger.exception('Command %s shutdown failed', process.pid)
   for token, stream in list(_command_streams.items()):
-    try: _close_command_stream(_command_owners[token], stream, discard=True)
+    try: _close_command_stream(_command_owners[token], stream,
+        discard=not isinstance(stream, _SocketListener))
     except Exception:
       _curryrtbindings._fork_check()
   _curryrtbindings._fork_check()
@@ -954,6 +957,7 @@ def _socket_publish(resource, listener=False):
 
 
 def _socket_listen(port, fresh=False):
+  _curryrtbindings._drain_retired_sockets()
   import socket
   address = ('0.0.0.0', port)
   sock = None
@@ -973,6 +977,7 @@ def _socket_listen(port, fresh=False):
 
 
 def _socket_accept(node, milliseconds=-1):
+  _curryrtbindings._drain_retired_sockets()
   token = host_handle_token(node, True)
   listener = _command_streams.get(token)
   if listener is None or listener.closed:
@@ -999,6 +1004,7 @@ def _socket_accept(node, milliseconds=-1):
 
 
 def _socket_close(node):
+  _curryrtbindings._drain_retired_sockets()
   token = host_handle_token(node, True)
   _standard_stream(token, 'prim_hClose', '', 0)
 
@@ -1031,6 +1037,7 @@ def _socket_addresses(host, port):
 
 
 def _socket_connect(host, port):
+  _curryrtbindings._drain_retired_sockets()
   import errno
   import socket
   sock = None

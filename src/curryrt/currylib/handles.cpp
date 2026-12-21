@@ -29,6 +29,7 @@ namespace
     long long owner = platform::process_id();
     int standard = -1;
     bool readable = false, writable = false, closed = false, binary = false;
+    bool hosted_socket = false;
     std::fstream file;
     void close()
     {
@@ -44,9 +45,10 @@ namespace
     return mutex;
   }
   auto & handle_mutex() { return *handle_mutex_ptr(); }
+  using RetiredStream = std::pair<int, bool>;
   auto *& retired_streams_ptr()
   {
-    static auto streams = new std::vector<int>;
+    static auto streams = new std::vector<RetiredStream>;
     return streams;
   }
   auto & retired_streams() { return *retired_streams_ptr(); }
@@ -61,7 +63,7 @@ namespace
     // Inherited streams may be mid-operation. Neither destroy nor flush them.
     handle_mutex_ptr() = new std::recursive_mutex;
     open_handles_ptr() = new std::unordered_set<Handle *>;
-    retired_streams_ptr() = new std::vector<int>;
+    retired_streams_ptr() = new std::vector<RetiredStream>;
   }
   struct ShutdownRegistration
   {
@@ -317,7 +319,7 @@ namespace
     std::lock_guard<std::recursive_mutex> lock(handle_mutex());
     if(h->standard < 0 || h->standard >= 3)
     {
-      if(h->standard >= 3 && !h->closed) retired_streams().push_back(h->standard);
+      if(h->standard >= 3 && !h->closed) retired_streams().emplace_back(h->standard, h->hosted_socket);
       open_handles().erase(h);
       h->close();
       delete h;
@@ -331,7 +333,7 @@ namespace
     for(auto h: open_handles())
     {
       if(visit) visit();
-      if(h->standard >= 3 && !h->closed) retired_streams().push_back(h->standard);
+      if(h->standard >= 3 && !h->closed) retired_streams().emplace_back(h->standard, h->hosted_socket);
       h->close();
     }
   }
@@ -393,6 +395,7 @@ namespace curryrt
     auto h = std::make_unique<Handle>();
     h->standard = token;
     h->readable = h->writable = !socket;
+    h->hosted_socket = true;
     std::lock_guard<std::recursive_mutex> lock(handle_mutex());
     Node * node = Node::create(socket ? &socket_info : &handle_info, h.get());
     gc_register_handle(node);
@@ -452,23 +455,51 @@ namespace curryrt
     return blocked;
   }
   void set_stream_hook(stream_hook hook) { host() = std::move(hook); }
-  std::string standard_stream(int stream, std::string const & operation,
-                              std::string const & text, long long value)
+  static void drain_retired_streams(bool sockets_only)
   {
     if(!host()) throw std::runtime_error("standard stream host is unavailable");
-    std::vector<int> retired;
+    std::vector<RetiredStream> retired;
     {
       std::lock_guard<std::recursive_mutex> lock(handle_mutex());
-      retired.swap(retired_streams());
+      auto & pending = retired_streams();
+      if(!sockets_only) retired.swap(pending);
+      else
+      {
+        auto first = std::stable_partition(pending.begin(), pending.end(),
+            [](RetiredStream const & item) { return !item.second; });
+        retired.assign(first, pending.end());
+        pending.erase(first, pending.end());
+      }
     }
-    for(int id: retired)
+    for(size_t i=0; i<retired.size(); ++i)
     {
-      try { host()(id, "release", "", 0); }
+      auto item = retired[i];
+      try { host()(item.first, "release", "", 0); }
+      catch(stream_control const &)
+      {
+        if(!item.second)
+          std::cerr << "Hosted stream finalizer failed: unknown error\n";
+        else
+        {
+          // The interrupted socket has closed in the host's finally block.
+          // Preserve the remaining work and let cancellation unwind the wait.
+          std::lock_guard<std::recursive_mutex> lock(handle_mutex());
+          retired_streams().insert(retired_streams().end(),
+              retired.begin() + i + 1, retired.end());
+          throw;
+        }
+      }
       catch(std::exception const & error)
       { std::cerr << "Hosted stream finalizer failed: " << error.what() << '\n'; }
       catch(...)
       { std::cerr << "Hosted stream finalizer failed: unknown error\n"; }
     }
+  }
+  void drain_retired_sockets() { drain_retired_streams(true); }
+  std::string standard_stream(int stream, std::string const & operation,
+                              std::string const & text, long long value)
+  {
+    drain_retired_streams(false);
     return host()(stream, operation, text, value);
   }
 }

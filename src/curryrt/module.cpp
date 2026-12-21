@@ -374,7 +374,8 @@ namespace curryrt
   void Module::seed_builtins()
   {
     auto bi = builtin_modules().find(this->name);
-    if(bi != builtin_modules().end())
+    // Optional packages bind native types only after reading declarations.
+    if(bi != builtin_modules().end() && bi->second.reserved)
     {
       this->impl->types = bi->second.types;
       // Registered functions need a matching external declaration before

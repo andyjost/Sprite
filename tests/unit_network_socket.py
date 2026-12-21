@@ -211,6 +211,20 @@ PROGRAM = r'''
 module SocketProbe where
 import Network.Socket
 import System.IO
+dropListeners :: Int -> IO ()
+dropListeners n = if n == 0 then return () else do
+  _ <- listenOnFresh
+  dropListeners (n-1)
+exitServer :: IO ()
+exitServer = do
+  (port,s) <- listenOnFresh
+  print port
+  hFlush stdout
+  (_,h) <- accept s
+  hPutStr h "goodbye\n"
+workerMixed :: Handle -> Handle -> IO Int
+workerMixed a b = if length [1..3000] == 3000
+  then hWaitForInputs [a,b] (-1) else error "length"
 workerAccept :: Socket -> IO (String,Handle)
 workerAccept s = if length [1..3000] == 3000 then accept s else error "length"
 receive :: Socket -> IO (String,String)
@@ -452,6 +466,147 @@ def scenario(name, root):
     evaluate(network.close(listener))
 
 
+def review_scenario(name, root):
+  from unittest.mock import patch
+  from curry.backends.cxx import curryrtbindings as native
+  if name.startswith('replacement_'):
+    mode = name.removeprefix('replacement_')
+    curry.reset(interpret=mode, jit='off')
+    with tempfile.TemporaryDirectory() as local:
+      source = Path(local) / 'Network'
+      source.mkdir()
+      (source / 'Socket.curry').write_text(
+          'module Network.Socket where\ndata Socket = Local\n'
+          'value :: Socket\nvalue = Local\n'
+          'use :: Socket -> Int\nuse Local = 42\n', encoding='ascii')
+      curry.path[:0] = [local, root]
+      module = curry.import_('Network.Socket')
+      assert curry.show(evaluate(module.value)) == 'Local'
+      assert evaluate(module.use(module.Local)) == 42
+      print(name + ': Local; use Local = 42')
+    return
+  curry.reset(interpret='all', jit='off', stack_limit=65536, worker_stack=64 << 20)
+  curry.path.insert(0, root)
+  network = curry.import_('Network.Socket')
+  probe = curry.import_('SocketProbe')
+  if name in ('retired_memory', 'retired_descriptors'):
+    resources = []
+    counts = []
+    real_socket = socket.socket
+    def create(*args):
+      # Reset the threshold on each allocation, as the collector grows it.
+      native.gc_set_threshold(64)
+      if name == 'retired_memory':
+        resource = MemorySocket()
+        resources.append(resource)
+        counts.append(sum(not item.closed for item in resources))
+      else:
+        counts.append(len(os.listdir('/proc/self/fd')))
+        resource = real_socket(*args)
+      return resource
+    before = native.gc_collections()
+    with patch('socket.socket', side_effect=create):
+      evaluate(probe.dropListeners(400))
+    peak = max(counts) - counts[0]
+    print('%s: collector=%s collections=%d peak growth=%d' %
+          (name, native.gc_backend(), native.gc_collections() - before, peak), flush=True)
+    assert native.gc_collections() > before
+    assert peak < 64, peak
+    return
+  if name == 'shutdown_memory':
+    transport = MemorySocket()
+    with patch('socket.socket', return_value=transport):
+      handle = evaluate(network.connectToSocket('127.0.0.1', 41234))
+      io = curry.import_('System.IO')
+      evaluate(io.hPutStr(handle, 'goodbye\n'))
+      assert transport.sent == b''
+      native._shutdown_native()
+    print('shutdown sent: %r' % bytes(transport.sent), flush=True)
+    assert transport.sent == b'goodbye\n'
+    return
+  if name in ('exit_interpreter', 'exit_saved'):
+    if name == 'exit_saved':
+      saved = str(Path(root) / 'saved-socket')
+      curry.save(probe, saved, main='exitServer')
+      command = [saved] if sys.platform == 'win32' else [sys.executable, saved]
+    else:
+      code = ('import cytest, curry, sys; curry.path.insert(0, sys.argv[1]); '
+              'm = curry.import_("SocketProbe"); curry.eval(m.exitServer).one()')
+      command = [sys.executable, '-c', code, root]
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    received = []
+    def client():
+      line = child.stdout.readline()
+      assert line.strip().isdigit(), 'server did not report a port: ' + line
+      with socket.create_connection(('127.0.0.1', int(line)), timeout=5) as conn:
+        with conn.makefile('rb') as stream:
+          received.append(stream.readline())
+    peer = peer_thread(client)
+    try:
+      child.wait(timeout=20)
+      error = child.stderr.read()
+      assert child.returncode == 0, error
+      finish_peer(peer)
+      assert received == [b'goodbye\n'], received
+    finally:
+      if child.poll() is None:
+        child.kill()
+        child.wait()
+      child.stdout.close()
+      child.stderr.close()
+    return
+  if name == 'mixed_worker':
+    import signal
+    from curry.backends.generic.eval.evaluator import Evaluator
+    # A real idle command pipe and a socket adapter over an idle pipe let
+    # the worker cancellation path run even where OS sockets are forbidden.
+    readfd, writefd = os.pipe()
+    transport = MemorySocket()
+    transport.fileno = lambda: readfd
+    transport.close = lambda: None
+    with patch('socket.socket', return_value=transport):
+      handle = evaluate(network.connectToSocket('127.0.0.1', 41234))
+    io = curry.import_('System.IO')
+    curry.path.insert(0, str(Path('data/curry/cpm_index').resolve()))
+    commands = curry.import_('System.IOExts')
+    command = evaluate(commands.connectToCommand('sleep 20'))
+    evaluator = Evaluator(cytest.raw.interp(),
+        cytest.raw.expr(probe.workerMixed, handle, command, typed=True))
+    waiting = threading.Event()
+    signalled = []
+    import select
+    select_call = select.select
+    def wait(*args):
+      waiting.set()
+      return select_call(*args)
+    def interrupt():
+      assert waiting.wait(10), 'worker never entered mixed wait'
+      time.sleep(.1)
+      signalled.append(time.monotonic())
+      os.kill(os.getpid(), signal.SIGINT)
+    peer = peer_thread(interrupt)
+    try:
+      with patch('select.select', side_effect=wait):
+        try:
+          next(evaluator.evaluate())
+        except KeyboardInterrupt:
+          elapsed = time.monotonic() - signalled[0]
+          print('mixed_worker: %.3f seconds; escalated=%s' %
+                (elapsed, evaluator.rts._escalated), flush=True)
+          assert evaluator.rts._escalated
+          assert elapsed < 2, elapsed  # timing-ok: cancellation latency is the subject
+        else:
+          raise AssertionError('mixed wait ignored cancellation')
+      finish_peer(peer)
+    finally:
+      evaluate(io.hClose(handle))
+      evaluate(io.hClose(command))
+      os.close(readfd)
+      os.close(writefd)
+    return
+  raise AssertionError(name)
+
+
 class SocketFixture(cytest.TestCase):
   @classmethod
   def setUpClass(cls):
@@ -487,6 +642,26 @@ class TestNetworkSocket(SocketFixture):
   @cytest.posix_only('SIGINT delivery uses POSIX signals')
   def test_interrupt(self): self.check('interrupt')
 
+
+
+class TestSocketReview(SocketFixture):
+  def check(self, name):
+    code = 'from unit_network_socket import review_scenario; import sys; review_scenario(*sys.argv[1:])'
+    result = subprocess.run([sys.executable, '-c', code, name, self.directory.name],
+                            capture_output=True, text=True, timeout=60)
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    print(result.stdout, end='')
+
+  def test_replacement_interpreted(self): self.check('replacement_all')
+  def test_replacement_compiled(self): self.check('replacement_off')
+  def test_retired_listeners(self): self.check('retired_memory')
+  @unittest.skipUnless(sys.platform.startswith('linux'), 'descriptor counts use procfs')
+  def test_retired_listener_descriptors(self): self.check('retired_descriptors')
+  def test_shutdown_buffer(self): self.check('shutdown_memory')
+  def test_exit_interpreter(self): self.check('exit_interpreter')
+  def test_exit_saved(self): self.check('exit_saved')
+  @cytest.posix_only('SIGINT and an idle POSIX command pipe')
+  def test_mixed_worker_cancellation(self): self.check('mixed_worker')
 
 
 class MemorySocket:

@@ -1489,12 +1489,19 @@ binary streams and UTF-8 code points; seek offsets count bytes. The pinned
 the native handle lifecycle; accepted and connected streams are ordinary
 duplex ``System.IO.Handle`` values with UTF-8 input and buffered output.
 The package remains optional: its native type registration does not reserve
-the module's source location. Socket waits release the GIL without holding the
+the module's source location, and only its external ``Socket`` declaration
+selects the native type. A source-defined type retains its own constructors.
+Socket waits, including mixed-stream waits, release the GIL without holding the
 hosted-stream registry mutex and poll cancellation every ten milliseconds.
 Name resolution runs in a daemon thread that may finish after cancellation.
 The runtime's existing heap serialization still applies; communicating Curry
-peers run in separate processes. Explicit stream close flushes output; collection
-and shutdown discard pending socket output before closing the descriptor.
+peers run in separate processes. Explicit stream close and normal shutdown
+flush socket output, including at the end of a saved program. Collection only
+queues retired resources; socket operations drain that queue outside the handle
+mutex and collector, closing listeners and flushing streams before closing them.
+Cancellation can interrupt a flush; a failed connection is closed even when its
+remaining output cannot be delivered. Other hosted streams keep their existing
+cleanup schedule.
 
 Standard handles have stable identity and resolve Python's current ``sys.stdin``,
 ``sys.stdout`` or ``sys.stderr`` at every operation. The binding acquires the

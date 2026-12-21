@@ -439,6 +439,7 @@ namespace curryrt { namespace python
     mod.def("is_socket", &is_socket, heap_access{});
     mod.def("make_host_handle", &make_host_handle, reference, heap_access{});
     mod.def("host_handle_token", &host_handle_token, heap_access{});
+    mod.def("_drain_retired_sockets", &drain_retired_sockets, heap_access{});
     mod.def("_host_io_poll", [] {
       fork_check();
       if(host_io_cancelled()) PyErr_SetNone(PyExc_KeyboardInterrupt);

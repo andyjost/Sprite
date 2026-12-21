@@ -83,6 +83,17 @@ def _static(obj):
   '''Whether a table or type belongs to a compiled object.'''
   return bool(obj.flags & F_STATIC_OBJECT)
 
+def type_primitive(native, datatype):
+  typeobj = native.get_builtin_type(datatype.name)
+  # Optional package names may be shadowed by ordinary source declarations.
+  # An empty constructor list denotes an external type after validation.
+  # A loaded summary can also carry a previously bound native table.
+  if (datatype.fullname == 'Network.Socket.Socket' and datatype.constructors
+      and datatype.metadata.get('cxx.material') != typeobj):
+    return None
+  return typeobj
+
+
 def materialize(interp, iobj, moduleobj):
   materializer = Materializer(interp, moduleobj)
   return materializer.materialize(iobj)
@@ -198,7 +209,7 @@ class Materializer(object):
 
   @materializeEx.when(icurry.IType)
   def materializeEx(self, itype):
-    typeobj = self.M.get_builtin_type(itype.name)
+    typeobj = type_primitive(self.M, itype)
     if typeobj is None:
       # The static type of the compiled object of the module (Module::link),
       # for a type the merge of the built-ins adds without its material and
