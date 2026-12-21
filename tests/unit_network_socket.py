@@ -384,8 +384,14 @@ def scenario(name, root):
     if name == 'listen':
       evaluate(network.close(listener))
       listener = evaluate(network.listenOn(port))
-      with socket.create_connection(('127.0.0.1', port), timeout=5):
+      with socket.create_connection(('127.0.0.1', port), timeout=5) as client:
         assert evaluate(probe.timed(listener, 5000)) == '127.0.0.1'
+        with client.makefile('rb') as incoming:
+          assert incoming.read() == b'accepted\n'  # Read through the server's FIN.
+      if sys.platform != 'win32':
+        # Restart after an active close, while the connection is in TIME_WAIT.
+        evaluate(network.close(listener))
+        listener = evaluate(network.listenOn(port))
     elif name == 'accept':
       def client():
         with socket.create_connection(('127.0.0.1', port), timeout=5) as conn:
@@ -472,7 +478,8 @@ def review_scenario(name, root):
   if name.startswith('replacement_'):
     mode = name.removeprefix('replacement_')
     curry.reset(interpret=mode, jit='off')
-    with tempfile.TemporaryDirectory() as local:
+    # Loaded DLLs remain mapped until process exit, as in unit_windows_aot.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=sys.platform == 'win32') as local:
       source = Path(local) / 'Network'
       source.mkdir()
       (source / 'Socket.curry').write_text(
@@ -643,11 +650,31 @@ def cleanup_scenario(name, root):
     if not memory:
       peer, _ = listener.accept()
       peers.append(peer)  # Stay connected without ever reading.
+      peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
       stream.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     evaluate(io.hPutStr(handle, 'trailing output'))
-    # Seed more than either transport can send. Going through write() for
-    # this backlog would test its explicit threshold flush before cleanup.
+    # Leave output for cleanup, without triggering write()'s explicit flush.
     stream.output.extend(b'x' * (1 << 20))
+  if not memory:
+    import select
+    for stream in streams:
+      # Buffer sizes are hints, especially on Windows. Fill the actual send
+      # path and let transient writability settle before timing cleanup.
+      payload = b'x' * 65536
+      sent, blocked = 0, False
+      deadline = time.monotonic() + 5
+      while sent < 64 << 20 and time.monotonic() < deadline:
+        try:
+          count = stream.socket.send(payload)
+          assert count > 0, 'peer closed while filling send path'
+          sent += count
+        except BlockingIOError:
+          if not select.select([], [stream.socket], [], .1)[1]:
+            blocked = True
+            break
+      assert blocked, 'send path did not block within 64 MiB and five seconds'
+      print('%s: send blocked after %d bytes' % (name, sent), flush=True)
+  assert all(stream.output for stream in streams), 'cleanup needs unsent output'
   del handle
   if not shutdown:
     handles.clear()
@@ -754,7 +781,9 @@ class MemorySocket:
     self.closed = False
     self.address = ('0.0.0.0', 41234)
     self.connection = None
+    self.options = {}
 
+  def setsockopt(self, level, option, value): self.options[level, option] = value
   def bind(self, address): self.address = (address[0], address[1] or 41234)
   def listen(self): pass
   def setblocking(self, blocking): assert not blocking
@@ -830,6 +859,8 @@ class TestSocketBridge(SocketFixture):
          patch('select.select', side_effect=lambda r, w, x, t: (r, w, [])):
       port, resource = evaluate(network.listenOnFresh)
       self.assertEqual(port, 41234)
+      option = socket.SO_EXCLUSIVEADDRUSE if sys.platform == 'win32' else socket.SO_REUSEADDR
+      self.assertEqual(listener.options, {(socket.SOL_SOCKET, option): 1})
       self.assertEqual(curry.show(resource), '<Socket>')
       self.assertEqual(evaluate(probe.receive(resource)), ('127.0.0.1', 'hello \u03bb'))
       self.assertEqual(peer.sent, 'hello \u03bb reply\n'.encode())
