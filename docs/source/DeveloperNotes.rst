@@ -1408,7 +1408,8 @@ table and module interface, including for private interpreters.
 An empty String becomes Python ``''``; an empty list becomes ``[]``.
 Results must match the declared type. ``None`` returns unit.
 Supported values are integers, floats, characters, Booleans, strings, lists
-and pairs. Callables and tables stay alive for the process.
+and pairs, opaque ``System.IO.Handle`` and ``Network.Socket.Socket`` resources,
+and ``Maybe`` results. Callables and tables stay alive for the process.
 A callable must not block on a lock held by a thread that waits for the heap.
 An Int argument or result beyond Python's integer string limit raises an
 evaluation error that names the primitive.
@@ -1418,7 +1419,7 @@ through. A monadic effect runs only when its action is evaluated.
 
 Use standard C++ where a portable standard exists: filesystem, clocks,
 ``std::system`` and heap-side cells. Use Python only where no such standard
-exists, including process arguments, hostname, and future sockets and command
+exists, including process arguments, hostname, sockets and command
 pipes. A future C++ implementation can register the same name without changing
 Curry code or the image format. ``System.Environment`` is the first Python
 registration user; the installation prefix is supplied from Python at runtime.
@@ -1483,6 +1484,17 @@ heap/GIL lock order. Repeated close succeeds, as in PAKCS;
 other operations on closed files raise a Curry IO error. Native files use
 binary streams and UTF-8 code points; seek offsets count bytes. The pinned
 ``IOMode`` provides read, write and append, with no read-write mode.
+
+``Network.Socket`` uses Python's IPv4 TCP sockets. Its opaque listener shares
+the native handle lifecycle; accepted and connected streams are ordinary
+duplex ``System.IO.Handle`` values with UTF-8 input and buffered output.
+The package remains optional: its native type registration does not reserve
+the module's source location. Socket waits release the GIL without holding the
+hosted-stream registry mutex and poll cancellation every ten milliseconds.
+Name resolution runs in a daemon thread that may finish after cancellation.
+The runtime's existing heap serialization still applies; communicating Curry
+peers run in separate processes. Explicit stream close flushes output; collection
+and shutdown discard pending socket output before closing the descriptor.
 
 Standard handles have stable identity and resolve Python's current ``sys.stdin``,
 ``sys.stdout`` or ``sys.stderr`` at every operation. The binding acquires the

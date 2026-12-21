@@ -171,11 +171,12 @@ namespace curryrt
   }
 
   void Module::register_builtin_module(
-      std::string const & name, TypeTable && types, SymbolTable && symbols
+      std::string const & name, TypeTable && types, SymbolTable && symbols,
+      bool reserved
     )
   {
     assert(builtin_modules().count(name) == 0);
-    BuiltinModuleData data{true, std::move(types), std::move(symbols)};
+    BuiltinModuleData data{reserved, std::move(types), std::move(symbols)};
     auto rv = builtin_modules().try_emplace(name, std::move(data));
     (void) rv;
     assert(rv.second);

@@ -32,7 +32,9 @@ the runtime raise ``not implemented`` at their call.
 ``Data.IORef``, ``System.IO`` and ``System.IO.Unsafe`` have their primitives.
 ``Debug.Trace.traceIO`` uses the current Python standard error stream, and
 pure ``trace`` runs through ``System.IO.Unsafe.unsafePerformIO``. The CPM
-packages ``directory`` and ``process`` have registered primitives too.
+packages ``directory``, ``process`` and ``socket`` have registered primitives too.
+The CPM load record lists 13 missing primitives: eleven in ``Network.Ports``
+and two in ``Data.Assoc``.
 ``spawnConstraint`` uses the suspension rule of ``&``: it demands the
 constraint first, runs the value expression when the constraint suspends,
 and releases a value only after the constraint is True.

@@ -237,7 +237,8 @@ namespace
       }
       result = pair;
     }
-    else throw py::type_error("primitive argument is not a scalar, list or pair");
+    else if(is_handle(node->info)) result = py::cast(node, reference);
+    else throw py::type_error("primitive argument is not a scalar, list, pair or handle");
     return T_CTOR;
   }
 
@@ -274,6 +275,7 @@ namespace
 
   tag_type python_primitive_step(RuntimeState * rts, Configuration * C)
   {
+    HostIOScope host_scope(rts);
     Cursor root = C->cursor();
     // Keep one path and extend it in place; copying a Variable per list
     // cell would copy every prefix of the list's path.
@@ -434,6 +436,19 @@ namespace curryrt { namespace python
       });
     }, heap_access{});
     mod.def("is_handle", &is_handle, heap_access{});
+    mod.def("is_socket", &is_socket, heap_access{});
+    mod.def("make_host_handle", &make_host_handle, reference, heap_access{});
+    mod.def("host_handle_token", &host_handle_token, heap_access{});
+    mod.def("_host_io_poll", [] {
+      fork_check();
+      if(host_io_cancelled()) PyErr_SetNone(PyExc_KeyboardInterrupt);
+      if(PyErr_Occurred() || PyErr_CheckSignals() < 0) throw py::error_already_set();
+    });
+    mod.def("_primitive_maybe", [](py::object interp, py::object value) {
+      auto name = value.is_none() ? "Prelude.Nothing" : "Prelude.Just";
+      auto info = interp.attr("_symbol")(name).attr("info").cast<InfoTable const *>();
+      return value.is_none() ? Node::create(info) : Node::create(info, from_python(value));
+    }, reference, heap_access{});
     mod.def("convert_value", &convert_value, heap_access{});
     mod.def("builtin_module_names", &Module::builtin_module_names, heap_access{});
     mod.def("registered_names", &Module::registered_names, heap_access{});

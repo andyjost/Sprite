@@ -2640,6 +2640,16 @@
         "tests": 12
       }
     },
+    "unit_network_socket.py": {
+      "cxx": {
+        "duration_s": 5.0,
+        "failures": 11,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 167,
+        "tests": 16
+      }
+    },
     "unit_no_reload.py": {
       "cxx": {
         "duration_s": 2.0,

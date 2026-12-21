@@ -77,6 +77,12 @@ namespace
       "Handle", "x", nullptr, &handle_type};
   InfoTable const * const handle_ctors[] = {&handle_info};
   DataType const handle_type{handle_ctors, 1, 't', F_STATIC_OBJECT, "Handle"};
+  extern DataType const socket_type;
+  InfoTable const socket_info{T_CTOR, 1, sizeof(Node1), F_STATIC_OBJECT | F_OPAQUE,
+      "Socket", "x", nullptr, &socket_type};
+  InfoTable const * const socket_ctors[] = {&socket_info};
+  DataType const socket_type{socket_ctors, 1, 't', F_STATIC_OBJECT, "Socket"};
+  thread_local RuntimeState * host_rts = nullptr;
   Handle & standard_handle(int index)
   {
     static Handle handles[3];
@@ -99,6 +105,7 @@ namespace
   tag_type step(RuntimeState * rts, Configuration * C)
   {
     ForkWork work;
+    HostIOScope host_scope(rts);
     Cursor root = C->cursor();
     std::string op = root->info->name;
     // Even direct calls through the API must force primitive arguments.
@@ -332,6 +339,8 @@ namespace
   {
     Module::register_builtin_module("System.IO", {{"Handle", &handle_type}},
         {{"Handle", &handle_info}});
+    Module::register_builtin_module("Network.Socket", {{"Socket", &socket_type}},
+        {{"Socket", &socket_info}}, false);
     for(auto entry: {std::pair<char const *, int>{"handle_eq", 2},
         {"stdin", 0}, {"stdout", 0}, {"stderr", 0}, {"prim_openFile", 2},
         {"prim_hClose", 1}, {"prim_hFlush", 1}, {"prim_hIsEOF", 1},
@@ -375,7 +384,34 @@ namespace curryrt
     handle_mutex().unlock();
     return false;
   }
-  bool is_handle(InfoTable const * info) { return info == &handle_info; }
+  bool is_handle(InfoTable const * info)
+  { return info == &handle_info || info == &socket_info; }
+  bool is_socket(InfoTable const * info) { return info == &socket_info; }
+  Node * make_host_handle(int token, bool socket)
+  {
+    if(token < 3) throw std::invalid_argument("invalid hosted stream token");
+    auto h = std::make_unique<Handle>();
+    h->standard = token;
+    h->readable = h->writable = !socket;
+    std::lock_guard<std::recursive_mutex> lock(handle_mutex());
+    Node * node = Node::create(socket ? &socket_info : &handle_info, h.get());
+    gc_register_handle(node);
+    open_handles().insert(h.get());
+    h.release();
+    return node;
+  }
+  int host_handle_token(Node * node, bool socket)
+  {
+    if(node->info != (socket ? &socket_info : &handle_info))
+      throw std::invalid_argument(socket ? "invalid socket" : "invalid handle");
+    auto h = static_cast<Handle const *>(node->successors()[0].blob);
+    if(h->owner != platform::process_id())
+      throw std::runtime_error("stream belongs to another process; open it again");
+    return h->standard;
+  }
+  HostIOScope::HostIOScope(RuntimeState * rts) : previous(host_rts) { host_rts = rts; }
+  HostIOScope::~HostIOScope() { host_rts = previous; }
+  bool host_io_cancelled() { return host_rts && host_rts->cancelled.load(); }
   void release_handle(Node * node)
   {
     release((Handle *) node->successors()[0].blob);

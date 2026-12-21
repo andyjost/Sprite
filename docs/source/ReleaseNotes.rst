@@ -2,6 +2,12 @@
 Release Notes
 =============
 
+Unreleased
+==========
+
+The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
+accepts and connections through Python sockets and duplex ``System.IO`` handles.
+
 0.9.0a4 (2026-12-20)
 ====================
 
