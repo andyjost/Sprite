@@ -1,6 +1,8 @@
 '''Issue #467: constructor metadata composes without revisiting old nodes.'''
 import cytest # from ./lib; must be first
 import curry
+import copy
+import pickle
 from unittest.mock import patch
 from curry.objects import terms
 
@@ -24,10 +26,32 @@ class TestConstructorSummaries(cytest.TestCase):
         result = module.N(module.L, value)
       visits.append(tuple(counts))
       self.assertIs(result._args[1], value)
-      self.assertEqual(len(result._construction_forms), 4)
     self.assertGreater(visits[0][0], 0)
     self.assertEqual(visits[0], visits[1])
     print('constructor visits (all forms, Terms): %s, %s' % tuple(visits))
+
+  def test_frontier_representation(self):
+    module = curry.compile('data W = L | N W W')
+    value = module.N(module.L, module.N(module.L, module.L))
+    self.assertEqual(len(value._construction_forms), 4)
+    self.assert_summary(value)
+
+  def test_distinct_literal_frontiers_stay_bounded(self):
+    module = curry.compile('data W a = L | N a (W a)')
+    for convert in (int, float, str, curry.Char, bool):
+      for wrap in (lambda x: x, curry.term):
+        with self.subTest(convert=convert, wrap=wrap):
+          constructor = curry.term(module.N)
+          value = module.L
+          sizes = []
+          for k in range(40):
+            literal = convert(chr(65 + k) if convert is curry.Char else k)
+            value = constructor(wrap(literal), value)
+            sizes.append(len(value._construction_forms))
+          # A term literal still owns a session; equal provenance is shared.
+          self.assertEqual(len(set(sizes[1:])), 1)
+          self.assertLessEqual(max(sizes), 5)
+          self.assert_summary(value)
 
   def assert_summary(self, value):
     summary = terms._construction_summary(value)
@@ -174,3 +198,132 @@ class TestConstructorSummaries(cytest.TestCase):
           form.bindings['x'] = foreign
         other.reset()
         self.assert_stale_construction(value)
+
+
+class TestConstructorCompatibility(cytest.TestCase):
+  def assert_stale_construction(self, value):
+    with self.assertRaises(curry.StaleError) as expected:
+      terms.check_live(value)
+    with self.assertRaises(curry.StaleError) as actual:
+      curry.import_('Prelude').id(value)
+    self.assertEqual(str(actual.exception), str(expected.exception))
+    return str(actual.exception)
+
+  def test_copied_form_remains_borrowed(self):
+    p = curry.import_('Prelude')
+    other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    foreign = other.import_('Prelude').id(2)
+    form = copy.copy(p.id(1)._form)
+    child = curry.Term(curry._interpreter_, form)
+    parent = p.id(child)
+    form[1] = foreign
+    other.reset()
+    self.assertEqual(self.assert_stale_construction(child),
+        'the term of module Prelude was built before curry.reset(); '
+        'build it again from Prelude')
+    self.assert_stale_construction(parent)
+
+  def test_term_copy_protocols(self):
+    value = curry.import_('Prelude').id(1)
+    shallow = copy.copy(value)
+    self.assertIsNot(shallow, value)
+    self.assertIs(shallow._form, value._form)
+    self.assertIs(shallow._args, value._args)
+    self.assertEqual(curry.eval(shallow).one(), 1)
+    for operation in (copy.deepcopy, pickle.dumps):
+      with self.subTest(operation=operation):
+        with self.assertRaises(TypeError) as caught:
+          operation(value)
+        self.assertEqual(str(caught.exception), "cannot pickle 'CurryModule' object")
+    curry.reset()
+    self.assert_stale_construction(shallow)
+
+  def test_children_across_module_reload(self):
+    old = curry.compile('f :: Int -> Int\nf x = x', name='Generation467')
+    child = old.f(1)
+    # Public reload is reset followed by import/compile of the new program.
+    curry.reset()
+    new = curry.compile('f :: Int -> Int\nf x = x + 1', name='Generation467')
+    fresh = new.f(2)
+    self.assertIsNot(old, new)
+    self.assertEqual(curry.eval(fresh).one(), 3)
+    p = curry.import_('Prelude')
+    for args in ((child, fresh), (fresh, child)):
+      with self.subTest(old_first=args[0] is child):
+        with self.assertRaises(curry.StaleError) as caught:
+          p.const(*args)
+        self.assertEqual(str(caught.exception),
+            'the term of module Generation467 was built before curry.reset(); '
+            'build it again from Generation467')
+
+  def test_stale_cause_precedence(self):
+    p = curry.import_('Prelude')
+    peers = [curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+             for _ in range(2)]
+    modules = [peer.compile('f :: Int -> Int\nf x = x', modulename=name)
+               for peer, name in zip(peers, ('First467', 'Second467'))]
+    left, right = [module.f(1) for module in modules]
+    forward, reverse = p.const(left, right), p.const(right, left)
+    # Both causes apply to First467. Session staleness wins over retirement.
+    setattr(modules[0], '.retired', True)
+    for peer in peers:
+      peer.reset()
+    for value, name in ((forward, 'First467'), (reverse, 'Second467')):
+      with self.subTest(first=name):
+        self.assertEqual(self.assert_stale_construction(value),
+            'module %s was held before curry.reset(); build it again from %s'
+            % (name, name))
+
+  def test_custom_subclass_argument(self):
+    class Custom(curry.Term):
+      __slots__ = ('_operator_modules',)
+    p = curry.import_('Prelude')
+    other = curry.interpreter.Interpreter(flags={'interpret': 'all', 'jit': 'off'})
+    child = Custom(curry._interpreter_, p.id(1)._form)
+    value = p.id(child)
+    self.assertIs(value._args[0], child)
+    self.assertEqual(curry.eval(value).one(), 1)
+    object.__setattr__(child, '_operator_modules', (other.import_('Prelude'),))
+    other.reset()
+    self.assert_stale_construction(value)
+
+  def test_parsed_argument(self):
+    p = curry.import_('Prelude')
+    child = curry.parse('id (1 :: Int)')
+    value = p.id(child)
+    self.assertIs(value._args[0], child)
+    self.assertEqual(curry.eval(value).one(), 1)
+    curry.reset()
+    self.assert_stale_construction(value)
+
+  def test_evaluated_values_argument(self):
+    p = curry.import_('Prelude')
+    sf = curry.import_('Control.SetFunctions')
+    child = curry.eval(sf.set0(curry.choice(1, 2))).one()
+    self.assertIsInstance(child, curry.Values)
+    value = p.id(child)
+    self.assertEqual(sorted(curry.eval(value).one()), [1, 2])
+    curry.reset()
+    self.assert_stale_construction(value)
+
+  def test_evaluated_function_argument(self):
+    p = curry.import_('Prelude')
+    module = curry.compile('inc :: Int -> Int\ninc x = x + 1')
+    child = curry.eval(module.inc).one()
+    value = p.map(child, [1, 2])
+    self.assertEqual(list(curry.eval(value).one()), [2, 3])
+    curry.reset()
+    self.assert_stale_construction(value)
+
+  def test_solve_binding_order_with_list_and_anonymous(self):
+    module = curry.compile('f :: [Int] -> Int -> Bool\n'
+        'f xs z = (xs =:= [1,2,1]) & (z =:= 3)')
+    for anonymous in (False, True):
+      with self.subTest(anonymous=anonymous):
+        y, x, z = curry.free('y'), curry.free('x'), curry.free('z')
+        value = module.f([y, curry.anonymous if anonymous else x, y], z)
+        answer = curry.solve(value).one()
+        self.assertEqual(answer.value, True)
+        self.assertEqual(list(answer.bindings), ['y', 'z'] if anonymous else ['y', 'x', 'z'])
+        self.assertEqual(dict(answer.bindings), {'y': 1, 'z': 3} if anonymous
+                         else {'y': 1, 'x': 2, 'z': 3})

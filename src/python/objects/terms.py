@@ -289,13 +289,13 @@ class Term:
     _write_term(self, '_defaulted_value', value)
 
   @entry
-  def __init__(self, interp, form, symbol=None, args=(), annotation=None):
-    forms = _construction_summary(form)
-    check_live(forms if isinstance(form, _CallForm) else form)
-    # Only our private call spine (or a symbol leaf) has no external owner
-    # that can change its structure. Raw compatibility forms keep their walk.
-    if type(self) is Term and isinstance(form, (_CallForm, CurryNodeInfo)):
-      _write_term(self, '_construction_forms', forms)
+  def __init__(self, interp, form, symbol=None, args=(), annotation=None,
+               *, _owned_form=None):
+    # Only the creating call site can hand over exclusive ownership. A copied
+    # form supplied by a caller is borrowed, regardless of its Python class.
+    owned = _owned_form is not None and form is _owned_form
+    forms = _construction_summary(form, owned=owned)
+    check_live(forms if owned else form)
     _write_term(self, '_interp', interp)
     _write_term(self, '_session', interp._session)
     _write_term(self, '_form', form)
@@ -307,6 +307,9 @@ class Term:
     _write_term(self, '_held_vars', tuple(dict.fromkeys(v for v in walk_forms(forms) if isinstance(v, Var))))
     _write_term(self, '_free_vars', named_vars(forms))
     _write_term(self, '_has_refs', has_refs(forms))
+    if type(self) is Term and (owned or isinstance(form, CurryNodeInfo)
+                              or type(form) in (int, float, str, bool, Char)):
+      _write_term(self, '_construction_forms', forms)
     if self._has_refs:
       _write_term(self, '_node', None)
       _write_term(self, '_signature', '?')
@@ -529,9 +532,9 @@ class Term:
     values = tuple(values)
     if symbol is not None:
       values = self._args + values
-      form = _CallForm([symbol._info, *values])
+      form = [symbol._info, *values]
       try:
-        return Term(self._interp, form, symbol, values)
+        return Term(self._interp, form, symbol, values, _owned_form=form)
       except (ConversionError, MismatchError) as error:
         pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
         match = re.match(pattern, error.where or '')
@@ -546,7 +549,8 @@ class Term:
     apply_ = _raw_symbol(self._interp._prelude, 'apply')
     head = self
     for arg in values:
-      head = Term(self._interp, _CallForm([apply_, head, arg]))
+      form = [apply_, head, arg]
+      head = Term(self._interp, form, _owned_form=form)
     return head
 
   @entry
@@ -918,7 +922,10 @@ def term(interp, value, type=None):
   converted = _convert(interp, value)
   if isinstance(converted, Term) and type is None:
     return converted
-  result = Term(interp, converted, annotation=type)
+  # Literal conversion creates its own typed wrapper. An externally supplied
+  # compatibility wrapper still enters Term through the borrowed-form path.
+  owned = converted if isinstance(value, (int, float, str)) else None
+  result = Term(interp, converted, annotation=type, _owned_form=owned)
   return result
 
 
@@ -987,8 +994,9 @@ class Reference(Term):
     _write_term(self, '_defaulted', None)
 
 
-class _CallForm(list):
-  """An application spine owned by Term, never borrowed from its caller."""
+class _ConstructionForms(tuple):
+  """An immutable dependency frontier, recognized once by check_live."""
+  __slots__ = ()
 
 
 class _TermDependencies:
@@ -1010,7 +1018,7 @@ class _TermDependencies:
         self._has_refs)
 
 
-def _construction_summary(root):
+def _construction_summary(root, *, owned=False):
   """Compose the dependency frontier of the direct children of a new call.
 
   A stored frontier contains only dependency records and leaves. Unknown Terms
@@ -1020,22 +1028,29 @@ def _construction_summary(root):
   Order is the original depth-first order, including the first stale diagnostic
   and named-variable identity. Equal provenance is checked only once.
   """
+  from ..expressions import typed
   found = {}
-  pending = [root]
+  pending = list(reversed(root)) if owned and isinstance(root, list) else [root]
   while pending:
     value = pending.pop()
-    if isinstance(value, _CallForm):
-      pending.extend(reversed(value))
+    # Plain literals and our own literal wrappers carry no dependencies.
+    # Borrowed typed forms remain opaque because their value is mutable.
+    if type(value) in (int, float, str, bool, Char) or (
+        owned and type(value) is typed
+        and type(value.value) in (int, float, str, bool, Char)):
       continue
     if isinstance(value, Term) and '_construction_forms' in value.__dict__:
       pending.extend(reversed(value._construction_forms))
       value = _TermDependencies(value)
     key = (type(value), value.key if isinstance(value, _TermDependencies) else id(value))
     found.setdefault(key, value)
-  return tuple(found.values())
+  return _ConstructionForms(found.values())
 
 
 def walk_forms(root, *, construction=False):
+  if construction:
+    yield from _walk_construction_forms(root)
+    return
   from ..expressions import typed
   seen = set()
   stack = [root]
@@ -1048,7 +1063,32 @@ def walk_forms(root, *, construction=False):
       seen.add(id(value))
       if hasattr(value, '_text'):
         stack.extend(reversed(list(value._free_vars.values())))
-      elif construction and '_construction_forms' in value.__dict__:
+      else:
+        stack.append(value._form)
+    elif isinstance(value, (list, tuple)):
+      stack.extend(reversed(value))
+    elif isinstance(value, Bindings):
+      stack.extend(reversed(list(value.values())))
+    elif isinstance(value, LetForm):
+      stack.extend(reversed([value.body, *value.bindings.values()]))
+    elif isinstance(value, typed):
+      stack.append(value.value)
+
+
+def _walk_construction_forms(root):
+  from ..expressions import typed
+  seen = set()
+  stack = [root]
+  while stack:
+    value = stack.pop()
+    yield value
+    if isinstance(value, Term):
+      if id(value) in seen or isinstance(value, Reference):
+        continue
+      seen.add(id(value))
+      if hasattr(value, '_text'):
+        stack.extend(reversed(list(value._free_vars.values())))
+      elif '_construction_forms' in value.__dict__:
         stack.extend(reversed(value._construction_forms))
       else:
         stack.append(value._form)
@@ -1110,7 +1150,7 @@ def iterator_sessions(root):
   """The iterator sessions held by forms, including deferred sources."""
   found = {}
   for value in walk_forms(root):
-    if isinstance(value, (Term, _TermDependencies)):
+    if isinstance(value, Term) or type(value) is _TermDependencies:
       for record in getattr(value, '_iterator_sessions', ()):
         found[id(record)] = record
     elif isinstance(value, IteratorSource):
@@ -1125,7 +1165,7 @@ def operator_modules(root):
   """The distinct modules supplying operators to a form and its children."""
   found = {}
   for value in walk_forms(root):
-    if isinstance(value, (Term, _TermDependencies)):
+    if isinstance(value, Term) or type(value) is _TermDependencies:
       modules = list(getattr(value, '_operator_modules', ()))
       symbol = getattr(value, '.symbol')
       if symbol is not None:
@@ -1144,12 +1184,15 @@ def check_live(root):
   from . import CurryModule
   from .classes import constructor_term
   seen, modules = set(), set()
+  # Ordinary reads visit Terms only. Choose the construction record alternative
+  # once, rather than imposing its type check on every node of a full read.
+  term_types = (Term, _TermDependencies) if isinstance(root, _ConstructionForms) else Term
   for value in walk_forms(root):
     if id(value) in seen:
       continue
     seen.add(id(value))
     value = constructor_term(value)
-    if isinstance(value, (Term, _TermDependencies)):
+    if isinstance(value, term_types):
       check_term(value, modules)
     elif isinstance(value, CurryModule):
       check_module(value, modules)
@@ -1164,7 +1207,7 @@ def has_refs(root):
     value = stack.pop()
     if isinstance(value, Reference):
       return True
-    if isinstance(value, (Term, _TermDependencies)):
+    if isinstance(value, Term) or type(value) is _TermDependencies:
       if id(value) not in seen:
         seen.add(id(value))
         if hasattr(value, '_has_refs'):
