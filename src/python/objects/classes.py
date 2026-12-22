@@ -37,18 +37,20 @@ class _ConstructorMeta(type):
       result = object.__new__(cls)
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
       _write_term(result, '_value_args', tuple(args))
+      _write_term(result, '_value_immutable', not _newtype(cls) and all(
+          getattr(arg, '_value_immutable', False) for arg in args))
       return result
     if len(args) == cls.symbol.arity and _values(args):
-      # Literal conversion can contain fromInt or fromRational. Let the
-      # evaluator reduce those before converting the constructor's fields.
-      value = term._interp._eval(term).one()
-      if type(value) is not cls:
-        # A newtype is erased by ICurry. Its application still has the
-        # constructor's source shape; evaluation keeps the erasure rule.
-        result = object.__new__(cls)
-        _write_term(result, '_value_args', (value,))
-      else:
-        result = value
+      # Reduce fromInt/fromRational at the field's inferred type. Existing
+      # values need no evaluation, even when another field is a literal.
+      # Keep the source constructor for newtypes; evaluation still erases it.
+      from ..interpreter.conversions import _argument_types
+      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      normalize = _LiteralFields(term._interp)
+      fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
+      result = object.__new__(cls)
+      _write_term(result, '_value_args', fields)
+      _write_term(result, '_value_immutable', not _newtype(cls) and normalize.immutable(fields))
       # Construction keeps literal polymorphism. Only an evaluated value
       # fixes its type, as it did before constructor classes.
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
@@ -97,6 +99,109 @@ from ..inspect import _isa
 @_isa.when(_ConstructorMeta)
 def _constructor_isa(addr, cls):
   return _isa(addr, constructor_term(cls).symbol._info)
+
+
+def _newtype(cls):
+  '''Whether a source constructor wrapper erases when used as a value.'''
+  if not isinstance(cls, _ConstructorMeta):
+    return False
+  if '.newtype' not in cls.__dict__:
+    from ..toolchain.flat2icurry import flatcurry as fc
+    interp = getattr(cls.symbol._module, '.interp')
+    setattr(cls, '.newtype', isinstance(interp.sigtable.type_decl(cls.datatype.fullname), fc.TypeNew))
+  return cls.__dict__['.newtype']
+
+
+class _LiteralFields:
+  '''Normalize literals without evaluating the terms beside them.'''
+  def __init__(self, interp):
+    self.interp = interp
+    self.memo = {}
+
+  def immutable(self, value):
+    pending = [value]
+    while pending:
+      value = pending.pop()
+      if isinstance(value, tuple):
+        pending.extend(value)
+      elif not isinstance(value, (bool, int, float, str)) and not (
+          isinstance(value, Data) and getattr(value, '_value_immutable', False)):
+        return False
+    return True
+
+  def __call__(self, arg, typeexpr):
+    stack = [self._steps(arg, typeexpr)]
+    result, ready = None, False
+    while stack:
+      try:
+        child, ty = stack[-1].send(result) if ready else next(stack[-1])
+      except StopIteration as done:
+        result, ready = done.value, True
+        stack.pop()
+      else:
+        stack.append(self._steps(child, ty))
+        ready = False
+    return result
+
+  def _steps(self, arg, typeexpr):
+    from ..expressions import typed
+    from ..interpreter.conversions import _argument_types, _component_types, _element_type
+    from ..toolchain.flat2icurry import flatcurry as fc
+    if isinstance(arg, typed):
+      arg = arg.value
+    if isinstance(arg, (Data, Function, Values)):
+      if _newtype(type(arg)):
+        # Source newtype wrappers are immutable but are not yet in their
+        # converted shape. Erase the wrapper, without evaluating its term.
+        ty = _argument_types(arg.symbol._info._get_scheme(), typeexpr, 1)[0]
+        return (yield arg._args[0], ty)
+      same = getattr(arg, '_typeexpr', None) == typeexpr
+      if same and self.immutable(arg):
+        return arg
+      key = id(arg), fc.show(typeexpr)
+      if key in self.memo:
+        return self.memo[key]
+      # Specialization rebuilds the typed application, but only literal
+      # leaves are evaluated below. Its source form keeps polymorphism.
+      term = arg if same else Term(self.interp, arg, annotation=typeexpr)
+      symbol = getattr(arg, '.symbol')
+      if isinstance(arg, Values):
+        # Values are fixed by evaluation; a compatible use keeps that type.
+        fields = arg._args
+        types = [fc.TCons(('Prelude', '[]'), [typeexpr.args[0]])]
+      else:
+        # Public lists may have been mutated since conversion. The source
+        # snapshot still describes the Curry value, as evaluation did.
+        fields = arg._args
+        types = _argument_types(symbol._info._get_scheme(), typeexpr,
+            len(fields), isinstance(arg, Function))
+      converted = []
+      for value, ty in zip(fields, types):
+        converted.append((yield value, ty))
+      converted = tuple(converted)
+      result = object.__new__(type(arg))
+      _write_term(result, '__dict__', {**arg.__dict__, **term.__dict__})
+      _write_term(result, '_value_args', converted)
+      if isinstance(arg, Values):
+        _write_term(result, '_items', tuple(converted[0]))
+      safe = isinstance(arg, Data) and self.immutable(converted)
+      _write_term(result, '_value_immutable', safe)
+      if safe:
+        self.memo[key] = result
+      return result
+    if isinstance(arg, tuple):
+      values = []
+      for x, t in zip(arg, _component_types(typeexpr, len(arg))):
+        values.append((yield x, t))
+      return tuple(values)
+    if isinstance(arg, list):
+      # A list of Char has the same String conversion as a literal string.
+      values = []
+      for x in arg:
+        values.append((yield x, _element_type(typeexpr)))
+      from ..interpreter.conversions import _is_char
+      return ''.join(values) if _is_char(_element_type(typeexpr)) else values
+    return self.interp._eval(Term(self.interp, arg, annotation=typeexpr)).one()
 
 
 def _values(args):

@@ -2570,6 +2570,26 @@
         "tests": 12
       }
     },
+    "unit_issue462.py": {
+      "cxx": {
+        "duration_s": 2.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 78,
+        "tests": 6
+      }
+    },
+    "unit_issue464.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 80,
+        "tests": 8
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
