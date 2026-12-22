@@ -1,12 +1,12 @@
 '''Classes for the constructors of a loaded Curry module.'''
 
 import re
-from ..exceptions import NoValueError, StaleError
+from ..exceptions import StaleError
 from ..utility import locking
 
 from .terms import (
-    ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module, _convert, _graph_key, _unapplied_key, variable_nodes, _write_term
+    Char, ConstructorClass, Data, DataClass, Function, Term, Values
+  , check_module, _graph_key, _unapplied_key, variable_nodes, _write_term
   )
 
 
@@ -32,30 +32,44 @@ class _ConstructorMeta(type):
       term = term(*args)
     elif cls.symbol.arity:
       return term()
-    if args and all(isinstance(arg, Data) and
-        getattr(arg, '_value_immutable', False) for arg in args) \
+    if args and all(isinstance(arg, Data) for arg in args) \
         and getattr(term, '_typeexpr', None) is not None and term._reused_nodes:
       result = object.__new__(cls)
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
       _write_term(result, '_value_args', tuple(args))
       _write_term(result, '_value_immutable', not _newtype(cls) and all(
           getattr(arg, '_value_immutable', False) for arg in args))
-      return result
-    if len(args) == cls.symbol.arity and _values(args):
-      # Reduce fromInt/fromRational at the field's inferred type. Existing
-      # values need no evaluation, even when another field is a literal.
-      # Keep the source constructor for newtypes; evaluation still erases it.
       from ..interpreter.conversions import _argument_types
       types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
-      try:
+      # A fixed parent can still contain a polymorphic child retained by
+      # this released shortcut. Such a parent must be evaluated beside a
+      # literal, even though its converted fields are immutable.
+      _write_term(result, '.value_normalized', len(args) == cls.symbol.arity and all(
+          normalize.safe(arg, ty) for arg, ty in zip(args, types)))
+      return result
+    if len(args) == cls.symbol.arity and _values(args):
+      from ..interpreter.conversions import _argument_types
+      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      normalize = _LiteralFields(term._interp)
+      # A class-constrained expression, a specialized child or an opaque
+      # value needs the released whole-goal cardinality and type semantics.
+      if not _newtype(cls) and not getattr(term._scheme, 'context', ()) and all(
+          normalize.safe(arg, ty) for arg, ty in zip(args, types)):
         fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
-      except NoValueError:
-        # Keep the diagnostic of evaluating the enclosing constructor.
-        raise NoValueError('No value found: %s' % term) from None
-      result = object.__new__(cls)
-      _write_term(result, '_value_args', fields)
-      _write_term(result, '_value_immutable', not _newtype(cls) and normalize.immutable(fields))
+        result = object.__new__(cls)
+        _write_term(result, '_value_args', fields)
+        _write_term(result, '_value_immutable', normalize.immutable(fields))
+        _write_term(result, '.value_normalized', True)
+      else:
+        value = term._interp._eval(term).one()
+        if type(value) is not cls:
+          # Preserve the source wrapper of an erased newtype.
+          result = object.__new__(cls)
+          _write_term(result, '_value_args', (value,))
+          _write_term(result, '_value_immutable', False)
+        else:
+          result = value
       # Construction keeps literal polymorphism. Only an evaluated value
       # fixes its type, as it did before constructor classes.
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
@@ -118,10 +132,9 @@ def _newtype(cls):
 
 
 class _LiteralFields:
-  '''Normalize literals without evaluating the terms beside them.'''
+  '''Normalize only total builtin literals beside unchanged immutable data.'''
   def __init__(self, interp):
     self.interp = interp
-    self.memo = {}
 
   def immutable(self, value):
     pending = [value]
@@ -131,6 +144,70 @@ class _LiteralFields:
         pending.extend(value)
       elif type(value) not in (bool, int, float, str) and not (
           isinstance(value, Data) and getattr(value, '_value_immutable', False)):
+        return False
+    return True
+
+  def safe(self, arg, typeexpr):
+    from ..toolchain.flat2icurry import flatcurry as fc
+    from ..interpreter.conversions import _element_type
+    pending = [(arg, typeexpr, True)]
+    while pending:
+      value, ty, data_allowed = pending.pop()
+      if data_allowed and isinstance(value, Data):
+        if not (getattr(value, '.value_normalized', False)
+            and getattr(value, '_value_immutable', False)
+            and not _newtype(type(value))
+            and getattr(value, '_typeexpr', None) == ty
+            and not getattr(getattr(value, '_scheme', None), 'context', ())):
+          return False
+      elif not isinstance(ty, fc.TCons):
+        return False
+      elif type(value) is tuple:
+        name = '()' if not value else '(' + ',' * (len(value) - 1) + ')'
+        if ty.name != ('Prelude', name) or len(ty.args) != len(value):
+          return False
+        pending.extend((v, t, False) for v, t in zip(value, ty.args))
+      elif type(value) is list:
+        elem = _element_type(ty)
+        # Even empty lists require a known builtin element type.
+        if not self.builtin_type(elem):
+          return False
+        pending.extend((v, elem, False) for v in value)
+      elif type(value) is str:
+        if ty != fc.TCons(('Prelude', '[]'), [fc.TCons(('Prelude', 'Char'), [])]):
+          return False
+      elif type(value) is Char:
+        if ty.name != ('Prelude', 'Char'):
+          return False
+      elif type(value) is bool:
+        if ty.name != ('Prelude', 'Bool'):
+          return False
+      elif type(value) is int:
+        if ty.name not in (('Prelude', 'Int'), ('Prelude', 'Float')):
+          return False
+      elif type(value) is float:
+        if ty.name != ('Prelude', 'Float'):
+          return False
+      else:
+        return False
+    return True
+
+  @staticmethod
+  def builtin_type(ty):
+    from ..toolchain.flat2icurry import flatcurry as fc
+    pending = [ty]
+    while pending:
+      ty = pending.pop()
+      if not isinstance(ty, fc.TCons) or ty.name[0] != 'Prelude':
+        return False
+      name = ty.name[1]
+      if name in ('Int', 'Float', 'Char', 'Bool') and not ty.args:
+        continue
+      if (name == '[]' and len(ty.args) == 1) or (
+          name == '(' + ',' * (len(ty.args) - 1) + ')'
+          and len(ty.args) != 1):
+        pending.extend(ty.args)
+      else:
         return False
     return True
 
@@ -149,65 +226,9 @@ class _LiteralFields:
     return result
 
   def _steps(self, arg, typeexpr):
-    from ..expressions import typed
-    from ..interpreter.conversions import _argument_types, _component_types, _element_type
-    from ..toolchain.flat2icurry import flatcurry as fc
-    if isinstance(arg, typed):
-      arg = arg.value
-    if isinstance(arg, (Data, Function, Values)):
-      if _newtype(type(arg)):
-        # Source newtype wrappers are immutable but are not yet in their
-        # converted shape. Erase the wrapper, without evaluating its term.
-        ty = _argument_types(getattr(arg, '.symbol')._info._get_scheme(), typeexpr, 1)[0]
-        return (yield arg._args[0], ty)
-      # A literal sibling used to force the child's class constraints at
-      # evaluation. Preserve that fixed field type, even at the same graph
-      # type, while the enclosing constructor keeps its source signature.
-      same = getattr(arg, '_typeexpr', None) == typeexpr and not getattr(
-          getattr(arg, '_scheme', None), 'context', ())
-      if same and self.immutable(arg):
-        return arg
-      key = id(arg), fc.show(typeexpr)
-      if key in self.memo:
-        return self.memo[key]
-      # Specialization rebuilds the typed application, but only literal
-      # leaves are evaluated below.
-      term = arg if same else Term(self.interp, arg, annotation=typeexpr)
-      symbol = getattr(arg, '.symbol')
-      if isinstance(arg, Values):
-        # Values are fixed by evaluation; a compatible use keeps that type.
-        fields = arg._args
-        types = [fc.TCons(('Prelude', '[]'), [typeexpr.args[0]])]
-      else:
-        # Public lists may have been mutated since conversion. The source
-        # snapshot still describes the Curry value, as evaluation did.
-        fields = arg._args
-        types = _argument_types(symbol._info._get_scheme(), typeexpr,
-            len(fields), isinstance(arg, Function))
-      converted = []
-      for value, ty in zip(fields, types):
-        converted.append((yield value, ty))
-      converted = tuple(converted)
-      result = object.__new__(type(arg))
-      _write_term(result, '__dict__', {**arg.__dict__, **term.__dict__})
-      # The annotated Term supplies the specialized graph and type, but
-      # has no constructor metadata. Keep the constructor and snapshot its
-      # normalized fields for display and later uses, independent of mutable
-      # public fields.
-      _write_term(result, '.symbol', symbol)
-      fields = arg._args if same else tuple(
-          value if isinstance(value, Term) else _convert(self.interp, value)
-          for value in converted)
-      _write_term(result, '_args', fields)
-      _write_term(result, '_form', arg._form if same else [symbol._info, *fields])
-      _write_term(result, '_value_args', converted)
-      if isinstance(arg, Values):
-        _write_term(result, '_items', tuple(converted[0]))
-      safe = isinstance(arg, Data) and self.immutable(converted)
-      _write_term(result, '_value_immutable', safe)
-      if safe:
-        self.memo[key] = result
-      return result
+    from ..interpreter.conversions import _component_types, _element_type
+    if isinstance(arg, Data):
+      return arg
     if isinstance(arg, tuple):
       values = []
       for x, t in zip(arg, _component_types(typeexpr, len(arg))):
@@ -322,4 +343,5 @@ def module_symbol(info, module):
   term = Term.from_symbol(info, module)
   result = ToPython(interp=term._interp)(term._node)
   _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
+  _write_term(result, '.value_normalized', True)
   return result

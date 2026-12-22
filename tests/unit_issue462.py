@@ -13,9 +13,17 @@ data Tree a = Leaf a | Fork (Tree a) (Tree a)
 data Box a = Box a
 data Pair a = Pair a a
 data Hold a = Hold Int a
+data WithLiteral a = WithLiteral Int a a
+data Fixed = Fixed (Box Int)
 newtype Wrap a = Wrap a
 asFloat :: Box Float -> Float
 asFloat (Box x) = x
+asFloats :: Box [Float] -> [Float]
+asFloats (Box xs) = xs
+asInt :: Box Int -> Int
+asInt (Box x) = x
+asInts :: Box [Int] -> [Int]
+asInts (Box xs) = xs
 int_ :: Int -> Int
 int_ x = x
 depth :: Tree a -> Int
@@ -128,11 +136,16 @@ data Pair a = Pair a a
       self.assertEqual(M.Hold(0, value).args[1]._value_args, value._value_args)
       self.assertEqual(curry.eval(value).one()._value_args, value._value_args)
 
-  def test_char_descendants_are_copied_during_construction(self):
+  def test_char_descendants_follow_released_constructor_paths(self):
     M = self.module
     for payload in (curry.Char('a'), (curry.Char('a'), 1)):
       child = M.Box(payload)
-      for parent in (M.Pair(child, child), M.Both(0, M.Leaf(payload), M.Leaf(payload))):
+      # All-Data reuse was already public behavior in the release, even
+      # for mutable descendants. A literal sibling instead evaluates.
+      parent = M.Pair(child, child)
+      self.assertIs(parent.args[0], child)
+      self.assertIs(parent.args[1], child)
+      for parent in (M.Both(0, M.Leaf(payload), M.Leaf(payload)),):
         left, right = parent.args[-2:]
         self.assertIsNot(left, right)
         a, b = left.args[0], right.args[0]
@@ -155,6 +168,127 @@ data Pair a = Pair a a
     self.assertEqual(curry.typeof(fixed), 'Box Int')
     self.assertIsNot(fixed, child)
     self.assertEqual(str(fixed), 'Box 1')
+
+  def check_child_typing(self, mutable, literal):
+    M = self.module
+    original = M.Box([1] if mutable else 1)
+    parent = M.WithLiteral(0, original, original) if literal else M.Pair(original, original)
+    polymorphic = 'Box [a]' if mutable else 'Box a'
+    fixed = 'Box [Int]' if mutable else 'Box Int'
+    outer = 'WithLiteral' if literal else 'Pair'
+    self.assertEqual(curry.typeof(parent), 'Num a => %s (%s)' % (outer, polymorphic))
+    self.assertEqual(curry.typeof(original), 'Num a => ' + polymorphic)
+    as_float = M.asFloats if mutable else M.asFloat
+    as_int = M.asInts if mutable else M.asInt
+    for child in parent.args[-2:]:
+      self.assertEqual(curry.typeof(child), fixed if literal else 'Num a => ' + polymorphic)
+      self.assertEqual(curry.eval(as_int(child)).one(), [1] if mutable else 1)
+      if literal:
+        with self.assertRaises(curry.CurryTypeError):
+          as_float(child)
+      else:
+        self.assertEqual(curry.eval(as_float(child)).one(), [1.0] if mutable else 1.0)
+    # Fixing a field never fixes the original argument's type.
+    self.assertEqual(curry.eval(as_float(original)).one(), [1.0] if mutable else 1.0)
+
+  def test_immutable_child_without_literal_keeps_polymorphism(self):
+    self.check_child_typing(mutable=False, literal=False)
+
+  def test_mutable_child_without_literal_keeps_polymorphism(self):
+    self.check_child_typing(mutable=True, literal=False)
+
+  def test_immutable_child_with_literal_fixes_type(self):
+    self.check_child_typing(mutable=False, literal=True)
+
+  def test_mutable_child_with_literal_fixes_type(self):
+    self.check_child_typing(mutable=True, literal=True)
+
+  def test_fixed_parent_does_not_hide_polymorphic_child(self):
+    M = self.module
+    original = M.Box(1)
+    fixed = M.Fixed(original)
+    self.assertEqual(curry.typeof(fixed), 'Fixed')
+    self.assertEqual(curry.typeof(fixed.args[0]), 'Num a => Box a')
+    nested = M.Hold(0, fixed).args[1].args[0]
+    self.assertEqual(curry.typeof(nested), 'Box Int')
+    self.assertEqual(curry.eval(M.asInt(nested)).one(), 1)
+    with self.assertRaises(curry.CurryTypeError):
+      M.asFloat(nested)
+
+  def test_literal_cardinality_belongs_to_whole_constructor(self):
+    M = curry.compile('''
+data Number = A | B
+instance Num Number where
+  fromInt n = if n == 0 then failed else A ? B
+data Pair = Pair Number Number
+''', name='LiteralCardinality462')
+    for right, error, message in (
+        (0, curry.NoValueError, 'No value found: Pair 1 0'),
+        (1, curry.ManyValuesError,
+         'more than one value: Pair 1 1 has Pair A A and Pair A B')):
+      with self.subTest(right=right):
+        with self.assertRaises(error) as caught:
+          M.Pair(1, right)
+        self.assertEqual(str(caught.exception), message)
+
+  def test_deterministic_user_numeric_instances(self):
+    M = curry.compile('''
+data Number = Number Int
+instance Num Number where
+  fromInt n = Number (n + 10)
+data Hold = Hold Number
+data Fraction = Fraction Float
+instance Num Fraction where
+  fromInt n = Fraction (fromInt n)
+instance Fractional Fraction where
+  fromFloat x = Fraction (x + 0.5)
+data HoldFraction = HoldFraction Fraction
+''', name='UserNumbers462')
+    integer = M.Hold(2)
+    self.assertEqual(str(integer), 'Hold 2')
+    self.assertEqual(curry.typeof(integer), 'Hold')
+    self.assertEqual(curry.typeof(integer.args[0]), 'Number')
+    self.assertEqual(integer.args[0].args, (12,))
+    fraction = M.HoldFraction(2)
+    self.assertEqual(str(fraction), 'HoldFraction 2')
+    self.assertEqual(curry.typeof(fraction.args[0]), 'Fraction')
+    self.assertEqual(fraction.args[0].args, (2.0,))
+    # A Python float already has type Float at the released typed door.
+    with self.assertRaises(curry.CurryTypeError) as caught:
+      M.HoldFraction(1.25)
+    self.assertEqual(type(caught.exception).__name__, 'ConversionError')
+    self.assertEqual(str(caught.exception),
+        'exprtype Float does not match the inferred type UserNumbers462.Fraction')
+
+  def test_user_class_constrained_literal_names_whole_goal(self):
+    M = curry.compile('''
+class Pick a where
+  pick :: a
+data Number a = Number a
+instance Pick a => Num (Number a) where
+  fromInt _ = Number pick
+data Hold a = Hold (Number a)
+''', name='ConstrainedLiteral462')
+    with self.assertRaises(curry.CurryTypeError) as caught:
+      M.Hold(1)
+    self.assertEqual(type(caught.exception).__name__, 'DefaultingError')
+    self.assertEqual(str(caught.exception),
+        'cannot handle the overloaded goal Hold 1 of type Pick a => Hold a\n'
+        'Cannot handle arbitrary overloaded top-level expressions\n'
+        "state the type: curry.term(ConstrainedLiteral462.Hold(1), type='T')")
+
+  def test_builtin_literal_containers(self):
+    M = curry.compile('''
+data Builtins = Builtins Int Float Char String Bool (Int, Float) [String] [[Int]] [Char] ()
+''', name='BuiltinLiterals462')
+    char = curry.Char('x')
+    value = M.Builtins(1, 2, char, 'abc', True, (3, 4.5), ['a', 'b'],
+        [[5], []], [], ())
+    self.assertEqual(value.args, (1, 2.0, char, 'abc', True, (3, 4.5),
+        ['a', 'b'], [[5], []], '', ()))
+    self.assertIs(type(value.args[1]), float)
+    self.assertIsNot(value.args[2], char)
+    self.assertEqual(curry.eval(value).one().args, value.args)
 
   def test_failed_literal_names_enclosing_goal(self):
     M = curry.compile('''
