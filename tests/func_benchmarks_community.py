@@ -11,6 +11,9 @@ import json, os, pathlib, shutil, subprocess, tempfile
 
 ORACLE_TIMEOUT = 20
 SPRITE_TIMEOUT = 30
+# AddNum's search takes about 40 seconds with four competing tasks on one
+# CPU, even with compilation cached. Allow a threefold margin for that load.
+SPRITE_TIMEOUTS = {'curry2go-1.7.0-suite/AddNum': 120}
 # Programs whose original workload exceeds the functional oracle budget.
 ORACLE_LIMITS = {
     'curry2go-1.7.0-suite/NRev',
@@ -62,7 +65,8 @@ class TestCommunityBenchmarks(cytest.TestCase):
         'print(json.dumps([curry.show(v) for v in curry.eval(module.main)]))\n'
       ) % (str(source.parent), source.stem)
     proc = cytest.run_in_subprocess(
-        code, timeout=SPRITE_TIMEOUT, address_space=6 << 30
+        code, timeout=SPRITE_TIMEOUTS.get(program, SPRITE_TIMEOUT)
+      , address_space=6 << 30
       )
     evidence = os.environ.get('SPRITE_BENCHMARK_EVIDENCE')
     if evidence:
