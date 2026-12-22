@@ -290,18 +290,23 @@ class Term:
 
   @entry
   def __init__(self, interp, form, symbol=None, args=(), annotation=None):
-    check_live(form)
+    forms = _construction_summary(form)
+    check_live(forms if isinstance(form, _CallForm) else form)
+    # Only our private call spine (or a symbol leaf) has no external owner
+    # that can change its structure. Raw compatibility forms keep their walk.
+    if type(self) is Term and isinstance(form, (_CallForm, CurryNodeInfo)):
+      _write_term(self, '_construction_forms', forms)
     _write_term(self, '_interp', interp)
     _write_term(self, '_session', interp._session)
     _write_term(self, '_form', form)
     _write_term(self, '.symbol', symbol)
     _write_term(self, '_args', tuple(args))
     _write_term(self, '_annotation', annotation)
-    _write_term(self, '_operator_modules', operator_modules(form))
-    _write_term(self, '_iterator_sessions', iterator_sessions(form))
-    _write_term(self, '_held_vars', tuple(dict.fromkeys(v for v in walk_forms(form) if isinstance(v, Var))))
-    _write_term(self, '_free_vars', named_vars(form))
-    _write_term(self, '_has_refs', has_refs(form))
+    _write_term(self, '_operator_modules', operator_modules(forms))
+    _write_term(self, '_iterator_sessions', iterator_sessions(forms))
+    _write_term(self, '_held_vars', tuple(dict.fromkeys(v for v in walk_forms(forms) if isinstance(v, Var))))
+    _write_term(self, '_free_vars', named_vars(forms))
+    _write_term(self, '_has_refs', has_refs(forms))
     if self._has_refs:
       _write_term(self, '_node', None)
       _write_term(self, '_signature', '?')
@@ -506,7 +511,7 @@ class Term:
 
   @entry
   def __call__(self, *args):
-    check_live(self)
+    check_live(_construction_summary(self))
     if not args:
       raise TypeError('a call needs at least one argument; %s alone is the term %s' % (self, self))
     symbol = getattr(self, '.symbol')
@@ -524,7 +529,7 @@ class Term:
     values = tuple(values)
     if symbol is not None:
       values = self._args + values
-      form = [symbol._info, *values]
+      form = _CallForm([symbol._info, *values])
       try:
         return Term(self._interp, form, symbol, values)
       except (ConversionError, MismatchError) as error:
@@ -541,7 +546,7 @@ class Term:
     apply_ = _raw_symbol(self._interp._prelude, 'apply')
     head = self
     for arg in values:
-      head = Term(self._interp, [apply_, head, arg])
+      head = Term(self._interp, _CallForm([apply_, head, arg]))
     return head
 
   @entry
@@ -875,7 +880,7 @@ def _convert_leaf(interp, value):
     _write_term(var, '_anonymous', True)
     return var
   if isinstance(value, Term):
-    check_live(value)
+    check_live(_construction_summary(value))
     return value
   if isinstance(value, Results):
     raise ConversionError('cannot convert Results to a Curry list: write list(results)')
@@ -982,7 +987,55 @@ class Reference(Term):
     _write_term(self, '_defaulted', None)
 
 
-def walk_forms(root):
+class _CallForm(list):
+  """An application spine owned by Term, never borrowed from its caller."""
+
+
+class _TermDependencies:
+  """Structural provenance, not the result of a liveness check.
+
+  Symbols and iterator records remain objects: their owners/dependencies can
+  change. Var and externally supplied forms are never replaced by this record.
+  No expression node is kept here, and no Term equality or hash is invoked.
+  """
+  def __init__(self, term):
+    self._interp = term._interp
+    self._session = term._session
+    setattr(self, '.symbol', getattr(term, '.symbol'))
+    self._operator_modules = term._operator_modules
+    self._iterator_sessions = term._iterator_sessions
+    self._has_refs = term._has_refs
+    self.key = (id(self._interp), id(self._session), id(getattr(self, '.symbol')),
+        tuple(map(id, self._operator_modules)), tuple(map(id, self._iterator_sessions)),
+        self._has_refs)
+
+
+def _construction_summary(root):
+  """Compose the dependency frontier of the direct children of a new call.
+
+  A stored frontier contains only dependency records and leaves. Unknown Terms
+  and mutable containers remain leaves here; walk_forms will inspect their
+  current contents on every use. In particular, held variables may acquire new
+  dictionary owners, so they stay live objects rather than dependency records.
+  Order is the original depth-first order, including the first stale diagnostic
+  and named-variable identity. Equal provenance is checked only once.
+  """
+  found = {}
+  pending = [root]
+  while pending:
+    value = pending.pop()
+    if isinstance(value, _CallForm):
+      pending.extend(reversed(value))
+      continue
+    if isinstance(value, Term) and '_construction_forms' in value.__dict__:
+      pending.extend(reversed(value._construction_forms))
+      value = _TermDependencies(value)
+    key = (type(value), value.key if isinstance(value, _TermDependencies) else id(value))
+    found.setdefault(key, value)
+  return tuple(found.values())
+
+
+def walk_forms(root, *, construction=False):
   from ..expressions import typed
   seen = set()
   stack = [root]
@@ -995,6 +1048,8 @@ def walk_forms(root):
       seen.add(id(value))
       if hasattr(value, '_text'):
         stack.extend(reversed(list(value._free_vars.values())))
+      elif construction and '_construction_forms' in value.__dict__:
+        stack.extend(reversed(value._construction_forms))
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
@@ -1011,7 +1066,7 @@ def named_vars(root):
   from ..expressions import free
   from ..exceptions import CurryTypeError
   out = {}
-  for value in walk_forms(root):
+  for value in walk_forms(root, construction=True):
     var = value if isinstance(value, Var) else getattr(value, '_var', None) if isinstance(value, free) else None
     if var is not None and var.name is not None:
       if var.name in out and out[var.name] is not var:
@@ -1055,7 +1110,7 @@ def iterator_sessions(root):
   """The iterator sessions held by forms, including deferred sources."""
   found = {}
   for value in walk_forms(root):
-    if isinstance(value, Term):
+    if isinstance(value, (Term, _TermDependencies)):
       for record in getattr(value, '_iterator_sessions', ()):
         found[id(record)] = record
     elif isinstance(value, IteratorSource):
@@ -1070,7 +1125,7 @@ def operator_modules(root):
   """The distinct modules supplying operators to a form and its children."""
   found = {}
   for value in walk_forms(root):
-    if isinstance(value, Term):
+    if isinstance(value, (Term, _TermDependencies)):
       modules = list(getattr(value, '_operator_modules', ()))
       symbol = getattr(value, '.symbol')
       if symbol is not None:
@@ -1094,7 +1149,7 @@ def check_live(root):
       continue
     seen.add(id(value))
     value = constructor_term(value)
-    if isinstance(value, Term):
+    if isinstance(value, (Term, _TermDependencies)):
       check_term(value, modules)
     elif isinstance(value, CurryModule):
       check_module(value, modules)
@@ -1109,7 +1164,7 @@ def has_refs(root):
     value = stack.pop()
     if isinstance(value, Reference):
       return True
-    if isinstance(value, Term):
+    if isinstance(value, (Term, _TermDependencies)):
       if id(value) not in seen:
         seen.add(id(value))
         if hasattr(value, '_has_refs'):
