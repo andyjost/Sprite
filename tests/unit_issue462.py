@@ -84,6 +84,89 @@ class TestIssue462(cytest.TestCase):
     child.args[0].append(9)
     self.assertEqual(M.LabelI(1, child).args[1].args[0], [1, 2])
 
+  def test_specialized_child_keeps_constructor_metadata(self):
+    M = self.module
+    for original, other, expected, field in (
+        (M.Box(1), M.Box(1.5), 'Box 1.0', 1.0),
+        (M.Box([1]), M.Box([1.5]), 'Box [1.0]', [1.0])):
+      child = M.Pair(original, other).args[0]
+      self.assertIsInstance(child, M.Box)
+      for show in (str, repr, curry.show):
+        self.assertEqual(show(child), expected)
+      self.assertEqual(child.args, (field,))
+      self.assertEqual(child._0, field)
+      self.assertIs(getattr(child, '.symbol'), M.Box.symbol)
+      reused = M.Hold(0, child).args[1]
+      self.assertEqual(str(reused), expected)
+      self.assertEqual(reused.args, (field,))
+      self.assertEqual(curry.eval(reused).one().args, (field,))
+      if isinstance(field, list):
+        child.args[0].append(9.0)
+        self.assertEqual(M.Hold(0, child).args[1].args, ([1.0],))
+
+  def test_record_fields_cannot_hide_internal_slots(self):
+    M = curry.compile('''
+newtype Wrap = Wrap { symbol :: Int }
+data Hold = Hold Int Wrap
+''', name='NewtypeRecord462')
+    self.assertEqual(M.Hold(0, M.Wrap(5)).args, (0, 5))
+    # "type" is a Curry keyword. Exercise that interface label through the
+    # reader, as unit_issue403 does for labels source syntax cannot express.
+    with patch('curry.objects.classes._record_fields',
+        return_value={'Record': ('symbol', 'args', 'type')}):
+      M = curry.compile('''
+data Record a = Record { symbol :: a, args :: a, kind :: a }
+data Hold a = Hold Int (Record a)
+data Pair a = Pair a a
+''', name='DataRecord462')
+    record = M.Record(1, 2, 3)
+    for value in (M.Hold(0, record).args[1],
+        M.Pair(record, M.Record(1.5, 2.5, 3.5)).args[0]):
+      self.assertEqual((value.symbol, value.args, value.type), (1, 2, 3))
+      self.assertIs(getattr(value, '.symbol'), M.Record.symbol)
+      self.assertEqual(len(value._args), 3)
+      self.assertEqual(M.Hold(0, value).args[1]._value_args, value._value_args)
+      self.assertEqual(curry.eval(value).one()._value_args, value._value_args)
+
+  def test_char_descendants_are_copied_during_construction(self):
+    M = self.module
+    for payload in (curry.Char('a'), (curry.Char('a'), 1)):
+      child = M.Box(payload)
+      for parent in (M.Pair(child, child), M.Both(0, M.Leaf(payload), M.Leaf(payload))):
+        left, right = parent.args[-2:]
+        self.assertIsNot(left, right)
+        a, b = left.args[0], right.args[0]
+        if isinstance(a, tuple):
+          a, b = a[0], b[0]
+        self.assertIsNot(a, b)
+        a.note = ['changed']
+        self.assertFalse(hasattr(b, 'note'))
+      copied = M.Hold(0, child).args[1]
+      a, b = child.args[0], copied.args[0]
+      if isinstance(a, tuple):
+        a, b = a[0], b[0]
+      self.assertIsNot(a, b)
+
+  def test_literal_sibling_fixes_child_type_as_eager_conversion_did(self):
+    M = self.module
+    child = M.Box(1)
+    fixed = M.Hold(0, child).args[1]
+    self.assertEqual(curry.typeof(child), 'Num a => Box a')
+    self.assertEqual(curry.typeof(fixed), 'Box Int')
+    self.assertIsNot(fixed, child)
+    self.assertEqual(str(fixed), 'Box 1')
+
+  def test_failed_literal_names_enclosing_goal(self):
+    M = curry.compile('''
+data Number = Number Int
+instance Num Number where
+  fromInt _ = failed
+data Hold = Hold Number
+''', name='LiteralFailure462')
+    with self.assertRaises(curry.NoValueError) as caught:
+      M.Hold(1)
+    self.assertEqual(str(caught.exception), 'No value found: Hold 1')
+
   def test_containers_characters_and_newtype_shape(self):
     M = self.module
     for literal, expected in (([1, 2], [1, 2]), ((1, 'x'), (1, 'x')),

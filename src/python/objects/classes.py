@@ -1,12 +1,12 @@
 '''Classes for the constructors of a loaded Curry module.'''
 
 import re
-from ..exceptions import StaleError
+from ..exceptions import NoValueError, StaleError
 from ..utility import locking
 
 from .terms import (
     ConstructorClass, Data, DataClass, Function, Term, Values
-  , check_module, _graph_key, _unapplied_key, variable_nodes, _write_term
+  , check_module, _convert, _graph_key, _unapplied_key, variable_nodes, _write_term
   )
 
 
@@ -32,7 +32,8 @@ class _ConstructorMeta(type):
       term = term(*args)
     elif cls.symbol.arity:
       return term()
-    if args and all(isinstance(arg, Data) for arg in args) \
+    if args and all(isinstance(arg, Data) and
+        getattr(arg, '_value_immutable', False) for arg in args) \
         and getattr(term, '_typeexpr', None) is not None and term._reused_nodes:
       result = object.__new__(cls)
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
@@ -47,7 +48,11 @@ class _ConstructorMeta(type):
       from ..interpreter.conversions import _argument_types
       types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
-      fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
+      try:
+        fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
+      except NoValueError:
+        # Keep the diagnostic of evaluating the enclosing constructor.
+        raise NoValueError('No value found: %s' % term) from None
       result = object.__new__(cls)
       _write_term(result, '_value_args', fields)
       _write_term(result, '_value_immutable', not _newtype(cls) and normalize.immutable(fields))
@@ -124,7 +129,7 @@ class _LiteralFields:
       value = pending.pop()
       if isinstance(value, tuple):
         pending.extend(value)
-      elif not isinstance(value, (bool, int, float, str)) and not (
+      elif type(value) not in (bool, int, float, str) and not (
           isinstance(value, Data) and getattr(value, '_value_immutable', False)):
         return False
     return True
@@ -153,16 +158,20 @@ class _LiteralFields:
       if _newtype(type(arg)):
         # Source newtype wrappers are immutable but are not yet in their
         # converted shape. Erase the wrapper, without evaluating its term.
-        ty = _argument_types(arg.symbol._info._get_scheme(), typeexpr, 1)[0]
+        ty = _argument_types(getattr(arg, '.symbol')._info._get_scheme(), typeexpr, 1)[0]
         return (yield arg._args[0], ty)
-      same = getattr(arg, '_typeexpr', None) == typeexpr
+      # A literal sibling used to force the child's class constraints at
+      # evaluation. Preserve that fixed field type, even at the same graph
+      # type, while the enclosing constructor keeps its source signature.
+      same = getattr(arg, '_typeexpr', None) == typeexpr and not getattr(
+          getattr(arg, '_scheme', None), 'context', ())
       if same and self.immutable(arg):
         return arg
       key = id(arg), fc.show(typeexpr)
       if key in self.memo:
         return self.memo[key]
       # Specialization rebuilds the typed application, but only literal
-      # leaves are evaluated below. Its source form keeps polymorphism.
+      # leaves are evaluated below.
       term = arg if same else Term(self.interp, arg, annotation=typeexpr)
       symbol = getattr(arg, '.symbol')
       if isinstance(arg, Values):
@@ -181,6 +190,16 @@ class _LiteralFields:
       converted = tuple(converted)
       result = object.__new__(type(arg))
       _write_term(result, '__dict__', {**arg.__dict__, **term.__dict__})
+      # The annotated Term supplies the specialized graph and type, but
+      # has no constructor metadata. Keep the constructor and snapshot its
+      # normalized fields for display and later uses, independent of mutable
+      # public fields.
+      _write_term(result, '.symbol', symbol)
+      fields = arg._args if same else tuple(
+          value if isinstance(value, Term) else _convert(self.interp, value)
+          for value in converted)
+      _write_term(result, '_args', fields)
+      _write_term(result, '_form', arg._form if same else [symbol._info, *fields])
       _write_term(result, '_value_args', converted)
       if isinstance(arg, Values):
         _write_term(result, '_items', tuple(converted[0]))

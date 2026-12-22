@@ -2572,22 +2572,22 @@
     },
     "unit_issue462.py": {
       "cxx": {
-        "duration_s": 2.0,
+        "duration_s": 2.5,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 78,
-        "tests": 6
+        "peak_rss_mb": 87,
+        "tests": 11
       }
     },
     "unit_issue464.py": {
       "cxx": {
-        "duration_s": 1.5,
+        "duration_s": 3.0,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 80,
-        "tests": 8
+        "tests": 15
       }
     },
     "unit_jit.py": {

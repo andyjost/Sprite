@@ -17,7 +17,9 @@ _conversion = ContextVar('python_value_conversion', default=None)
 
 def _immutable(value, completed):
   from ..objects.terms import Data
-  if isinstance(value, (bool, int, float, str)):
+  # Exact builtins cannot carry attributes. Char is a str subclass with
+  # user-writable state, so neither it nor a container holding it is safe.
+  if type(value) in (bool, int, float, str):
     return True
   if isinstance(value, tuple):
     children = value
@@ -28,7 +30,7 @@ def _immutable(value, completed):
     children = value._value_args
   else:
     return False
-  return all(isinstance(x, (bool, int, float, str)) or id(x) in completed
+  return all(type(x) in (bool, int, float, str) or id(x) in completed
       for x in children)
 
 
@@ -38,7 +40,7 @@ def _native_tree(root):
   Stop at user values, whose native fallback shares the conversion memo.
   Lists still make separate mutable copies on every incoming edge.
   '''
-  pending, seen = [root], set()
+  pending, seen = [root], {}
   while pending:
     node = pending.pop()
     if not isinstance(node, backends.Node):
@@ -51,7 +53,8 @@ def _native_tree(root):
       if node.info.arity:
         return False
       continue
-    seen.add(node.id())
+    # Node wrappers root and pin their addresses on both collectors.
+    seen[node.id()] = node
     if list_:
       for child in node.successors:
         forwards = set()
@@ -147,7 +150,7 @@ class ToPython(object):
     value = getattr(value, 'target', value)
     # Context-local state also covers separate native fallback calls. Nested
     # conversions get their own memo, and concurrent callers never share it.
-    token = _conversion.set(({}, {}))
+    token = _conversion.set(({}, {}, {}))
     try:
       if self.native and isinstance(value, backends.Node) and _native_tree(value):
         from ..backends.cxx import curryrtbindings as curryrt
@@ -160,14 +163,20 @@ class ToPython(object):
 
   def _python(self, value, convert_strings=True, typeexpr=None):
     '''The reference conversion, also used for unsupported native subterms.'''
-    memo, immutable = _conversion.get() or ({}, {})
+    memo, immutable, pins = _conversion.get() or ({}, {}, {})
     def frame(node, ty):
       node = getattr(node, 'target', node)
       if self.variable is not None:
         from ..typecheck.builder import _follow
         node = _follow(node)
-      key = (node.id(), None if ty is None else fc.show(ty)) \
-          if isinstance(node, backends.Node) else None
+      key = None
+      if isinstance(node, backends.Node):
+        # A rooted parent keeps descendants alive, but MPS can still move
+        # them. Retain each keyed node's own RootHolder until conversion
+        # ends, including scalar/tuple sources no returned Data holds.
+        identity = node.id()
+        pins[identity] = node
+        key = identity, None if ty is None else fc.show(ty)
       return key, self._steps(node, convert_strings, ty)
     first = frame(value, typeexpr)
     if first[0] in memo:
