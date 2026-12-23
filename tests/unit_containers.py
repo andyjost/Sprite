@@ -80,6 +80,28 @@ assert curry.eval(M.answer).one() == 42
 '''
       self.child(code, directory, CURRYPATH=str(source.parent.parent))
 
+  def test_private_image_reuses_unchanged_snapshot(self):
+    code = '''
+import curry
+from curry.backends.cxx import image
+from curry.toolchain import _filenames, _findcurry
+
+for name, parts in (
+        ('Data.Maybe', ('lib',)),
+        ('Data.Map', ('containers', 'src')),
+        ('Data.Set', ('containers', 'src'))):
+    source = curry.config.installed_path('curry', *parts, 'Data',
+                                        name.split('.')[-1] + '.curry')
+    with _findcurry.loader_inputs():
+        first = image._private_path(curry._interpreter_, source)
+        second = image._private_path(curry._interpreter_, source)
+        assert first == second, name + ': unchanged private generation was discarded'
+        assert _findcurry.is_loader_snapshot(name, _filenames.curryfilename(first))
+        assert image._path(curry._interpreter_, source) == first
+'''
+    with tempfile.TemporaryDirectory() as directory:
+      self.child(code, directory)
+
   @unittest.skipIf(config.curry_frontend() is None, 'a CPM source copy needs a front end')
   def test_cpm_copy_wins_module_by_module(self):
     with tempfile.TemporaryDirectory() as directory:
@@ -90,18 +112,54 @@ assert curry.eval(M.answer).one() == 42
       source.parent.mkdir(parents=True)
       shutil.copyfile(BUNDLE / 'package.json', package / 'package.json')
       shutil.copyfile(BUNDLE / 'src/Data/Map.curry', source)
+      text = source.read_text(encoding='utf-8')
+      text = text.replace('module Data.Map (', 'module Data.Map (bundleAnswer,', 1)
+      source.write_text(text + '\nbundleAnswer :: Int\nbundleAnswer = 42\n',
+                        encoding='utf-8')
+      consumer = root / 'src/UseMap.curry'
+      consumer.parent.mkdir()
+      consumer.write_text('module UseMap where\nimport Data.Map\n'
+                          'answer :: Int\nanswer = bundleAnswer\n', encoding='ascii')
       code = '''
 import curry, os
 from pathlib import Path
+from curry.objects.handle import getHandle
+from curry.toolchain import _filenames, _interfaces
+
+bundled_set = curry.config.installed_path('curry', 'containers', 'src', 'Data', 'Set.curry')
+old_imports = _interfaces.read(_filenames.icurryfilename(bundled_set) + '.imports')
 M = curry.import_('Data.Map')
 S = curry.import_('Data.Set')
+U = curry.import_('UseMap')
 assert os.path.samefile(M.__file__, '.cpm/packages/containers-3.0.0/src/Data/Map.curry')
-assert Path(S.__file__).resolve() == Path(curry.config.installed_path(
-    'curry', 'containers', 'src', 'Data', 'Set.curry')).resolve()
+assert not os.path.samefile(S.__file__, bundled_set)
+assert Path(S.__file__).read_bytes() == Path(bundled_set).read_bytes()
+generation = getHandle(S).icurry._loaded_generation
+rebuilt_imports = _interfaces.decode(generation.texts['.icy.imports'].decode('utf-8'))
+replacement = _interfaces.digest('Data.Map', [str(Path(M.__file__).parents[1])])
+assert replacement != old_imports['Data.Map']
+assert rebuilt_imports['Data.Map'] == replacement
+assert curry.eval(U.answer).one() == 42
 assert curry.eval(M.toList(M.insert(1, 10, M.empty))).one() == [(1, 10)]
 assert curry.eval(S.toList(S.singleton(2))).one() == [2]
 '''
       self.child(code, directory, SPRITE_CPM_PATH='1')
+
+  @unittest.skipIf(config.curry_frontend() is None, 'a source override needs a front end')
+  def test_independent_set_override(self):
+    with tempfile.TemporaryDirectory() as directory:
+      source = Path(directory) / 'Data/Set.curry'
+      source.parent.mkdir()
+      source.write_text('module Data.Set where\nanswer :: Int\nanswer = 37\n',
+                        encoding='ascii')
+      code = '''
+import curry, os
+S = curry.import_('Data.Set')
+assert os.path.samefile(S.__file__, 'Data/Set.curry')
+assert curry.eval(S.answer).one() == 37
+assert 'Data.Map' not in curry._interpreter_.modules
+'''
+      self.child(code, directory, CURRYPATH=directory)
 
   def test_installed_products_and_notices(self):
     for name in ('LICENSE', 'NOTICE', 'README.md', 'package.json'):
