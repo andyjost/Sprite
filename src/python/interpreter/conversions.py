@@ -15,6 +15,48 @@ CHAR = ('Prelude', 'Char')
 _conversion = ContextVar('python_value_conversion', default=None)
 
 
+class _TypeKeys:
+  """Intern type structure once; result memo keys contain only small integers."""
+  def __init__(self):
+    self.seen = {}
+    self.structures = {}
+
+  def __call__(self, value):
+    # Retain the type objects: an instantiated field type can otherwise die
+    # between fallback calls and a different type can reuse its identity.
+    seen, structures = self.seen, self.structures
+    found = seen.get(id(value))
+    if found is not None:
+      return found[1]
+    stack = [(value, False)]
+    while stack:
+      item, finish = stack.pop()
+      identity = id(item)
+      if identity in seen:
+        continue
+      if isinstance(item, fc.Term):
+        tag, children = item._name_, item._args_
+      elif isinstance(item, (list, tuple)):
+        tag, children = type(item), item
+      else:
+        key = type(item), item
+        seen[identity] = item, structures.setdefault(key, len(structures))
+        continue
+      if not finish:
+        stack.append((item, True))
+        stack.extend((child, False) for child in reversed(children))
+      else:
+        key = tag, tuple(seen[id(child)][1] for child in children)
+        seen[identity] = item, structures.setdefault(key, len(structures))
+    return seen[id(value)][1]
+
+
+class _Memo(dict):
+  def __init__(self):
+    super().__init__()
+    self.type_keys = _TypeKeys()
+
+
 def _immutable(value, completed):
   from ..objects.terms import Data
   # Exact builtins cannot carry attributes. Char is a str subclass with
@@ -124,7 +166,7 @@ class ToPython(object):
         from ..backends.cxx import curryrtbindings as curryrt
         from ..objects.terms import Char
         return curryrt.convert_value(value, self._python, Char,
-            _native_list_type, _component_types, convert_strings, typeexpr)
+            _native_list_type, _component_types, convert_strings, typeexpr, _TypeKeys)
       return self._python(value, convert_strings, typeexpr)
     finally:
       _conversion.reset(token)
@@ -133,7 +175,7 @@ class ToPython(object):
     '''The reference conversion, also used for unsupported native subterms.'''
     state = _conversion.get()
     if state is None:
-      state = ({}, {}, {})
+      state = (_Memo(), {}, {})
       _conversion.set(state)
     memo, immutable, pins = state
     def frame(node, ty):
@@ -148,7 +190,7 @@ class ToPython(object):
         # ends, including scalar/tuple sources no returned Data holds.
         identity = node.id()
         pins[identity] = node
-        key = identity, None if ty is None else fc.show(ty)
+        key = identity, memo.type_keys(ty)
       return key, self._steps(node, convert_strings, ty)
     first = frame(value, typeexpr)
     if first[0] in memo:
