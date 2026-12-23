@@ -13,6 +13,7 @@
 #include "curryrt/state/rts.hpp"
 #include "curryrt/utf8.hpp"
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -54,8 +55,7 @@ namespace
         info->name[std::strlen(info->name) - 1] == ')');
   }
 
-  // Native containers do not memoize Python results. Only repeated container
-  // roots need the sharing-aware Python converter. A list spine is consumed
+  // Only repeated container roots need a result memo. A list spine is consumed
   // by one conversion, so its cells and scalar elements need no table entries
   // or Python wrappers. Stop at user data: its fallback owns the shared memo.
   // The caller holds the heap gate and GcClamp throughout this scan and the
@@ -105,23 +105,97 @@ namespace
     return std::adjacent_find(leaves.begin(), leaves.end()) == leaves.end();
   }
 
+  // Once sharing is found, use the native memo only if the entire graph is
+  // native. Mixed graphs keep the single Python memo, including containers
+  // shared across a callback boundary. Visit shared container roots once.
+  bool conversion_native(Node * root)
+  {
+    std::vector<Node *> pending{root};
+    std::unordered_set<Node *> seen;
+    while(!pending.empty())
+    {
+      auto node = pending.back();
+      pending.pop_back();
+      auto info = node->info;
+      if(is_int(*info) || is_float(*info) || is_char(*info) ||
+          info == &True_Info || info == &False_Info) continue;
+      if(is_list(*info))
+      {
+        if(!seen.insert(node).second) continue;
+        while(node->info == &Cons_Info)
+        {
+          pending.push_back(conversion_target(node->successors()[0].node));
+          node = conversion_target(node->successors()[1].node);
+        }
+        if(node->info != &Nil_Info) return false;
+      }
+      else if(conversion_tuple(info))
+      {
+        if(!seen.insert(node).second) continue;
+        for(index_type i = 0; i < info->arity; ++i)
+          pending.push_back(node->successors()[i].node);
+      }
+      else return false;
+    }
+    return true;
+  }
+
   // Callbacks may allocate and request collection. Keep pending child addresses
   // stable as well as the rooted input graph while holding the heap gate and GIL.
   // Frames avoid using the C++ call stack for deeply nested normal forms.
   py::object convert_value(Node * node, py::function fallback, py::object char_type,
       py::function list_type, py::function component_types,
-      bool strings, py::object type)
+      bool strings, py::object type, py::object type_keys)
   {
     py::gil_scoped_acquire gil;
     GcClamp clamp;
-    if(!conversion_tree(node))
+    bool shared = !conversion_tree(node);
+    if(shared && !conversion_native(node))
       return fallback(py::cast(node, reference), strings, type);
+    // GcClamp keeps native addresses stable until the local memo is gone.
+    // A cached list is a template with immutable elements, copied on each hit.
+    // Char and containers with mutable descendants are never reused.
+    using Key = std::pair<Node *, size_t>;
+    struct KeyHash
+    {
+      size_t operator()(Key const & key) const
+      { return std::hash<Node *>{}(key.first) ^ (key.second * 0x9e3779b9); }
+    };
+    struct Saved { py::object value; bool immutable; };
+    std::unordered_map<Key, Saved, KeyHash> memo;
+    struct TypePolicy
+    {
+      py::object source, list;
+      std::unordered_map<size_t, py::object> components;
+      size_t key;
+    };
+    // A row's type policy repeats at every row. Retain the source type so
+    // callback-created types cannot reuse an earlier cache entry's address.
+    std::unordered_map<PyObject *, TypePolicy> types;
+    py::object keys = shared ? type_keys() : py::none();
+    auto policy_for = [&](py::object const & ty) -> TypePolicy & {
+      auto found = types.find(ty.ptr());
+      if(found == types.end())
+        found = types.emplace(ty.ptr(), TypePolicy{ty, {}, {},
+            shared ? keys(ty).cast<size_t>() : 0}).first;
+      return found->second;
+    };
+    auto key_for = [&](Node * source, py::object const & ty) -> Key {
+      if(!shared) return {nullptr, 0};
+      return {source, policy_for(ty).key};
+    };
+    auto remember = [&](Key key, py::object const & value, bool immutable, bool copy) {
+      if(key.first && (immutable || copy))
+        memo.emplace(key, Saved{value, immutable});
+    };
     struct Frame
     {
       std::vector<Node *> children;
       py::object types;
       py::list items;
       bool tuple, join;
+      Key key;
+      bool immutable = true;
       size_t next = 0;
     };
     std::vector<Frame> stack;
@@ -129,7 +203,23 @@ namespace
     while(true)
     {
       auto info = node->info;
-      if(is_int(*info))
+      bool container = shared && (is_list(*info) || conversion_tuple(info));
+      Key key = container ? key_for(node, type) : Key{nullptr, 0};
+      auto saved = key.first ? memo.find(key) : memo.end();
+      bool immutable = true, copy = false;
+      if(saved != memo.end())
+      {
+        immutable = saved->second.immutable;
+        if(immutable) result = saved->second.value;
+        else
+        {
+          auto list = saved->second.value.ptr();
+          result = py::reinterpret_steal<py::object>(
+              PyList_GetSlice(list, 0, PyList_GET_SIZE(list)));
+          if(!result) throw py::error_already_set();
+        }
+      }
+      else if(is_int(*info))
       {
         if(!is_bigint(node)) result = py::int_(NodeU{node}.int_->value);
         else
@@ -153,12 +243,15 @@ namespace
             PyUnicode_FromOrdinal(conversion_char(node)));
         if(!text) throw py::error_already_set();
         result = char_type(text);
+        immutable = false;
       }
       else if(info == &True_Info || info == &False_Info)
         result = py::bool_(info == &True_Info);
       else if(is_list(*info))
       {
-        auto policy = list_type(type).cast<py::tuple>();
+        auto & cached = policy_for(type).list;
+        if(!cached) cached = list_type(type);
+        auto policy = cached.cast<py::tuple>();
         py::object elemtype = policy[0];
         int mode = policy[1].cast<int>();
         std::vector<Node *> children;
@@ -174,19 +267,27 @@ namespace
           tail = conversion_target(tail->successors()[1].node);
         }
         if(tail->info != &Nil_Info)
+        {
           result = fallback(py::cast(node, reference), strings, type);
+          immutable = false;
+        }
         else if(strings && all_chars && (mode == 2 || (mode == 1 && !children.empty())))
         {
           result = py::reinterpret_steal<py::object>(PyUnicode_FromKindAndData(
               PyUnicode_4BYTE_KIND, chars.data(), chars.size()));
           if(!result) throw py::error_already_set();
         }
-        else if(children.empty()) result = py::list();
+        else if(children.empty())
+        {
+          result = py::list();
+          immutable = false;
+          copy = true;
+        }
         else
         {
           node = children.front();
           stack.push_back({std::move(children), elemtype, py::list(), false,
-                           strings && mode == 2});
+                           strings && mode == 2, key});
           type = elemtype;
           continue;
         }
@@ -199,19 +300,27 @@ namespace
         if(children.empty()) result = py::tuple();
         else
         {
-          auto types = component_types(type, children.size());
+          auto & cached = policy_for(type).components[children.size()];
+          if(!cached) cached = component_types(type, children.size());
+          auto types = cached;
           node = children.front();
           type = types[py::int_(0)];
-          stack.push_back({std::move(children), types, py::list(), true, false});
+          stack.push_back({std::move(children), types, py::list(), true, false, key});
           continue;
         }
       }
-      else result = fallback(py::cast(node, reference), strings, type);
+      else
+      {
+        result = fallback(py::cast(node, reference), strings, type);
+        immutable = false;
+      }
+      remember(key, result, immutable, copy);
 
       while(!stack.empty())
       {
         auto & frame = stack.back();
         frame.items.append(result);
+        frame.immutable = frame.immutable && immutable;
         if(++frame.next < frame.children.size())
         {
           node = frame.children[frame.next];
@@ -219,12 +328,20 @@ namespace
           break;
         }
         result = frame.tuple ? py::object(py::tuple(frame.items)) : py::object(frame.items);
+        immutable = frame.tuple && frame.immutable;
+        copy = !frame.tuple && frame.immutable;
         if(frame.join)
         {
           bool text = true;
           for(auto item: frame.items) text = text && PyUnicode_Check(item.ptr());
-          if(text) result = py::str("").attr("join")(frame.items);
+          if(text)
+          {
+            result = py::str("").attr("join")(frame.items);
+            immutable = true;
+            copy = false;
+          }
         }
+        remember(frame.key, result, immutable, copy);
         stack.pop_back();
       }
       if(stack.empty()) return result;
