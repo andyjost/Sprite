@@ -34,40 +34,6 @@ def _immutable(value, completed):
       for x in children)
 
 
-def _native_tree(root):
-  '''Native containers have no memo; send shared containers through Python.
-
-  Stop at user values, whose native fallback shares the conversion memo.
-  Lists still make separate mutable copies on every incoming edge.
-  '''
-  pending, seen = [root], {}
-  while pending:
-    node = pending.pop()
-    if not isinstance(node, backends.Node):
-      continue
-    tuple_ = inspect.isa_tuple(node) or inspect.isa_tuple_name(node.info.name)
-    list_ = inspect.isa_list(node)
-    if not tuple_ and not list_:
-      continue
-    if node.id() in seen:
-      if node.info.arity:
-        return False
-      continue
-    # Node wrappers root and pin their addresses on both collectors.
-    seen[node.id()] = node
-    if list_:
-      for child in node.successors:
-        forwards = set()
-        while inspect.isa_fwd(child):
-          if child.id() in forwards:
-            raise ValueError('cyclic forward chain')
-          forwards.add(child.id())
-          child = child.successor(0)
-        pending.append(child)
-    else:
-      pending.extend(node.successors)
-  return True
-
 def currytype(interp, ty):
   '''
   Gets the Curry type corresponding to a Python type.  For instance, for the
@@ -150,9 +116,11 @@ class ToPython(object):
     value = getattr(value, 'target', value)
     # Context-local state also covers separate native fallback calls. Nested
     # conversions get their own memo, and concurrent callers never share it.
-    token = _conversion.set(({}, {}, {}))
+    # Plain native values need no result memo or retained node wrappers.
+    # Initialize them only if conversion reaches the Python fallback.
+    token = _conversion.set(None)
     try:
-      if self.native and isinstance(value, backends.Node) and _native_tree(value):
+      if self.native and isinstance(value, backends.Node):
         from ..backends.cxx import curryrtbindings as curryrt
         from ..objects.terms import Char
         return curryrt.convert_value(value, self._python, Char,
@@ -163,7 +131,11 @@ class ToPython(object):
 
   def _python(self, value, convert_strings=True, typeexpr=None):
     '''The reference conversion, also used for unsupported native subterms.'''
-    memo, immutable, pins = _conversion.get() or ({}, {}, {})
+    state = _conversion.get()
+    if state is None:
+      state = ({}, {}, {})
+      _conversion.set(state)
+    memo, immutable, pins = state
     def frame(node, ty):
       node = getattr(node, 'target', node)
       if self.variable is not None:

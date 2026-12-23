@@ -116,6 +116,56 @@ class TestIssue464(cytest.TestCase):
         if not shared:
           self.assertIsNot(left[0], right[0])
 
+  def test_plain_native_containers_do_not_walk_python_nodes(self):
+    # The old sharing prescan made Python wrappers and inspection calls for
+    # every character, scalar and list cell before native conversion began.
+    # Count that work, independently of machine speed or profiler overhead.
+    from curry import inspect
+    for payload in ('x' * 4096, list(range(4096)),
+                    [(i, i + 1) for i in range(512)]):
+      node = cytest.raw.expr(payload)
+      converter = ToPython(interp=cytest.raw.interp())
+      with patch.object(inspect, 'isa_fwd', wraps=inspect.isa_fwd) as forwards, \
+          patch.object(converter, '_python', wraps=converter._python) as fallback:
+        result = converter(node)
+      self.assertEqual(result, payload)
+      self.assertEqual(fallback.call_count, 0)
+      self.assertEqual(forwards.call_count, 0)
+
+  def test_raw_constructor_does_not_copy_an_unapplied_term(self):
+    M = self.module
+    leaf = cytest.raw.expr(M.Leaf, 7)
+    value = leaf
+    with patch.object(terms.Term, 'from_symbol', wraps=terms.Term.from_symbol) as copied:
+      for _ in range(256):
+        value = cytest.raw.expr(M.Fork, value, leaf)
+    self.assertEqual(copied.call_count, 0)
+    for _ in range(256):
+      self.assertEqual(value.info.name, 'Fork')
+      value, right = value.successors
+      self.assertEqual(right.id(), leaf.id())
+    self.assertEqual(value.id(), leaf.id())
+    constructor = M.Fork
+    curry.reset()
+    with self.assertRaises(curry.StaleError):
+      cytest.raw.expr(constructor, leaf, leaf)
+
+  def test_shared_containers_beyond_list_spines(self):
+    interp = cytest.raw.interp()
+    pair = cytest.raw.expr((91827, 91828))
+    text = cytest.raw.expr('not an interned one-character string')
+    for node, signature in (
+        (cytest.raw.expr([pair, pair]), '[(Int, Int)]'),
+        (cytest.raw.expr([text, text]), '[String]'),
+        (cytest.raw.expr([[pair], [pair]]), '[[(Int, Int)]]')):
+      ty, _ = parse_type(interp, signature)
+      result = ToPython(interp=interp)(node, typeexpr=ty)
+      left, right = result
+      if signature.startswith('[['):
+        self.assertIsNot(left, right)
+        left, right = left[0], right[0]
+      self.assertIs(left, right)
+
   def test_nullary_constructor_and_empty_list_at_two_types(self):
     interp = cytest.raw.interp()
     nothing = curry.import_('Prelude').Nothing._node

@@ -17,7 +17,7 @@ from .utility.locking import Lock as _SpriteLock
 from . import backends, config, icurry, objects, utility
 from .common import T_FUNC
 from .exceptions import CurryTypeError
-from .utility import strings, visitation
+from .utility import locking, strings, visitation
 from .utility.locking import native_metadata
 import collections.abc, itertools, numbers, weakref, threading
 
@@ -525,8 +525,15 @@ class ExpressionBuilder(object):
 
   @visitation.dispatch.on('arg')
   def __call__(self, arg, *args, **kwds):
-    from .objects.terms import Term, Var, Reference, check_term
-    from .objects.classes import constructor_term
+    from .objects.terms import Term, Var, Reference, check_term, check_module
+    from .objects.classes import constructor_term, _ConstructorMeta
+    if args and isinstance(arg, _ConstructorMeta):
+      # The raw builder needs the constructor's info, not an unapplied Term
+      # copied from the term cache only to extract that same info again.
+      # Keep the owner check before using its symbol, as constructor_term does.
+      check_module(arg.symbol._module)
+      locking.check_entry()
+      return self(arg.symbol._info, *args, **kwds)
     arg = constructor_term(arg)
     if isinstance(arg, Term):
       check_term(arg)

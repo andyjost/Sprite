@@ -6,12 +6,14 @@
 #include "curryrt/graph/memory.hpp"
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include "pybind11/pybind11.h"
 #include "pybind11/stl.h"
 #include "curryrt/module.hpp"
 #include "curryrt/state/rts.hpp"
 #include "curryrt/utf8.hpp"
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace py = pybind11;
@@ -22,7 +24,8 @@ namespace
 {
   using namespace curryrt;
 
-  Node * conversion_target(Node * node)
+  Node * conversion_target(Node * node,
+      char const * cycle_error = "cyclic forward chain in list conversion")
   {
     Node * slow = node;
     bool advance = false;
@@ -32,7 +35,7 @@ namespace
       if(advance) slow = NodeU{slow}.fwd->target;
       advance = !advance;
       if(node == slow)
-        throw py::value_error("cyclic forward chain in list conversion");
+        throw py::value_error(cycle_error);
     }
     return node;
   }
@@ -44,6 +47,64 @@ namespace
     return cp > MAX_CODE_POINT ? REPLACEMENT_CHAR : cp;
   }
 
+  bool conversion_tuple(InfoTable const * info)
+  {
+    return is_tuple(*info) || (info->name[0] == '(' &&
+        std::string(info->name).find_first_not_of(',', 1) == std::strlen(info->name) - 1 &&
+        info->name[std::strlen(info->name) - 1] == ')');
+  }
+
+  // Native containers do not memoize Python results. Only repeated container
+  // roots need the sharing-aware Python converter. A list spine is consumed
+  // by one conversion, so its cells and scalar elements need no table entries
+  // or Python wrappers. Stop at user data: its fallback owns the shared memo.
+  // The caller holds the heap gate and GcClamp throughout this scan and the
+  // subsequent conversion, including Python callbacks.
+  bool conversion_tree(Node * root)
+  {
+    std::vector<Node *> pending{root};
+    std::vector<Node *> leaves;
+    std::unordered_set<Node *> seen;
+    while(!pending.empty())
+    {
+      auto node = pending.back();
+      pending.pop_back();
+      auto info = node->info;
+      if(!info->arity) continue;
+      if(is_list(*info))
+      {
+        if(!seen.insert(node).second) return false;
+        while(node->info == &Cons_Info)
+        {
+          auto head = conversion_target(node->successors()[0].node, "cyclic forward chain");
+          if(is_list(*head->info) || conversion_tuple(head->info))
+            pending.push_back(head);
+          node = conversion_target(node->successors()[1].node, "cyclic forward chain");
+        }
+        // An improper list is handled by the Python fallback, whose tail
+        // can itself be a container shared with another converted field.
+        if(conversion_tuple(node->info)) pending.push_back(node);
+      }
+      else if(conversion_tuple(info))
+      {
+        auto start = pending.size();
+        for(index_type i = 0; i < info->arity; ++i)
+        {
+          auto child = node->successors()[i].node;
+          if(is_list(*child->info) || conversion_tuple(child->info))
+            pending.push_back(child);
+        }
+        // Scalar tuples cannot expand a shared container graph. Collect
+        // their addresses contiguously and check them together, avoiding a
+        // hash-table allocation for every pair in an ordinary flat list.
+        if(pending.size() == start) leaves.push_back(node);
+        else if(!seen.insert(node).second) return false;
+      }
+    }
+    std::sort(leaves.begin(), leaves.end(), std::less<Node *>{});
+    return std::adjacent_find(leaves.begin(), leaves.end()) == leaves.end();
+  }
+
   // Callbacks may allocate and request collection. Keep pending child addresses
   // stable as well as the rooted input graph while holding the heap gate and GIL.
   // Frames avoid using the C++ call stack for deeply nested normal forms.
@@ -53,6 +114,8 @@ namespace
   {
     py::gil_scoped_acquire gil;
     GcClamp clamp;
+    if(!conversion_tree(node))
+      return fallback(py::cast(node, reference), strings, type);
     struct Frame
     {
       std::vector<Node *> children;
@@ -128,9 +191,7 @@ namespace
           continue;
         }
       }
-      else if(is_tuple(*info) || (info->name[0] == '(' &&
-          std::string(info->name).find_first_not_of(',', 1) == std::strlen(info->name) - 1 &&
-          info->name[std::strlen(info->name) - 1] == ')'))
+      else if(conversion_tuple(info))
       {
         std::vector<Node *> children;
         for(index_type i = 0; i < info->arity; ++i)
