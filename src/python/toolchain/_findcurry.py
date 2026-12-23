@@ -275,7 +275,9 @@ def _installed_library_file(filename):
     return False
   # Native module identity belongs to this installation. The source path
   # used to classify build products can be a different tree.
-  return _under_directory(filename, config.installed_path('curry', 'lib'))
+  return any(_under_directory(filename, root) for root in (
+      config.installed_path('curry', 'lib'),
+      config.installed_path('curry', 'containers', 'src')))
 
 # Translation and execution share loaded names for the duration of a plan.
 _translation_interp = ContextVar('translation_interp', default=None)

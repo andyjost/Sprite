@@ -402,6 +402,10 @@ def product_cache_dir():
 def system_curry_path():
   return os.path.join(prefix(), 'curry', 'lib')
 
+def installed_curry_paths():
+  """The bundled source directories, in search order: base, then containers."""
+  return [system_curry_path(), installed_path('curry', 'containers', 'src')]
+
 def cpm_path(root):
   """Return project and installed-package source paths from a CPM project.
 
@@ -467,7 +471,7 @@ def currypath(reset=False, cache=[]):
         cpmpath = cpm_path(os.getcwd())
       except OSError as err:
         _deferred_log(logger, logging.DEBUG, 'Cannot discover CPM packages: %s', err)
-    syspath = system_curry_path().split(os.pathsep)
+    syspath = installed_curry_paths()
     currypath = curryname.makeCurryPath(list(dict.fromkeys(envpath + cpmpath + syspath)))
     cache.append(currypath)
     verify_syslibs()
