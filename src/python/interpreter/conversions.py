@@ -6,11 +6,33 @@ and Python.
 from .. import backends, exceptions, inspect
 from ..toolchain.flat2icurry import flatcurry as fc
 import numbers
+from contextvars import ContextVar
 
 __all__ = ['currytype', 'topython', 'unbox']
 
 LIST = ('Prelude', '[]')
 CHAR = ('Prelude', 'Char')
+_conversion = ContextVar('python_value_conversion', default=None)
+
+
+def _immutable(value, completed):
+  from ..objects.terms import Data
+  # Exact builtins cannot carry attributes. Char is a str subclass with
+  # user-writable state, so neither it nor a container holding it is safe.
+  if type(value) in (bool, int, float, str):
+    return True
+  if isinstance(value, tuple):
+    children = value
+  elif isinstance(value, Data):
+    from ..backends.cxx import curryrtbindings as curryrt
+    if curryrt.is_io_ref(value._node.info):
+      return False
+    children = value._value_args
+  else:
+    return False
+  return all(type(x) in (bool, int, float, str) or id(x) in completed
+      for x in children)
+
 
 def currytype(interp, ty):
   '''
@@ -92,26 +114,69 @@ class ToPython(object):
   def __call__(self, value, convert_strings=True, typeexpr=None):
     '''Convert one value.'''
     value = getattr(value, 'target', value)
-    if self.native and isinstance(value, backends.Node):
-      from ..backends.cxx import curryrtbindings as curryrt
-      from ..objects.terms import Char
-      return curryrt.convert_value(value, self._python, Char,
-          _native_list_type, _component_types, convert_strings, typeexpr)
-    return self._python(value, convert_strings, typeexpr)
+    # Context-local state also covers separate native fallback calls. Nested
+    # conversions get their own memo, and concurrent callers never share it.
+    # Plain native values need no result memo or retained node wrappers.
+    # Initialize them only if conversion reaches the Python fallback.
+    token = _conversion.set(None)
+    try:
+      if self.native and isinstance(value, backends.Node):
+        from ..backends.cxx import curryrtbindings as curryrt
+        from ..objects.terms import Char
+        return curryrt.convert_value(value, self._python, Char,
+            _native_list_type, _component_types, convert_strings, typeexpr)
+      return self._python(value, convert_strings, typeexpr)
+    finally:
+      _conversion.reset(token)
 
   def _python(self, value, convert_strings=True, typeexpr=None):
     '''The reference conversion, also used for unsupported native subterms.'''
-    stack = [self._steps(value, convert_strings, typeexpr)]
+    state = _conversion.get()
+    if state is None:
+      state = ({}, {}, {})
+      _conversion.set(state)
+    memo, immutable, pins = state
+    def frame(node, ty):
+      node = getattr(node, 'target', node)
+      if self.variable is not None:
+        from ..typecheck.builder import _follow
+        node = _follow(node)
+      key = None
+      if isinstance(node, backends.Node):
+        # A rooted parent keeps descendants alive, but MPS can still move
+        # them. Retain each keyed node's own RootHolder until conversion
+        # ends, including scalar/tuple sources no returned Data holds.
+        identity = node.id()
+        pins[identity] = node
+        key = identity, None if ty is None else fc.show(ty)
+      return key, self._steps(node, convert_strings, ty)
+    first = frame(value, typeexpr)
+    if first[0] in memo:
+      return memo[first[0]]
+    stack = [first]
     result, ready = None, False
     while stack:
       try:
-        child, childtype = stack[-1].send(result) if ready else next(stack[-1])
+        steps = stack[-1][1]
+        child, childtype = steps.send(result) if ready else next(steps)
       except StopIteration as done:
         result, ready = done.value, True
-        stack.pop()
+        key, _ = stack.pop()
+        safe = _immutable(result, immutable)
+        from ..objects.terms import Data, _write_term
+        if isinstance(result, Data):
+          _write_term(result, '_value_immutable', safe)
+        if safe:
+          immutable[id(result)] = result
+          if key is not None:
+            memo[key] = result
       else:
-        stack.append(self._steps(child, convert_strings, childtype))
-        ready = False
+        childframe = frame(child, childtype)
+        if childframe[0] in memo:
+          result, ready = memo[childframe[0]], True
+        else:
+          stack.append(childframe)
+          ready = False
     return result
 
   def _steps(self, value, convert_strings=True, typeexpr=None):
