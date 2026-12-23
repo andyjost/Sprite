@@ -5,7 +5,7 @@ from ..exceptions import StaleError
 from ..utility import locking
 
 from .terms import (
-    ConstructorClass, Data, DataClass, Function, Term, Values
+    Char, ConstructorClass, Data, DataClass, Function, Term, Values
   , check_module, _graph_key, _unapplied_key, variable_nodes, _write_term
   )
 
@@ -37,18 +37,39 @@ class _ConstructorMeta(type):
       result = object.__new__(cls)
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
       _write_term(result, '_value_args', tuple(args))
+      _write_term(result, '_value_immutable', not _newtype(cls) and all(
+          getattr(arg, '_value_immutable', False) for arg in args))
+      from ..interpreter.conversions import _argument_types
+      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      normalize = _LiteralFields(term._interp)
+      # A fixed parent can still contain a polymorphic child retained by
+      # this released shortcut. Such a parent must be evaluated beside a
+      # literal, even though its converted fields are immutable.
+      _write_term(result, '.value_normalized', len(args) == cls.symbol.arity and all(
+          normalize.safe(arg, ty) for arg, ty in zip(args, types)))
       return result
     if len(args) == cls.symbol.arity and _values(args):
-      # Literal conversion can contain fromInt or fromRational. Let the
-      # evaluator reduce those before converting the constructor's fields.
-      value = term._interp._eval(term).one()
-      if type(value) is not cls:
-        # A newtype is erased by ICurry. Its application still has the
-        # constructor's source shape; evaluation keeps the erasure rule.
+      from ..interpreter.conversions import _argument_types
+      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      normalize = _LiteralFields(term._interp)
+      # A class-constrained expression, a specialized child or an opaque
+      # value needs the released whole-goal cardinality and type semantics.
+      if not _newtype(cls) and not getattr(term._scheme, 'context', ()) and all(
+          normalize.safe(arg, ty) for arg, ty in zip(args, types)):
+        fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
         result = object.__new__(cls)
-        _write_term(result, '_value_args', (value,))
+        _write_term(result, '_value_args', fields)
+        _write_term(result, '_value_immutable', normalize.immutable(fields))
+        _write_term(result, '.value_normalized', True)
       else:
-        result = value
+        value = term._interp._eval(term).one()
+        if type(value) is not cls:
+          # Preserve the source wrapper of an erased newtype.
+          result = object.__new__(cls)
+          _write_term(result, '_value_args', (value,))
+          _write_term(result, '_value_immutable', False)
+        else:
+          result = value
       # Construction keeps literal polymorphism. Only an evaluated value
       # fixes its type, as it did before constructor classes.
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
@@ -97,6 +118,130 @@ from ..inspect import _isa
 @_isa.when(_ConstructorMeta)
 def _constructor_isa(addr, cls):
   return _isa(addr, constructor_term(cls).symbol._info)
+
+
+def _newtype(cls):
+  '''Whether a source constructor wrapper erases when used as a value.'''
+  if not isinstance(cls, _ConstructorMeta):
+    return False
+  if '.newtype' not in cls.__dict__:
+    from ..toolchain.flat2icurry import flatcurry as fc
+    interp = getattr(cls.symbol._module, '.interp')
+    setattr(cls, '.newtype', isinstance(interp.sigtable.type_decl(cls.datatype.fullname), fc.TypeNew))
+  return cls.__dict__['.newtype']
+
+
+class _LiteralFields:
+  '''Normalize only total builtin literals beside unchanged immutable data.'''
+  def __init__(self, interp):
+    self.interp = interp
+
+  def immutable(self, value):
+    pending = [value]
+    while pending:
+      value = pending.pop()
+      if isinstance(value, tuple):
+        pending.extend(value)
+      elif type(value) not in (bool, int, float, str) and not (
+          isinstance(value, Data) and getattr(value, '_value_immutable', False)):
+        return False
+    return True
+
+  def safe(self, arg, typeexpr):
+    from ..toolchain.flat2icurry import flatcurry as fc
+    from ..interpreter.conversions import _element_type
+    pending = [(arg, typeexpr, True)]
+    while pending:
+      value, ty, data_allowed = pending.pop()
+      if data_allowed and isinstance(value, Data):
+        if not (getattr(value, '.value_normalized', False)
+            and getattr(value, '_value_immutable', False)
+            and not _newtype(type(value))
+            and getattr(value, '_typeexpr', None) == ty
+            and not getattr(getattr(value, '_scheme', None), 'context', ())):
+          return False
+      elif not isinstance(ty, fc.TCons):
+        return False
+      elif type(value) is tuple:
+        name = '()' if not value else '(' + ',' * (len(value) - 1) + ')'
+        if ty.name != ('Prelude', name) or len(ty.args) != len(value):
+          return False
+        pending.extend((v, t, False) for v, t in zip(value, ty.args))
+      elif type(value) is list:
+        elem = _element_type(ty)
+        # Even empty lists require a known builtin element type.
+        if not self.builtin_type(elem):
+          return False
+        pending.extend((v, elem, False) for v in value)
+      elif type(value) is str:
+        if ty != fc.TCons(('Prelude', '[]'), [fc.TCons(('Prelude', 'Char'), [])]):
+          return False
+      elif type(value) is Char:
+        if ty.name != ('Prelude', 'Char'):
+          return False
+      elif type(value) is bool:
+        if ty.name != ('Prelude', 'Bool'):
+          return False
+      elif type(value) is int:
+        if ty.name not in (('Prelude', 'Int'), ('Prelude', 'Float')):
+          return False
+      elif type(value) is float:
+        if ty.name != ('Prelude', 'Float'):
+          return False
+      else:
+        return False
+    return True
+
+  @staticmethod
+  def builtin_type(ty):
+    from ..toolchain.flat2icurry import flatcurry as fc
+    pending = [ty]
+    while pending:
+      ty = pending.pop()
+      if not isinstance(ty, fc.TCons) or ty.name[0] != 'Prelude':
+        return False
+      name = ty.name[1]
+      if name in ('Int', 'Float', 'Char', 'Bool') and not ty.args:
+        continue
+      if (name == '[]' and len(ty.args) == 1) or (
+          name == '(' + ',' * (len(ty.args) - 1) + ')'
+          and len(ty.args) != 1):
+        pending.extend(ty.args)
+      else:
+        return False
+    return True
+
+  def __call__(self, arg, typeexpr):
+    stack = [self._steps(arg, typeexpr)]
+    result, ready = None, False
+    while stack:
+      try:
+        child, ty = stack[-1].send(result) if ready else next(stack[-1])
+      except StopIteration as done:
+        result, ready = done.value, True
+        stack.pop()
+      else:
+        stack.append(self._steps(child, ty))
+        ready = False
+    return result
+
+  def _steps(self, arg, typeexpr):
+    from ..interpreter.conversions import _component_types, _element_type
+    if isinstance(arg, Data):
+      return arg
+    if isinstance(arg, tuple):
+      values = []
+      for x, t in zip(arg, _component_types(typeexpr, len(arg))):
+        values.append((yield x, t))
+      return tuple(values)
+    if isinstance(arg, list):
+      # A list of Char has the same String conversion as a literal string.
+      values = []
+      for x in arg:
+        values.append((yield x, _element_type(typeexpr)))
+      from ..interpreter.conversions import _is_char
+      return ''.join(values) if _is_char(_element_type(typeexpr)) else values
+    return self.interp._eval(Term(self.interp, arg, annotation=typeexpr)).one()
 
 
 def _values(args):
@@ -198,4 +343,5 @@ def module_symbol(info, module):
   term = Term.from_symbol(info, module)
   result = ToPython(interp=term._interp)(term._node)
   _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
+  _write_term(result, '.value_normalized', True)
   return result

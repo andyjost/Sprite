@@ -772,6 +772,80 @@ def _unapplied_key(info):
 
 
 def _graph_key(root, variables=None):
+  key = _constructor_key(root, variables)
+  return _graph_key_general(root, variables) if key is None else key
+
+
+class _ConstructorKey:
+  '''A postorder DAG, with sharing-independent hashes and exact equality.'''
+  def __init__(self, records):
+    self.records = records
+    hashes = []
+    for label, children in records:
+      hashes.append(hash((label, tuple(hashes[i] for i in children))))
+    self.hash = hashes[-1]
+
+  def __hash__(self):
+    return self.hash
+
+  def __eq__(self, other):
+    if not isinstance(other, _ConstructorKey) or self.hash != other.hash:
+      return False
+    # Intern both DAGs in one table. Equal subtrees get the same integer,
+    # regardless of sharing, without comparing expanded tuples or relying
+    # on a hash collision being unlikely.
+    table = {}
+    def canonical(records):
+      ids = []
+      for label, children in records:
+        key = label, tuple(ids[i] for i in children)
+        ids.append(table.setdefault(key, len(table)))
+      return ids[-1]
+    return canonical(self.records) == canonical(other.records)
+
+
+def _constructor_key(root, variables):
+  '''Compress acyclic constructor data; retain the old rules elsewhere.'''
+  from .. import backends, inspect
+  from ..backends.cxx import curryrtbindings as curryrt
+  if not isinstance(root, backends.Node) or not root.info.arity:
+    return None
+  records, completed, active, results = [], {}, set(), []
+  pending = [(False, root)]
+  while pending:
+    leave, node = pending.pop()
+    if leave:
+      identity, label, size = node
+      children = tuple(results[-size:]) if size else ()
+      if size:
+        del results[-size:]
+      index = len(records)
+      records.append((label, children))
+      completed[identity] = index
+      active.remove(identity)
+      results.append(index)
+    elif not isinstance(node, backends.Node):
+      results.append(len(records))
+      records.append((('literal', type(node), node), ()))
+    else:
+      identity = node.id()
+      if identity in completed:
+        results.append(completed[identity])
+        continue
+      if identity in active or not inspect.isa_ctor(node) \
+          or node.info.is_partial \
+          or variables and identity in variables \
+          or curryrt.is_handle(node.info) or curryrt.is_io_ref(node.info):
+        return None
+      children = tuple(node.successors)
+      label = ('node', id(node.info), len(children))
+      active.add(identity)
+      pending.append((True, (identity, label, len(children))))
+      pending.extend((False, child) for child in reversed(children))
+  return _ConstructorKey(records)
+
+
+def _graph_key_general(root, variables=None):
   from .. import backends, inspect
   from ..backends.cxx import curryrtbindings as curryrt
   seen = {}
