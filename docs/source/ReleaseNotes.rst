@@ -19,6 +19,18 @@ Wheels now include containers 3.0.0 (``Data.Map`` and ``Data.Set``); a project's
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.
 
+- Change ordinary Python conversion to preserve shared containers and API
+  terms in both directions. Each shared input container now has one type,
+  inferred from all its uses; incompatible annotated uses raise
+  ``CurryTypeError``. In the last release, each occurrence was converted
+  independently and could take a different type. Python may merge equal
+  constant tuples, so two tuple literals can share this type requirement.
+  Scalar Python identities do not tie their uses together. A returned shared
+  list is now one mutable Python list instead of independent copies.
+  Constructor values support pickle and copying, resolving Curry module and
+  constructor names in the current session when loaded and preserving
+  serialized container aliases in the rebuilt Curry graph.
+
 0.9.0a4 (2026-12-20)
 ====================
 

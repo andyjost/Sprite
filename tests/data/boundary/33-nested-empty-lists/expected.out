@@ -8,7 +8,7 @@ typeof term [[1, 2], []] -> 'Num a => [[a]]'
 typeof (e, length e) -> '([a], Int)'
 typeof [e, 'ab'] -> '[[Char]]'
 typeof nil -> '[a]'
-id ([[1], nil], [["a"], nil]) -> ([[1], []], [['a'], []])
+id ([[1], nil], [["a"], nil]) !! MismatchError: type mismatch: a shared object requires incompatible types
 id (nil :: [Int], nil :: String) -> ([], '')
 typeof two -> '([a], [Char])'
 id two -> ([], '')
