@@ -73,7 +73,7 @@ namespace curryrt
     // choice that way (read_fp).  So the side is written into no nested
     // fingerprint.  The queues of a split share the choices escaped before
     // it.
-    std::vector<xid_type> decisions;
+    DenseMap<xid_type> decisions;
     // Whether choice ``cid`` is in ``decisions``.
     bool decided(xid_type cid) const;
     // The bindings of enclosing configurations that the nested evaluation

@@ -369,13 +369,6 @@ namespace curryrt
     g_bigints.resize(kept);
   }
 
-  // The strict constraints read in this collection.  The configurations of
-  // a fork share them (copy on write), so each table is read once; the
-  // last one seen is kept apart, because the configurations of one queue
-  // mostly share one table, and the check then costs no load from it.
-  static std::unordered_set<void const *> g_visited_tables;
-  static UnionFind const * g_last_constraints = nullptr;
-
   // The ids pushed by push_freevar in this collection, in a direct-mapped
   // cache: the configurations of one queue name the same few variables, so
   // most ids repeat, and a repeated id costs no lookup in the tables.  An
@@ -412,28 +405,26 @@ namespace curryrt
   // value of each configuration, and the free variables it names by id: its
   // residuals, the keys of its bindings, and the ids in its strict
   // constraints.  See the header of this file.
-  static void push_queue_roots(std::vector<Node *> & stack, Queue * Q)
+  static void push_queue_roots(std::vector<Node *> & stack, Queue * Q,
+                               StoreScanMemo & stores)
   {
     auto const start = gc_clock::now();
     // The bindings the queue absorbed (Queue::absorbed) are state of its
     // configurations, read as their own.
-    for(auto & pair: Q->absorbed)
+    auto binding = [&](auto const & pair)
     {
       if(pair.second)
         stack.push_back(pair.second);
       push_freevar(stack, pair.first);
-    }
+      return true;
+    };
+    Q->absorbed.scan(stores, binding);
     for(auto * C: *Q)
     {
       ++g_last.configurations_pushed;
       if(C->root_storage)
         stack.push_back(C->root_storage);
-      for(auto & pair: *C->bindings)
-      {
-        if(pair.second)
-          stack.push_back(pair.second);
-        push_freevar(stack, pair.first);
-      }
+      C->bindings->scan(stores, binding);
       if(C->error.first)
         stack.push_back(C->error.first);
       for(auto const & residual: C->residuals)
@@ -441,14 +432,8 @@ namespace curryrt
       UnionFind const * constraints = C->strict_constraints.get();
       // Real union endpoints include every member of every non-singleton
       // class, including roots kept in the sparse parent table.
-      if(constraints != g_last_constraints)
-      {
-        g_last_constraints = constraints;
-        if(!constraints->united.empty()
-            && g_visited_tables.insert(constraints).second)
-          for(xid_type vid: constraints->united)
-            push_freevar(stack, vid);
-      }
+      constraints->united.scan(stores, [&](xid_type vid)
+        { push_freevar(stack, vid); return true; });
     }
     g_last.roots_seconds += seconds_since(start);
   }
@@ -473,8 +458,11 @@ namespace curryrt
     set->marked = true;
   }
 
-  // Marks a queue read from a SetEval node and pushes its roots.
-  static inline void mark_queue(std::vector<Node *> & stack, Queue * queue)
+  // Marks a queue from a runtime state or SetEval node. Shared queues
+  // present their roots once per mark attempt; run_gc clears all visitation
+  // marks together if an attempt fails before the registry sweep.
+  static inline void mark_queue(std::vector<Node *> & stack, Queue * queue,
+                                StoreScanMemo & stores)
   {
     if(!queue)
       return;
@@ -484,8 +472,10 @@ namespace curryrt
         return;
       g_last_queue = queue;
     }
+    if(queue->marked)
+      return;
     queue->marked = true;
-    push_queue_roots(stack, queue);
+    push_queue_roots(stack, queue, stores);
   }
 
   // The end of the forward chain that starts at ``node``: the first node of
@@ -522,16 +512,12 @@ namespace curryrt
     stack.reserve(100000);
     g_last_queue = nullptr;
     g_last_set = nullptr;
-    g_visited_tables.clear();
-    g_last_constraints = nullptr;
+    StoreScanMemo stores;
     clear_pushed();
     for(auto * rts: g_rtslist)
     {
       for(auto * Q: rts->qstack)
-      {
-        Q->marked = true;
-        push_queue_roots(stack, Q);
-      }
+        mark_queue(stack, Q, stores);
     }
     auto const start = gc_clock::now();
     for(auto const & pair: g_roots)
@@ -583,7 +569,7 @@ namespace curryrt
       if(info == &SetEval_Info)
       {
         SetEvalNode * seteval = NodeU{node}.seteval;
-        mark_queue(stack, seteval->queue);
+        mark_queue(stack, seteval->queue, stores);
         mark_set(seteval->set);
       }
       else if(info->tag == T_SETGRD)
@@ -593,6 +579,25 @@ namespace curryrt
         if(info->format[i] == 'p' && data[i].node)
           stack.push_back(data[i].node);
     }
+  }
+
+  // An interrupted trace may have marked a SetEval before it could push
+  // every root of its queue. Discard both memos so a retry revisits the
+  // owning node as well as the queue. This recovery must not allocate:
+  // walk resident bitmaps and the unique registry entries, not the graph.
+  static void reset_failed_marks() noexcept
+  {
+    for(size_t k = 0; k < g_heap.nblocks; ++k)
+    {
+      Block * b = g_heap.blocks[k];
+      std::memset(b->mark, 0, sizeof(b->mark));
+    }
+    for(Queue * queue: g_queues)
+      queue->marked = false;
+    for(Set * set: g_sets)
+      set->marked = false;
+    g_last_queue = nullptr;
+    g_last_set = nullptr;
   }
 
   // Drops the entries of the free-variable tables whose node the mark phase
@@ -786,7 +791,15 @@ namespace curryrt
     g_last.old_slot_writes = g_old_slot_writes;
     g_old_redexes = g_old_slot_writes = 0;
     auto const mark_start = gc_clock::now();
-    run_mark_phase(nested);
+    try
+    {
+      run_mark_phase(nested);
+    }
+    catch(...)
+    {
+      reset_failed_marks();
+      throw;
+    }
     // The roots pushed inside the trace (the queue of a SetEval node) are
     // in roots_seconds; the rest of the mark phase is the trace.
     g_last.trace_seconds = seconds_since(mark_start) - g_last.roots_seconds;
