@@ -101,8 +101,8 @@ collect a multiset with a set function.
 totals from Curry I/O actions.
 
 
-Applications: 10 to 19 and 25
-=============================
+Applications: 10 to 19, 25 and 27
+================================
 
 .. _example-10:
 
@@ -191,6 +191,14 @@ command line and an HTTP form.
 
 `examples/25-perfect-hash <https://github.com/andyjost/Sprite/tree/master/examples/25-perfect-hash>`_ — Search programs by length for a Java-keyword
 hash beside Python brute force over the same space.
+
+.. _example-27:
+
+27: Accumulation
+----------------
+
+`examples/27-accumulation <https://github.com/andyjost/Sprite/tree/master/examples/27-accumulation>`_ — Build rendered text in one pass by passing along
+the remaining text.
 
 Optional C++ type series: 20 to 23
 ==================================
