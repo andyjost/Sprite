@@ -329,6 +329,75 @@ print(json.dumps(rows))
       self.assertLessEqual(visits, 4*n)
     self.assertLess(rows[1][1], 3*rows[0][1])
 
+  @cytest.skipUnlessGcBackend('wdgc', 'the queue scan counters belong to wdgc')
+  def test_collection_shared_queue_work(self):
+    rows = json.loads(self.child('''
+from curry import expressions as e
+
+def sample(n, collect):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    interp = curry._interpreter_
+    prelude = interp.prelude
+    sets = interp.import_('Control.SetFunctions')
+    true = e.raw_expr(interp, True)
+    goal = true
+    for k in range(n.bit_length()-1):
+        goal = e.raw_expr(interp, e.choice(n+k, goal, goal))
+    var = e.raw_expr(interp, e.free(0))
+    goal = rt.make_node(getattr(prelude, '&>'),
+        rt.make_node(prelude.nonstrictEq, var, true), goal)
+    values = rt.make_node(sets.valuesOf, rt.make_node(sets.set0, goal))
+    state = rt.RuntimeState(interp, rt.make_node(prelude.head, values))
+    assert str(state.next()) == 'True'
+    # copy_node preserves the queue pointer of each copied SetEval. Find
+    # the original without revisiting shared graph nodes.
+    pending, seen = [values], set()
+    while pending:
+        node = pending.pop()
+        if node.id() in seen:
+            continue
+        seen.add(node.id())
+        if node.info.name == 'SetEval':
+            break
+        pending.extend(node.successor(k)
+            for k, field in enumerate(node.info.format) if field == 'p')
+    assert node.info.name == 'SetEval'
+    copies = [node.copy() for _ in range(n-1)]
+    counters = (state.steps_total, state.forks_total)
+    scans = []
+    if collect:
+        # The sweep must clear the queue memo for the next collection.
+        for repeat in range(2):
+            before = rt.store_counters()['iterated_blocks']
+            rt.gc_collect()
+            scans.append([rt.gc_last_collection()['configurations_pushed'],
+                rt.store_counters()['iterated_blocks']-before])
+            assert (state.steps_total, state.forks_total) == counters
+    state.close()
+    rest = rt.RuntimeState(interp, rt.make_node(prelude.tail, values))
+    answers = [interp.topython(value) for value in rest.generate_values()]
+    assert answers == [[True]*(n-1)]
+    counters += (rest.steps_total, rest.forks_total)
+    rest.close()
+    return scans, counters
+
+rows = []
+for n in (1024, 2048):
+    unused, baseline = sample(n, False)
+    rt.gc_collect()
+    scans, counters = sample(n, True)
+    assert counters == baseline, (counters, baseline)
+    rows.append([n, scans, counters])
+    rt.gc_collect()
+print(json.dumps(rows))
+'''))
+    print('shared queue collection', rows, flush=True)
+    for n, scans, counters in rows:
+      for configurations, blocks in scans:
+        self.assertEqual(configurations, n-1)
+        self.assertEqual(blocks, n-1)
+    self.assertLess(rows[1][1][0][0], 3*rows[0][1][0][0])
+
   def test_large_fork_isolation(self):
     for size in (128, 1024):
       values, steps, forks = json.loads(self.child('''

@@ -458,7 +458,9 @@ namespace curryrt
     set->marked = true;
   }
 
-  // Marks a queue read from a SetEval node and pushes its roots.
+  // Marks a queue from a runtime state or SetEval node. Shared queues
+  // present their roots once per collection; the registry sweep clears
+  // the mark for the next collection.
   static inline void mark_queue(std::vector<Node *> & stack, Queue * queue,
                                 StoreScanMemo & stores)
   {
@@ -470,6 +472,8 @@ namespace curryrt
         return;
       g_last_queue = queue;
     }
+    if(queue->marked)
+      return;
     queue->marked = true;
     push_queue_roots(stack, queue, stores);
   }
@@ -513,10 +517,7 @@ namespace curryrt
     for(auto * rts: g_rtslist)
     {
       for(auto * Q: rts->qstack)
-      {
-        Q->marked = true;
-        push_queue_roots(stack, Q, stores);
-      }
+        mark_queue(stack, Q, stores);
     }
     auto const start = gc_clock::now();
     for(auto const & pair: g_roots)
