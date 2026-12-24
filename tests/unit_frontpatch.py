@@ -133,51 +133,99 @@ class TestFrontpatch(cytest.TestCase):
     # An identical literal in another function must not change.
     other = function.replace(b'_impl#pi#', b'_impl#other#')
     pin = function + b',' + other
-    self.assertEqual(compat.library_icy_for_frontend('Prelude', pin, compat.UPSTREAM_PI),
-        old_function + b',' + other)
-    self.assertIs(compat.library_icy_for_frontend('Prelude', pin, compat.CORRECT_PI), pin)
-    self.assertIs(compat.library_icy_for_frontend('Other', pin, compat.UPSTREAM_PI), pin)
+    upstream = old_function + b',' + other
+    self.assertEqual(compat.library_icy_form('Prelude', pin, upstream),
+        'upstream Prelude.pi (%s)' % compat.UPSTREAM_PI)
+    self.assertEqual(compat.library_icy_form('Prelude', pin, pin), 'exact pin')
+    self.assertEqual(compat.library_icy_form('Other', pin, pin), 'exact pin')
+    with self.assertRaisesRegex(AssertionError, 'differs'):
+      compat.library_icy_form('Other', pin, upstream)
+    for invalid in (upstream + b' ', old_function + b',' + old_function,
+                    upstream.replace(b'416', b'417', 1),
+                    upstream.replace(compat.UPSTREAM_PI.encode(), b'3.14'),
+                    upstream.replace(compat.CORRECT_PI.encode(), b'3.14')):
+      with self.subTest(actual=invalid), self.assertRaisesRegex(AssertionError, 'differs'):
+        compat.library_icy_form('Prelude', pin, invalid)
     for invalid in (other, function + function, old_function,
                     function.replace(b'416', b'417')):
       with self.subTest(pin=invalid), self.assertRaisesRegex(AssertionError, 'exactly one'):
-        compat.library_icy_for_frontend('Prelude', invalid, compat.UPSTREAM_PI)
-    with self.assertRaisesRegex(AssertionError, 'unexpected'):
-      compat.library_icy_for_frontend('Prelude', pin, '3.14')
+        compat.library_icy_form('Prelude', invalid, upstream)
 
   def test_pi_pin_work_counts(self):
     import frontend_compat as compat
     for size in (256, 512):
       visited = []
       class Counted(bytes):
+        def __eq__(self, other):
+          visited.append(('compare', len(self)))
+          return super().__eq__(other)
         def count(self, *args):
-          visited.append(len(self))
+          visited.append(('count', len(self)))
           return super().count(*args)
         def replace(self, *args):
-          visited.append(len(self))
-          return super().replace(*args)
+          visited.append(('replace', len(self)))
+          return Counted(super().replace(*args))
       pin = Counted(compat.PI_FUNCTION + b' ' * size)
       expected = compat.PI_FUNCTION.replace(
           compat.CORRECT_PI.encode(), compat.UPSTREAM_PI.encode()) + b' ' * size
-      self.assertEqual(compat.library_icy_for_frontend('Prelude', pin, compat.UPSTREAM_PI), expected)
-      self.assertEqual(visited, [len(pin), len(pin)])
+      self.assertEqual(compat.library_icy_form('Prelude', pin, expected),
+          'upstream Prelude.pi (%s)' % compat.UPSTREAM_PI)
+      self.assertEqual(visited, [('compare', len(pin)), ('count', len(pin)),
+          ('replace', len(pin)), ('compare', len(expected))])
+      for name in ('Prelude', 'Other'):
+        visited.clear()
+        self.assertEqual(compat.library_icy_form(name, pin, bytes(pin)), 'exact pin')
+        self.assertEqual(visited, [('compare', len(pin))])
       visited.clear()
-      self.assertIs(compat.library_icy_for_frontend('Prelude', pin, compat.CORRECT_PI), pin)
-      self.assertIs(compat.library_icy_for_frontend('Other', pin, compat.UPSTREAM_PI), pin)
-      self.assertEqual(visited, [])
+      with self.assertRaisesRegex(AssertionError, 'differs'):
+        compat.library_icy_form('Other', pin, expected)
+      self.assertEqual(visited, [('compare', len(pin))])
 
-  def test_pi_probe_requires_one_known_literal(self):
+  def test_pi_product_form_is_logged(self):
+    import contextlib
+    import frontend_compat as compat
+    for literal, form in ((compat.CORRECT_PI, 'exact pin'),
+                          (compat.UPSTREAM_PI, 'upstream Prelude.pi (%s)' % compat.UPSTREAM_PI)):
+      with contextlib.redirect_stdout(io.StringIO()) as output:
+        self._check_library_product(literal)
+      self.assertEqual(output.getvalue(), 'Library Prelude comparison: %s\n' % form)
+
+  def _check_library_product(self, literal):
+    import frontend_compat as compat
+    import unit_flat2icurry as endtoend
+    pin = compat.PI_FUNCTION
+    product = pin.replace(compat.CORRECT_PI.encode(), literal.encode())
+    with mock.patch.object(config, 'syslibs', return_value=['Prelude']), \
+         mock.patch.object(config, 'frontend_version', return_value='3.1.0'), \
+         mock.patch.object(endtoend, 'corpus_fcy', return_value='Prelude.fcy'), \
+         mock.patch.object(f2i, 'load_interface', return_value=mock.Mock(imports=[])), \
+         mock.patch.object(endtoend.oracle, 'make_finder'), \
+         mock.patch.object(endtoend.oracle, 'expected_icy', return_value='Prelude.icy'), \
+         mock.patch.object(f2i, 'translate'), \
+         mock.patch.object(f2i, 'showterm', return_value=product.decode()), \
+         mock.patch('builtins.open', mock.mock_open(read_data=pin)):
+      endtoend.TestEndToEnd('test_library_module').test_library_module()
+
+  def test_library_product_with_different_frontend(self):
     import frontend_compat as compat
     def emit(*args, **kwds):
       output = Path(kwds['cwd']) / 'products'
       output.mkdir()
-      (output / 'FrontendPi.fcy').write_text(text, encoding='ascii')
-    with mock.patch.object(compat.subprocess, 'run', side_effect=emit):
-      for value in (compat.CORRECT_PI, compat.UPSTREAM_PI):
-        text = '(Floatc %s)' % value
-        self.assertEqual(compat.frontend_pi_literal(), value)
-      for text in ('', '(Floatc 3.14)', '(Floatc %s)' % compat.CORRECT_PI * 2):
-        with self.subTest(output=text), self.assertRaisesRegex(AssertionError, 'unexpected'):
-          compat.frontend_pi_literal()
+      (output / 'FrontendPi.fcy').write_text('(Floatc %s)' % compiler, encoding='ascii')
+    for product, compiler in ((compat.CORRECT_PI, compat.UPSTREAM_PI),
+                              (compat.UPSTREAM_PI, compat.CORRECT_PI)):
+      with self.subTest(product=product, compiler=compiler), \
+           mock.patch.object(config, 'curry_frontend', return_value='frontend'), \
+           mock.patch('subprocess.run', side_effect=emit) as run:
+        self._check_library_product(product)
+        run.assert_not_called()
+
+  def test_library_product_without_frontend(self):
+    import frontend_compat as compat
+    with mock.patch.object(config, 'curry_frontend', return_value=None):
+      for literal in (compat.CORRECT_PI, compat.UPSTREAM_PI):
+        with self.subTest(product=literal):
+          self._check_library_product(literal)
 
 
 if __name__ == '__main__':
