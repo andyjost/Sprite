@@ -987,7 +987,7 @@
         "measured_on_cores": 1,
         "measured_on_mem_gb": 6,
         "peak_rss_mb": 256,
-        "tests": 7
+        "tests": 16
       }
     },
     "unit_flat2icurry.py": {

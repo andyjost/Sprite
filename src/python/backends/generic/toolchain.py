@@ -1,7 +1,7 @@
 from ...toolchain import _filenames, _findcurry, _loadcurry, _system, _productlock
 from ... import cache, exceptions, icurry as icurry_types
 from ...objects import CurryPackage
-from ...utility import binding, filesys, curryname
+from ...utility import binding, filesys
 from ...utility.locking import native_metadata
 from ...objects.handle import getHandle
 import copy, types
@@ -84,12 +84,11 @@ class ICurry2TargetSource(object):
     # Capture the view under the same hold as validation, raw materialization,
     # rendering and retirement. This also rejects an enclosing stale view.
     with self.interp._private_modules(icurry):
-      native = rt.Module.getall(self.interp._its)
       for name, module in self.interp.modules.items():
         if isinstance(module, CurryPackage):
           continue
         if (getattr(module, '.session', None) is not session
-            or getHandle(module).backend_handle is not native.get(name)):
+            or getHandle(module).backend_handle is not rt.Module.find(self.interp._its, name)):
           raise exceptions.StaleError(
               'module %r does not belong to the current native session; import again' % name)
       for name, raw in inputs.items():
@@ -103,7 +102,7 @@ class ICurry2TargetSource(object):
       with _ImportTransaction(self.interp) as temporary:
         # Give the temporary child private parent bindings. Undoing stores
         # in shared parents cannot revoke references taken by other threads.
-        for prefix in list(curryname.prefixes(icurry.fullname))[:-1]:
+        for prefix in self.interp._namespace_prefixes(icurry.fullname, parents=True):
           package = self.interp.modules.get(prefix)
           if package is not None:
             private = types.ModuleType.__new__(type(package), package.__name__)
@@ -122,7 +121,7 @@ class ICurry2TargetSource(object):
           temporary.owner = rt.Module.find_or_create(
               self.interp._its, icurry.fullname, runtime_tables=True)
         except BaseException:
-          temporary.owner = rt.Module.getall(self.interp._its).get(icurry.fullname)
+          temporary.owner = rt.Module.find(self.interp._its, icurry.fullname)
           raise
         return self._generate(file_in, currypath, icurry, **ignored)
 

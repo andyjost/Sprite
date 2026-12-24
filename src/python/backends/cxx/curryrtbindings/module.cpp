@@ -718,6 +718,8 @@ namespace curryrt { namespace python
           return module;
         }, py::arg("state"), py::arg("name"), py::arg("compiled") = false,
         py::arg("runtime_tables") = false, curryrt::python::heap_access{})
+      .def_static("find", [](InterpreterState & state, std::string const & name)
+        { return Module::find(state.modules, name); }, py::arg("state"), py::arg("name"), curryrt::python::heap_access{})
       .def_static("getall", [](InterpreterState * state)
         { return Module::getall(state ? state->modules : process_registry()); }, py::arg("state") = nullptr, curryrt::python::heap_access{})
       ;

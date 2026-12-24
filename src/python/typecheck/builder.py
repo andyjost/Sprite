@@ -408,13 +408,46 @@ def symbol_map(interp):
       for name, module in modules.items())
   cache = getattr(interp, '_info_symbols', None)
   if cache is None or cache[0] != names:
-    table = {}
-    for module in list(modules.values()):
-      for mod in getHandle(module).itermodules():
-        symbols = getattr(mod, '.symbols', None)
-        if symbols:
-          for symbol in symbols.values():
-            table[id(symbol.info)] = symbol
+    # Capture each package edge and symbol once. Registry roots can overlap
+    # (a package and its descendants are all registered), so recursive walks
+    # both overflow deep namespaces and expand the same subtree repeatedly.
+    table, children, symbols = {}, {}, {}
+    seen = set()
+    pending = list(reversed(modules.values()))
+    while pending:
+      module = pending.pop()
+      identity = id(module)
+      if identity in seen:
+        continue
+      seen.add(identity)
+      handle = getHandle(module)
+      if handle.is_package:
+        children[identity] = tuple(handle.itervalues())
+        pending.extend(reversed(children[identity]))
+      else:
+        entries = getattr(module, '.symbols', None)
+        symbols[identity] = tuple((id(symbol.info), symbol)
+            for symbol in entries.values()) if entries else ()
+        for key, symbol in symbols[identity]:
+          table.setdefault(key, symbol)
+    # Preserve both parts of dict assignment order: first occurrence chooses
+    # key order, last occurrence chooses the symbol for an aliased info table.
+    # Reverse DFS finds those last occurrences without re-expanding subtrees.
+    seen.clear()
+    assigned = set()
+    pending = list(modules.values())
+    while pending:
+      identity = id(pending.pop())
+      if identity in seen:
+        continue
+      seen.add(identity)
+      if identity in children:
+        pending.extend(children[identity])
+      else:
+        for key, symbol in reversed(symbols[identity]):
+          if key not in assigned:
+            assigned.add(key)
+            table[key] = symbol
     # A private Python marker retains unknown's type and Python display,
     # including when held unevaluated in a returned partial application.
     # This is metadata only: the node keeps its private descriptor, which

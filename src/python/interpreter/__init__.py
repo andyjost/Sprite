@@ -240,12 +240,43 @@ class Interpreter(object):
       except RuntimeError: # This token was already reset.
         pass
 
+  def _namespace_prefixes(self, name, parents=False, missing=False):
+    """Reuse loaded namespace keys; optionally derive missing package names.
+
+    Publication installs parents before children. Follow those child bindings,
+    checking each against this context's registry (parents may be shared with
+    a different view). Raw compiler descriptors have no Python child bindings;
+    only those boundaries need a derived lookup key.
+    """
+    from ..objects import CurryModule
+    registry = self.modules
+    parts = name.split('.')
+    key = parts[0]
+    current = registry.get(key)
+    offset = len(key)
+    for index, part in enumerate(parts):
+      if index:
+        offset += len(part) + 1
+        child = (vars(current).get(part) if isinstance(current, CurryModule)
+                 else current.get(part) if isinstance(current, icurry.IPackage)
+                 else None)
+        key = (child.__name__ if isinstance(child, CurryModule)
+               else child.fullname if isinstance(child, (icurry.IModule, icurry.IPackage))
+               else name[:offset])
+        current = registry.get(key)
+      if current is None and not missing:
+        break
+      if not parents or index < len(parts) - 1:
+        yield key
+
   def _module_scope(self, module):
     '''Snapshot the loaded dependency closure and its namespace parents.'''
     with self._state_lock:
       registry = self.modules
       result, seen = {}, set()
-      pending = list(module.imports)
+      # Bootstrap can emit an already loaded generation instead of the new
+      # descriptor. Capture both closures with the same visited set.
+      pending = [module.fullname, *module.imports]
       while pending:
         name = pending.pop()
         if name in seen:
@@ -260,8 +291,8 @@ class Interpreter(object):
       # Include the old binding, if any, and parents for provisional stores.
       # A parent can itself be a module; its unrelated imports are not inputs.
       for name in (module.fullname, *result):
-        for prefix in curryname.prefixes(name):
-          if prefix not in result and prefix in registry:
+        for prefix in self._namespace_prefixes(name):
+          if prefix not in result:
             result[prefix] = registry[prefix]
       return result
 
@@ -311,9 +342,11 @@ class Interpreter(object):
     return getHandle(moduleobj).gettype(name)
 
   def _qualified_name(self, name):
-    for prefix in reversed(list(curryname.prefixes(name))[:-1]):
-      if prefix in self.modules:
-        return self.modules[prefix], name[len(prefix) + 1:]
+    prefix = None
+    for prefix in self._namespace_prefixes(name, parents=True):
+      pass
+    if prefix is not None:
+      return self.modules[prefix], name[len(prefix) + 1:]
     modulename, _, local = name.partition('.')
     return self._module(modulename), local
 

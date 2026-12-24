@@ -76,13 +76,12 @@ def _bind(interp, path, header, attachment=None):
   # compilation wait or JIT work is allowed between this check and the bind.
   if header.session is not interp._session:
     raise exceptions.StaleError('the interpreter was reset during an import; import again')
-  native = curryrt.Module.getall(interp._its)
   for name, raw in header.inputs.items():
     module = interp.modules.get(name)
     if module is None or getHandle(module).icurry is not raw:
       raise _AttachmentChanged('module %r changed before image attachment' % name)
     if (getattr(module, '.session', None) is not interp._session
-        or getHandle(module).backend_handle is not native.get(name)):
+        or getHandle(module).backend_handle is not curryrt.Module.find(interp._its, name)):
       raise exceptions.StaleError(
           'module %r does not belong to the current native session; import again' % name)
   owner = bom = None
@@ -101,7 +100,7 @@ def _bind(interp, path, header, attachment=None):
       # Also cover an interrupt at the return of find_or_create. This gate
       # excludes a competing attachment of the same name.
       if owner is None:
-        owner = curryrt.Module.getall(interp._its).get(header['name'])
+        owner = curryrt.Module.find(interp._its, header['name'])
       if owner is not None:
         discard(interp, owner, bom)
     raise
@@ -296,7 +295,6 @@ def _from_bom(bom, source):
 
 def _summaries(interp, module, currypath=None, retry=False):
   '''Prepare read-only import summaries before taking a product lock.'''
-  from ...utility import curryname
   _import_images(interp, module.imports, currypath)
   summaries = []
   pending = list(module.imports)
@@ -319,7 +317,7 @@ def _summaries(interp, module, currypath=None, retry=False):
     if raw.filename:
       summaries.append((dep, raw))
       pending.extend(raw.imports)
-  for prefix in list(curryname.prefixes(module.fullname))[:-1]:
+  for prefix in interp._namespace_prefixes(module.fullname, parents=True, missing=True):
     if prefix not in interp.modules:
       package = icurry.IPackage(prefix)
       package.filename = os.path.dirname(module.filename or '')

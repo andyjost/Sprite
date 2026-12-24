@@ -630,15 +630,19 @@ def _standard_stream(index, operation, text, value):
     ids = []
     streams = ((process.stdin, process.stdout, process.stderr) if operation == 'exec'
                else (_CommandStream(process.stdout, process.stdin, owner),))
-    process._command_tokens = tuple(range(_next_command_stream,
-                                         _next_command_stream + len(streams)))
-    for stream in streams:
-      stream._command_creator_pid = owner
-      token = _next_command_stream
-      _next_command_stream += 1
-      _command_streams[token] = stream
-      _command_owners[token] = process
-      ids.append(str(token))
+    # Allocate and publish together: another launch must not claim a token
+    # between choosing it and advancing the allocator. Record actual handles.
+    with _command_lock:
+      tokens = []
+      for stream in streams:
+        stream._command_creator_pid = owner
+        token = _next_command_stream
+        _next_command_stream += 1
+        _command_streams[token] = stream
+        _command_owners[token] = process
+        tokens.append(token)
+        ids.append(str(token))
+      process._command_tokens = tuple(tokens)
     return ' '.join(ids)
   process = _command_owners.get(index)
   if operation in ('release', 'prim_hClose') and index >= 3:
