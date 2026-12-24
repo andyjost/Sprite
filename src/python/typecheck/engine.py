@@ -967,7 +967,6 @@ class Problem:
       if not live:
         return
       naming = Naming()
-      zonk(self.root.type, naming, self.arity)
       on_vars, others = [], []
       first_specs = {}
       for pred in live:

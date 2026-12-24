@@ -33,7 +33,6 @@ from ..common import T_CTOR
 from ..toolchain.flat2icurry import flatcurry as fc
 from ..toolchain.flat2icurry.terms import constructor as _term
 from ..utility import readcurry as rc
-from ..utility.trampoline import trampoline
 import logging, os, re, weakref, threading
 from ..utility.locking import synchronized
 
@@ -318,8 +317,12 @@ class _Names:
 def _collect_typevars(typeexpr, names):
   '''Names the variables of a type in the order of their first occurrence.'''
   stack = [typeexpr]
+  seen = set()
   while stack:
     te = stack.pop()
+    if id(te) in seen:
+      continue
+    seen.add(id(te))
     if isinstance(te, fc.TVar):
       names(te.index)
     elif isinstance(te, fc.FuncType):
@@ -329,9 +332,6 @@ def _collect_typevars(typeexpr, names):
       stack.extend(reversed(te.args))
     elif isinstance(te, fc.ForallType):
       stack.append(te.typeexpr)
-
-def _paren(text, yes):
-  return '(%s)' % text if yes else text
 
 def _is_tuple_name(name):
   return len(name) > 2 and name[0] == '(' and name[-1] == ')' \
@@ -347,53 +347,58 @@ def _qualify(qname, module):
 # Precedence levels of the printer: 0 allows an arrow, 1 is the domain of an
 # arrow or the head of an application, 2 is the argument of an application.
 def _show(te, names, prec, module):
-  return trampoline(_show_walk(te, names, prec, module))
+  return ''.join(_show_walk(te, names, prec, module))
 
 def _show_walk(te, names, prec, module):
-  if isinstance(te, fc.TVar):
-    return names(te.index)
-  if isinstance(te, fc.FuncType):
-    text = '%s -> %s' % (
-        (yield _show_walk(te.domain, names, 1, module)),
-        (yield _show_walk(te.range, names, 0, module))
-      )
-    return _paren(text, prec > 0)
-  if isinstance(te, fc.ForallType):
-    text = 'forall %s. %s' % (
-        ' '.join(names(i) for i, _ in te.typevars)
-      , (yield _show_walk(te.typeexpr, names, 0, module))
-      )
-    return _paren(text, prec > 0)
-  if isinstance(te, fc.TCons):
-    modulename, name = te.name
-    args = te.args
-    if modulename == PRELUDE:
-      if name == '[]' and len(args) == 1:
-        return '[%s]' % (yield _show_walk(args[0], names, 0, module))
-      if name == '()' and not args:
-        return '()'
-      if _is_tuple_name(name) and len(args) == len(name) - 1:
-        parts = []
+  '''Emit tokens in spelling order; never copy an already rendered subtree.'''
+  stack = [(te, prec)]
+  while stack:
+    item = stack.pop()
+    if isinstance(item, str):
+      yield item
+      continue
+    te, prec = item
+    if isinstance(te, fc.TVar):
+      yield names(te.index)
+      continue
+    parens = False
+    if isinstance(te, fc.FuncType):
+      parts = [(te.domain, 1), ' -> ', (te.range, 0)]
+      parens = prec > 0
+    elif isinstance(te, fc.ForallType):
+      parts = ['forall ', ' '.join(names(i) for i, _ in te.typevars),
+               '. ', (te.typeexpr, 0)]
+      parens = prec > 0
+    elif isinstance(te, fc.TCons):
+      modulename, name = te.name
+      args = te.args
+      if modulename == PRELUDE and name == '[]' and len(args) == 1:
+        parts = ['[', (args[0], 0), ']']
+      elif modulename == PRELUDE and _is_tuple_name(name) \
+          and len(args) == len(name) - 1:
+        parts = ['(']
+        for i, arg in enumerate(args):
+          if i:
+            parts.append(', ')
+          parts.append((arg, 0))
+        parts.append(')')
+      elif modulename == PRELUDE and name == '(->)' and len(args) == 2:
+        parts = [(args[0], 1), ' -> ', (args[1], 0)]
+        parens = prec > 0
+      elif modulename == PRELUDE and name == 'Apply' and len(args) == 2:
+        parts = [(args[0], 1), ' ', (args[1], 2)]
+        parens = prec > 1
+      else:
+        parts = [_qualify(te.name, module)]
         for arg in args:
-          parts.append((yield _show_walk(arg, names, 0, module)))
-        return '(%s)' % ', '.join(parts)
-      if name == '(->)' and len(args) == 2:
-        return (yield _show_walk(fc.FuncType(*args), names, prec, module))
-      if name == 'Apply' and len(args) == 2:
-        text = '%s %s' % (
-            (yield _show_walk(args[0], names, 1, module)),
-            (yield _show_walk(args[1], names, 2, module))
-          )
-        return _paren(text, prec > 1)
-    head = _qualify(te.name, module)
-    if not args:
-      return head
-    parts = [head]
-    for arg in args:
-      parts.append((yield _show_walk(arg, names, 2, module)))
-    text = ' '.join(parts)
-    return _paren(text, prec > 1)
-  raise TypeError('not a type expression: %r' % (te,))
+          parts.extend((' ', (arg, 2)))
+        parens = bool(args) and prec > 1
+    else:
+      raise TypeError('not a type expression: %r' % (te,))
+    if parens:
+      yield '('
+      stack.append(')')
+    stack.extend(reversed(parts))
 
 def show_type(typeexpr, names=None, module=None):
   '''

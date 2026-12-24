@@ -199,6 +199,180 @@ class TestFixType(cytest.TestCase):
       print('predicate-local rollback:', n, removed)
     self.assertEqual(counts[1], 2 * counts[0])
 
+  # Second review: compound grouping, output-sensitive printing and collection.
+  def test_compound_predicates_linear_work(self):
+    env = instances.InstanceEnv(cytest.raw.interp())
+    counts = []
+    for n in (128, 256):
+      preds = [instances.Pred('Prelude.Num', terms.tcons(
+          'Apply', terms.Var(), terms.tcons('Int'))) for _ in range(n)]
+      visits = 0
+      def identity(node):
+        nonlocal visits
+        visits += 1
+        return id(node)
+      with mock.patch.object(instances, 'id', identity, create=True):
+        with cProfile.Profile() as profile:
+          result = env.simplify(preds)
+      stats = pstats.Stats(profile).stats
+      work = visits + calls(stats, '__ne__', 'simplify')
+      print('compound grouping:', n, work, len(result))
+      self.assertEqual(result, preds)
+      self.assertGreaterEqual(work, n)
+      self.assertLessEqual(work, 100 * n)
+      counts.append(work)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_structural_identity_memo_and_binding_changes(self):
+    counts = []
+    for n in (128, 256):
+      lhs, rhs = fc.TVar(0), fc.TVar(0)
+      for _ in range(n):
+        lhs = terms.tcons('(,)', lhs, lhs)
+        rhs = terms.tcons('(,)', rhs, rhs)
+      visits = 0
+      def identity(node):
+        nonlocal visits
+        visits += 1
+        return id(node)
+      with mock.patch.object(instances, 'id', identity, create=True):
+        keys = instances._structural_ids([lhs, rhs, fc.TVar(1)])
+      self.assertEqual(keys[0], keys[1])
+      self.assertNotEqual(keys[0], keys[2])
+      self.assertLessEqual(visits, 50 * n)
+      counts.append(visits)
+      print('structural graph visits:', n, visits)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+    env = instances.InstanceEnv(cytest.raw.interp())
+    a, b = terms.Var(), terms.Var()
+    preds = [instances.Pred('Prelude.Show', terms.tcons('[]', v)) for v in (a, b)]
+    self.assertEqual(env.simplify(preds), preds)
+    b.binding = a
+    self.assertEqual(env.simplify(preds), preds[:1])
+    # Kinds, binder order, and list versus tuple fields are structural too.
+    ty = terms.tcons('Int')
+    keys = instances._structural_ids([
+        fc.ForallType([(0, fc.KStar)], ty),
+        fc.ForallType([(0, fc.KStar)], terms.tcons('Int')),
+        fc.ForallType([(0, fc.KArrow(fc.KStar, fc.KStar))], ty),
+        fc.ForallType(((0, fc.KStar),), ty)])
+    self.assertEqual(keys[0], keys[1])
+    self.assertEqual(len(set(keys)), 3)
+
+  def test_deep_printing_linear_characters(self):
+    import sys
+    for public in (False, True):
+      counts = []
+      for n in (256, 512):
+        value = [] if public else fc.TVar(0)
+        for _ in range(n):
+          value = [value] if public else terms.tcons('[]', value)
+        chars = 0
+        def record(frame, event, arg):
+          nonlocal chars
+          if event == 'return' and frame.f_code.co_name == '_show_walk' \
+              and isinstance(arg, str):
+            chars += len(arg)
+        previous = sys.getprofile()
+        sys.setprofile(record)
+        try:
+          result = curry.term(value) if public else sigtable.show_type(value)
+        finally:
+          sys.setprofile(previous)
+        text = curry.typeof(result) if public else result
+        depth = n + 1 if public else n
+        self.assertEqual(text, '[' * depth + 'a' + ']' * depth)
+        self.assertGreaterEqual(chars, len(text))
+        self.assertLessEqual(chars, 4 * len(text))
+        counts.append(chars)
+        print('printed characters:', public, n, chars, len(text))
+      self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_printing_preserves_precedence_and_name_order(self):
+    a, b, c = (fc.TVar(i) for i in range(3))
+    arrow = fc.FuncType(a, b)
+    apply = terms.tcons('Apply', a, terms.tcons('Maybe', b))
+    cases = [
+        (fc.FuncType(arrow, c), '(a -> b) -> c'),
+        (terms.tcons('(->)', a, arrow), 'a -> a -> b'),
+        (terms.tcons('Apply', apply, arrow), 'a (Maybe b) (a -> b)'),
+        (terms.tcons('[]', arrow), '[a -> b]'),
+        (terms.tcons('(,)', apply, arrow), '(a (Maybe b), a -> b)'),
+        (terms.tcons('Maybe', fc.ForallType([(2, fc.KStar)], a)),
+         'Maybe (forall a. b)'),
+        (fc.TCons(('M', 'T'), [terms.tcons('()')]), 'M.T ()'),
+        (terms.tcons('[]'), '[]'),
+        (terms.tcons('(,)'), '(,)'),
+        (terms.tcons('Apply', a), 'Apply a')]
+    for ty, expected in cases:
+      self.assertEqual(sigtable.show_type(ty), expected)
+    with self.assertRaisesRegex(TypeError, 'not a type expression: 42'):
+      sigtable.show_type(42)
+    self.assertEqual(sigtable.show_type(fc.TCons(('M', 'T'), [a]), module='M'), 'T a')
+
+  def test_collect_shared_type_graph_once(self):
+    counts = []
+    for n in (8, 16):
+      ty = fc.TVar(0)
+      for _ in range(n):
+        ty = terms.tcons('(,)', ty, ty)
+      visits = 0
+      def identity(node):
+        nonlocal visits
+        visits += 1
+        return id(node)
+      names = mock.Mock(wraps=sigtable._Names())
+      with mock.patch.object(sigtable, 'id', identity, create=True):
+        sigtable._collect_typevars(ty, names)
+      work = visits + names.call_count
+      self.assertEqual(names.call_count, 1)
+      self.assertGreaterEqual(work, n)
+      self.assertLessEqual(work, 5 * n)
+      counts.append(work)
+      print('collection graph work:', n, work)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_defaulting_walks_root_once(self):
+    curry.term(1)
+    for n in (128, 256):
+      problem = engine.Problem(cytest.raw.interp(), engine.spec_of(balanced(range(n))))
+      roots = []
+      original = engine.zonk
+      def record(term, *args, **kwds):
+        if term is problem.root.type:
+          roots.append(term)
+        return original(term, *args, **kwds)
+      with mock.patch.object(engine, 'zonk', record):
+        problem._apply_table()
+      self.assertEqual(len(roots), 1)
+      print('defaulting root walks:', n, len(roots))
+
+  def test_serializer_names_linear_work(self):
+    from curry.typecheck import serialize
+    counts = []
+    for n in (128, 256):
+      visits = 0
+      class CountedSet(set):
+        def __contains__(self, item):
+          nonlocal visits
+          visits += 1
+          return super().__contains__(item)
+      names = serialize._Names(())
+      names.used = CountedSet(names.used)
+      self.assertEqual([names.fresh('x') for _ in range(n)],
+                       ['x%d' % i for i in range(1, n + 1)])
+      counts.append(visits)
+      print('serializer candidates:', n, visits)
+    self.assertEqual(counts, [128, 256])
+    names = serialize._Names({'x1', 'x3', 'x11'})
+    self.assertEqual(names.fresh('x'), 'x2')
+    self.assertEqual(names.fresh('x'), 'x4')
+    self.assertEqual(names.keep('x5'), 'x5')
+    self.assertEqual(names.fresh('x'), 'x6')
+    self.assertEqual(names.fresh('x1'), 'x12')
+    self.assertIsNone(names.keep('x2'))
+    self.assertEqual(serialize._Names(()).fresh('x'), 'x1')
+
 
 if __name__ == '__main__':
   unittest.main()
