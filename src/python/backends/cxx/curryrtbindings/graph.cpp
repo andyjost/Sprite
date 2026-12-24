@@ -865,6 +865,10 @@ namespace curryrt { namespace python
         result["path_items"] = work.path_items;
         result["guard_items"] = work.guard_items;
         result["frame_items"] = work.frame_items;
+        result["class_items"] = work.class_items;
+        result["integer_hashes"] = work.integer_hashes;
+        result["name_lookups"] = work.name_lookups;
+        result["constructor_lookups"] = work.constructor_lookups;
         result["path_peak"] = work.path_peak;
         result["frames_peak"] = work.frames_peak;
         result["seen_peak"] = work.seen_peak;

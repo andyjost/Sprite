@@ -4,6 +4,8 @@
 #include <cstring>
 #include "curryrt/fwd.hpp"
 #include <type_traits>
+#include <iterator>
+#include <algorithm>
 
 namespace curryrt
 {
@@ -176,5 +178,112 @@ namespace curryrt
   // and set guard crossed; the inline room covers the nesting of ordinary
   // patterns.  Guards appear inside set functions only.
   using RealPath  = SmallVec<index_type, 8>;
-  using GuardList = SmallVec<Set *, 2>;
+  // A small circular buffer: inspection adds/removes guards at both ends.
+  // Keep the two inline slots and the size of the old GuardList. A heap
+  // buffer stores its starting index in the other word of the inline union.
+  struct GuardList
+  {
+    static constexpr unsigned inline_capacity = 2;
+    GuardList() noexcept : size_(0), capacity_(2), buf_{} {}
+    GuardList(GuardList const & other) : GuardList()
+      { append(other.begin(), other.end()); }
+    GuardList(GuardList && other) noexcept : GuardList() { swap(other); }
+    ~GuardList() { if(!is_inline()) smallvec_free(heap_.data); }
+    GuardList & operator=(GuardList other) noexcept { swap(other); return *this; }
+    void swap(GuardList & other) noexcept
+    {
+      std::swap(size_, other.size_);
+      std::swap(capacity_, other.capacity_);
+      unsigned char tmp[sizeof(buf_)];
+      std::memcpy(tmp, buf_, sizeof(buf_));
+      std::memcpy(buf_, other.buf_, sizeof(buf_));
+      std::memcpy(other.buf_, tmp, sizeof(buf_));
+    }
+    bool empty() const noexcept { return !size_; }
+    size_t size() const noexcept { return size_; }
+    size_t capacity() const noexcept { return capacity_; }
+    bool is_inline() const noexcept { return capacity_ == 2; }
+    Set * & operator[](size_t i) noexcept
+      { return is_inline() ? buf_[i] : heap_.data[(heap_.start + i) % capacity_]; }
+    Set * const & operator[](size_t i) const noexcept
+      { return is_inline() ? buf_[i] : heap_.data[(heap_.start + i) % capacity_]; }
+    Set * & back() noexcept { return (*this)[size_ - 1]; }
+    Set * const & back() const noexcept { return (*this)[size_ - 1]; }
+    // Return the number of slots written, including relocation, for the
+    // inspection work counter. Ordinary callers discard this result.
+    size_t push_back(Set * value)
+    {
+      size_t work = size_ == capacity_ ? grow() : 0;
+      (*this)[size_++] = value;
+      return work + 1;
+    }
+    size_t push_front(Set * value)
+    {
+      size_t work = size_ == capacity_ ? grow() : 0;
+      if(is_inline())
+      {
+        if(size_) { buf_[1] = buf_[0]; ++work; }
+      }
+      else heap_.start = (heap_.start + capacity_ - 1) % capacity_;
+      ++size_;
+      (*this)[0] = value;
+      return work + 1;
+    }
+    void pop_back() noexcept { --size_; }
+    void pop_front() noexcept
+    {
+      if(is_inline()) { if(size_ == 2) buf_[0] = buf_[1]; }
+      else heap_.start = (heap_.start + 1) % capacity_;
+      --size_;
+    }
+    void clear() noexcept { size_ = 0; }
+    void resize(size_t n)
+    {
+      while(size_ < n) push_back(nullptr);
+      size_ = uint32_t(n);
+    }
+    struct const_iterator
+    {
+      using iterator_category = std::bidirectional_iterator_tag;
+      using value_type = Set *;
+      using difference_type = std::ptrdiff_t;
+      using pointer = Set * const *;
+      using reference = Set * const &;
+      GuardList const * owner;
+      size_t pos;
+      reference operator*() const { return (*owner)[pos]; }
+      const_iterator & operator++() { ++pos; return *this; }
+      const_iterator & operator--() { --pos; return *this; }
+      const_iterator operator++(int) { auto old = *this; ++*this; return old; }
+      const_iterator operator--(int) { auto old = *this; --*this; return old; }
+      bool operator==(const_iterator b) const { return owner == b.owner && pos == b.pos; }
+      bool operator!=(const_iterator b) const { return !(*this == b); }
+    };
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, size_}; }
+    auto rbegin() const { return std::reverse_iterator<const_iterator>(end()); }
+    auto rend() const { return std::reverse_iterator<const_iterator>(begin()); }
+    template<class It> void append(It first, It last)
+      { for(; first != last; ++first) push_back(*first); }
+    friend bool operator==(GuardList const & a, GuardList const & b)
+      { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin()); }
+    friend bool operator!=(GuardList const & a, GuardList const & b) { return !(a == b); }
+  private:
+    size_t grow()
+    {
+      size_t capacity = 2 * size_t(capacity_);
+      auto data = static_cast<Set **>(smallvec_alloc(capacity * sizeof(Set *)));
+      for(size_t i = 0; i < size_; ++i) data[i] = (*this)[i];
+      if(!is_inline()) smallvec_free(heap_.data);
+      heap_ = {data, 0};
+      capacity_ = uint32_t(capacity);
+      return size_;
+    }
+    uint32_t size_, capacity_;
+    union
+    {
+      Set * buf_[2];
+      struct { Set ** data; size_t start; } heap_;
+    };
+  };
 }

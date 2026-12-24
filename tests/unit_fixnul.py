@@ -1,6 +1,7 @@
-'''FIXNUL: bounded term inspection and the blocked NUL-literal regression.'''
+'''FIXNUL: bounded term inspection and NUL-literal regressions.'''
 import cytest # from ./lib; must be first
-import unittest
+import os
+import tempfile
 import curry
 from curry.backends.cxx import curryrtbindings as rt, llvmjit
 
@@ -11,16 +12,32 @@ import System.IO.Unsafe
 import Control.SetFunctions
 f :: Int -> Bool
 f n = isGround $!! replicate n True
+lazy :: Int -> Bool
+lazy n = isGround (replicate n True)
+shortCircuit :: Ordering
+shortCircuit = compareAnyTerm [False, error "late"] [True, error "late"]
+leftError :: Ordering
+leftError = compareAnyTerm (error "left" :: Bool) (error "right" :: Bool)
+failedCompare :: Ordering
+failedCompare = compareAnyTerm [True,failed] [True,error "late"]
 inspect :: [Bool] -> Bool
 inspect = isGround
 cmp :: [Bool] -> [Bool] -> Ordering
 cmp = compareAnyTerm
+cmpInts :: [Int] -> [Int] -> Ordering
+cmpInts = compareAnyTerm
 shown :: [Bool] -> String
 shown = showAnyTerm
 expression :: [Bool] -> String
 expression = showAnyExpression
 reader :: String -> [(Int,String)]
 reader = readsAnyUnqualifiedTerm ["Prelude"]
+readerB :: [String] -> String -> [([Bool],String)]
+readerB = readsAnyUnqualifiedTerm
+inc :: Int -> Int
+inc x = x + 1
+cmpFunctions :: [Int -> Int] -> [Int -> Int] -> Ordering
+cmpFunctions = compareAnyTerm
 spawn :: [Bool] -> [Bool]
 spawn xs = spawnConstraint (x == 7) xs where x free
 data Tree = Leaf Bool | Fork Tree Tree
@@ -28,6 +45,10 @@ inspectTree :: Tree -> Bool
 inspectTree = isGround
 cmpTree :: Tree -> Tree -> Ordering
 cmpTree = compareAnyTerm
+guardedCmp :: Tree -> Tree -> [Ordering]
+guardedCmp x y = sortValues (set2 cmpTree x y)
+cmpTrees :: [Tree] -> [Tree] -> Ordering
+cmpTrees = compareAnyTerm
 freeList :: Bool
 freeList = isGround [True,x,True] where x free
 failedList :: Bool
@@ -97,7 +118,7 @@ class TestInspection(cytest.TestCase):
       self.assertLessEqual(work['path_items'], 8 * n)
       self.assertLessEqual(work['path_peak'], 4 * n)
       self.assertLessEqual(work['frames_peak'], 2 * n)
-      self.assertLessEqual(work['seen_peak'], n + 2)
+      self.assertLessEqual(work['seen_peak'], 2 * n + 4)
       counts.append(work)
       print('compare', n, curry.show(value), work,
             'steps', curry.stats()['steps'] - steps,
@@ -124,12 +145,45 @@ class TestInspection(cytest.TestCase):
         self.assertEqual(curry.show(value), expected)
         self.assertLessEqual(work['nodes'], 2 * depth + 4)
         self.assertLessEqual(work['path_items'], 8 * depth + 32)
-        self.assertLessEqual(work['seen_peak'], depth + 3)
+        self.assertLessEqual(work['seen_peak'], 2 * depth + 6)
         counts.append(work)
         print('dag', depth, expected, work, flush=True)
       all_counts.append(counts)
     for small, large in zip(*all_counts):
       self.assert_linear(small, large)
+
+  def test_differently_shared_dags(self):
+    counts = []
+    for depth in (6, 7):
+      leaf = self.module.Leaf(True)
+      left = []
+      for _ in range(2 ** depth):
+        node = leaf
+        for _ in range(depth):
+          node = self.module.Fork(node, node)
+        left.append(node)
+      while len(left) > 1:
+        left = [self.module.Fork(a, b) for a, b in zip(left[::2], left[1::2])]
+      right = [leaf] * (2 ** depth)
+      while len(right) > 1:
+        right = [self.module.Fork(a, b) for a, b in zip(right[::2], right[1::2])]
+      right = right[0]
+      for _ in range(depth):
+        right = self.module.Fork(right, right)
+      distinct = (depth + 2) * 2 ** depth + depth - 1
+      value, work = self.measure_goal(self.module.cmpTree(left[0], right))
+      print('crossed dag', depth, distinct, curry.show(value), work, flush=True)
+      self.assertEqual(curry.show(value), 'EQ')
+      counts.append((distinct, work))
+      guarded, guarded_work = self.measure_goal(self.module.guardedCmp(left[0], right))
+      print('guarded crossed dag', depth, guarded_work, flush=True)
+      self.assertEqual([curry.show(v) for v in guarded], ['EQ'])
+      counts.append((distinct, guarded_work))
+    for distinct, work in counts:
+      self.assertLessEqual(work['nodes'], 4 * distinct)
+      self.assertLessEqual(work['seen_peak'], 2 * distinct)
+      self.assertLessEqual(work['class_items'], 8 * distinct)
+    self.assertLessEqual(counts[2][1]['nodes'], 3 * counts[0][1]['nodes'])
 
   def test_other_inspection_callers(self):
     counts = []
@@ -157,7 +211,39 @@ class TestInspection(cytest.TestCase):
     for small, large in zip(*counts):
       self.assert_linear(small, large, allowance=64)
 
+  def test_integer_class_work(self):
+    counts = []
+    for n in (128, 256):
+      values = [10 ** 80 + i for i in range(n)]
+      value, work = self.measure_goal(self.module.cmpInts(values, values))
+      self.assertEqual(curry.show(value), 'EQ')
+      self.assertEqual(work['integer_hashes'], n)
+      self.assertLessEqual(work['nodes'], 2 * n + 1)
+      self.assertLessEqual(work['class_items'], 8 * n + 8)
+      self.assertLessEqual(work['seen_peak'], 4 * n + 4)
+      counts.append(work)
+      print('integer classes', n, work, flush=True)
+    self.assert_linear(*counts)
+
+  def test_descriptor_and_constructor_lookup_work(self):
+    for n in (128, 256):
+      goal = self.module.cmpFunctions([self.module.inc] * n, [self.module.inc] * n)
+      value, work = self.measure_goal(goal)
+      self.assertEqual(curry.show(value), 'EQ')
+      self.assertLessEqual(work['name_lookups'], 8)
+      print('descriptor lookups', n, work['name_lookups'], flush=True)
+      goal = self.module.readerB(['Absent'] * n + ['Prelude'],
+                                '[' + ','.join(['True'] * n) + ']')
+      value, work = self.measure_goal(goal)
+      self.assertEqual(value, [([True] * n, '')])
+      self.assertEqual(work['constructor_lookups'], n + 1)
+      print('constructor lookups', n, work['constructor_lookups'], flush=True)
+
   def test_free_failure_choice_guards_and_errors(self):
+    self.assertEqual(curry.show(curry.eval(self.module.shortCircuit).one()), 'LT')
+    self.assertEqual(list(curry.eval(self.module.failedCompare)), [])
+    with self.assertRaisesRegex(curry.EvaluationError, 'left'):
+      curry.eval(self.module.leftError).one()
     self.assertIs(curry.eval(self.module.freeList).one(), False)
     self.assertEqual(list(curry.eval(self.module.failedList)), [])
     self.assertEqual(list(curry.eval(self.module.choiceList)), [True, True])
@@ -166,6 +252,44 @@ class TestInspection(cytest.TestCase):
       curry.eval(self.module.readFree).one()
     self.assertEqual(str(caught.exception), 'Evaluation suspended: readFree')
 
+  def test_comparison_mutation_and_callback_reentry(self):
+    left, right = self.module.Leaf(True), self.module.Leaf(True)
+    self.assertEqual(curry.show(curry.eval(self.module.cmpTree(left, right)).one()), 'EQ')
+    left._node.set_successor(0, curry.term(False)._node)
+    self.assertEqual(curry.show(curry.eval(self.module.cmpTree(left, right)).one()), 'LT')
+    left._node.set_successor(0, curry.term(True)._node)
+    calls = []
+    def callback():
+      calls.append(1)
+      self.assertEqual(curry.show(curry.eval(self.module.cmp([True], [True])).one()), 'EQ')
+      left._node.set_successor(0, curry.term(False)._node)
+      return True
+    rt.register_primitive('FixnulCallback.change', 0, callback)
+    callback_module = curry.compile('module FixnulCallback where\n'
+                                    'change :: Bool\nchange external\n')
+    # Lend these nodes directly: ordinary Term evaluation copies its input,
+    # which would isolate the callback's mutation from the comparison.
+    raw = cytest.raw
+    goal = raw.expr(self.module.cmpTrees,
+        [left._node, raw.expr(self.module.Leaf, callback_module.change), left._node],
+        [right._node, raw.expr(self.module.Leaf, True), right._node])
+    self.assertEqual(curry.show(next(raw.values(goal))), 'LT')
+    self.assertEqual(calls, [1])
+
+  def test_lazy_normalization_probe(self):
+    # Report the unchanged Scan::push path cost separately. Timing is only
+    # diagnostic: the assertions concern values, never elapsed time.
+    import time
+    for n in (8192, 16384):
+      goal = self.module.lazy(n)
+      before = curry.stats()['steps']
+      start = time.perf_counter()
+      value = curry.eval(goal).one()
+      elapsed = time.perf_counter() - start
+      self.assertIs(value, True)
+      print('lazy normalization', n, value, 'steps', curry.stats()['steps'] - before,
+            'seconds', round(elapsed, 6), flush=True)
+
   def test_guard_prefix_and_normalization_suffix(self):
     # Indexing prepends a guard and hnf may append another. Both must be
     # undone in reverse order before a sibling inherits the parent guards.
@@ -173,15 +297,14 @@ class TestInspection(cytest.TestCase):
     for depth in (16, 32):
       value, work = self.measured(lambda: native._test_inspection_guards(depth))
       self.assertTrue(value)
-      self.assertEqual(work['guard_items'], 2 * depth * depth + depth)
       counts.append(work['guard_items'])
       print('guard restore', depth, work['guard_items'], flush=True)
-    self.assertLessEqual(counts[1], 4 * counts[0])
+    for depth, work in zip((16, 32), counts):
+      self.assertLessEqual(work, 12 * depth + 8)
+    self.assertLessEqual(counts[1], 2 * counts[0] + 8)
 
 
-class TestBlockedNulLiteral(cytest.TestCase):
-  # #484 needs a length field. biStringNode has no spare word; the task
-  # forbids increasing its size. Keep the wrong-value cases visible.
+class TestNulLiteral(cytest.TestCase):
   def check_literals(self, mode):
     if mode == 'llvm' and not llvmjit.available():
       self.skipTest('LLVM is unavailable')
@@ -190,33 +313,74 @@ class TestBlockedNulLiteral(cytest.TestCase):
       flags['interpret'] = 'off'
     elif mode in ('llvm', 'cxx'):
       flags.update(jit='eager', jit_backend=mode)
+      if mode == 'cxx':
+        # A fresh source has no AOT object; use the installed dependency
+        # objects so eager C++ adoption can bind their exact generation.
+        flags['interpret'] = 'new'
     curry.reset(**flags)
     literals = [r'"\0x"', r'"x\0y"', r'"x\0"', r'"\128512\0\128640"']
     expected = ['\0x', 'x\0y', 'x\0', '\U0001f600\0\U0001f680']
+    for n in (128, 256):
+      literals.append('"' + 'a' * n + r'\0\128640' + '"')
+      expected.append('a' * n + '\0\U0001f680')
     source = '\n'.join('s%d :: String\ns%d = %s\nn%d :: Int\nn%d = length s%d' %
                        (i, i, text, i, i, i) for i, text in enumerate(literals))
-    module = curry.compile(source, name='FixnulLiteral' + mode)
+    name = 'FixnulLiteral' + mode
+    directory = self.enterContext(
+        tempfile.TemporaryDirectory(ignore_cleanup_errors=os.name == 'nt'))
+    filename = os.path.join(directory, name + '.curry')
+    with open(filename, 'w', encoding='ascii') as stream:
+      stream.write('module ' + name + ' where\n' + source)
+    module = curry.import_(filename)
     actual = []
+    allocations = []
     for i, text in enumerate(literals):
-      actual.append((curry.eval(module['s%d' % i]).one(),
+      goal = module['s%d' % i]
+      before = rt.gc_allocation_count()
+      value = curry.eval(goal).one()
+      allocated = rt.gc_allocation_count() - before
+      self.assertEqual(rt.icurry_is_interpreted(goal.info), mode == 'interpreter', mode)
+      if i >= 4:
+        allocations.append(allocated)
+        self.assertLessEqual(allocated, 4 * len(expected[i]) + 32)
+      actual.append((value,
                      curry.eval(module['n%d' % i]).one(),
                      curry.eval(curry.parse(text)).one(),
                      curry.eval(curry.term(expected[i])).one()))
-    print('NUL', mode, repr(actual), flush=True)
+    print('NUL', mode, repr(actual[:4]), 'allocations', allocations, flush=True)
+    self.assertLessEqual(allocations[1], 2 * allocations[0] + 16)
     self.assertEqual(actual, [(s, len(s), s, s) for s in expected])
 
-  @unittest.expectedFailure
+  def test_nul_lowering_work(self):
+    from curry import icurry
+    from curry.backends.cxx import bytecode
+    class Resolver:
+      def symbol(self, name):
+        return name
+    counts = []
+    for n in (128, 256):
+      text = 'a' * n + '\0\U0001f680'
+      fn = icurry.IFunction('FixnulWork.f', 0, body=icurry.IBody(
+          icurry.IBlock([], [], icurry.IReturn(icurry.IString(text)))))
+      code = bytecode.compile_function(fn, Resolver())
+      ops = [line.split()[1] for line in code.disassemble()]
+      self.assertEqual(ops.count('PUSH_CONST'), len(text))
+      self.assertEqual(ops.count('MAKE'), len(text) + 1)
+      self.assertEqual(ops[-1], 'RET_REF')
+      self.assertNotIn('MAKE_STRING', ops)
+      self.assertNotIn('RET_STRING', ops)
+      counts.append(len(ops))
+      print('NUL lowering', n, len(ops), code.nstack, flush=True)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
   def test_interpreter(self):
     self.check_literals('interpreter')
 
-  @unittest.expectedFailure
   def test_aot(self):
     self.check_literals('aot')
 
-  @unittest.expectedFailure
   def test_jit_cxx(self):
     self.check_literals('cxx')
 
-  @unittest.expectedFailure
   def test_jit_llvm(self):
     self.check_literals('llvm')

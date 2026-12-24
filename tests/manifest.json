@@ -982,10 +982,10 @@
     },
     "unit_fixnul.py": {
       "cxx": {
-        "duration_s": 77.0,
+        "duration_s": 12.0,
         "failures": 0,
-        "peak_rss_mb": 632,
-        "tests": 10
+        "peak_rss_mb": 312,
+        "tests": 16
       }
     },
     "unit_flat2icurry.py": {
