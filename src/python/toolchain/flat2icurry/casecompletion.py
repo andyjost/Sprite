@@ -64,40 +64,48 @@ def complete_exp(datadecls, e, preserve_completed=False):
   '''
   if not isinstance(datadecls, _ConstructorTypes):
     datadecls = _ConstructorTypes(datadecls)
-  return trampoline(_complete(datadecls, e, preserve_completed))
+  return trampoline(_complete(datadecls, e, preserve_completed, {}))
 
-def _complete(datadecls, e, preserve_completed=False):
+def _complete(datadecls, e, preserve_completed=False, memo=None):
+  if memo is None:
+    memo = {}
+  key = id(e)
+  if key not in memo:
+    memo[key] = yield _complete_node(datadecls, e, preserve_completed, memo)
+  return memo[key]
+
+def _complete_node(datadecls, e, preserve_completed, memo):
   if isinstance(e, (fc.Var, fc.Lit)):
     return e
   elif isinstance(e, fc.Comb):
     args = []
     for arg in e.args:
-      arg = yield _complete(datadecls, arg, preserve_completed)
+      arg = yield _complete(datadecls, arg, preserve_completed, memo)
       args.append(arg)
     return fc.Comb(e.combtype, e.name, args)
   elif isinstance(e, fc.Let):
     bindings = []
     for binding in e.bindings:
       v, b = binding[0], binding[-1]
-      b = yield _complete(datadecls, b, preserve_completed)
+      b = yield _complete(datadecls, b, preserve_completed, memo)
       bindings.append(fc.binding_expr(binding, b))
-    body = yield _complete(datadecls, e.body, preserve_completed)
+    body = yield _complete(datadecls, e.body, preserve_completed, memo)
     return fc.Let(bindings, body)
   elif isinstance(e, fc.Free):
-    body = yield _complete(datadecls, e.body, preserve_completed)
+    body = yield _complete(datadecls, e.body, preserve_completed, memo)
     return fc.Free(e.vars, body)
   elif isinstance(e, fc.Or):
-    lhs = yield _complete(datadecls, e.lhs, preserve_completed)
-    rhs = yield _complete(datadecls, e.rhs, preserve_completed)
+    lhs = yield _complete(datadecls, e.lhs, preserve_completed, memo)
+    rhs = yield _complete(datadecls, e.rhs, preserve_completed, memo)
     return fc.Or(lhs, rhs)
   elif isinstance(e, fc.Typed):
-    expr = yield _complete(datadecls, e.expr, preserve_completed)
+    expr = yield _complete(datadecls, e.expr, preserve_completed, memo)
     return fc.Typed(expr, e.typeexpr)
   elif isinstance(e, fc.Case):
-    ce = yield _complete(datadecls, e.scrutinee, preserve_completed)
+    ce = yield _complete(datadecls, e.scrutinee, preserve_completed, memo)
     cbrs = []
     for br in e.branches:
-      body = yield _complete(datadecls, br.body, preserve_completed)
+      body = yield _complete(datadecls, br.body, preserve_completed, memo)
       cbrs.append(fc.Branch(br.pattern, body))
     if not cbrs or isinstance(cbrs[0].pattern, fc.LPattern):
       return fc.Case(e.casetype, ce, cbrs)

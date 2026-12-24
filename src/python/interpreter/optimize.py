@@ -19,6 +19,35 @@ __all__ = ['inline_aliases', 'inline_calls', 'optimize', 'saturate_applies']
 def _inline_alias_pass(interp, ifun, imodule):
   inline_aliases(interp, ifun, imodule)
 
+def _inline_call_pass(interp, ifun, imodule):
+  inline_calls(interp, ifun, imodule)
+
+def _saturate_apply_pass(interp, ifun, imodule):
+  saturate_applies(interp, ifun, imodule)
+
+
+class _Imports:
+  '''Ordered additions owned by one standard pass or standalone call.'''
+
+  def __init__(self, imodule):
+    self.imodule = imodule
+    self.known = set(imodule.imports)
+    self.added = []
+
+  def add(self, name):
+    if name != self.imodule.fullname and name not in self.known:
+      self.known.add(name)
+      self.added.append(name)
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *exc):
+    # Publish partial progress on exceptions too, as the old eager updates
+    # did. Custom optimizers are never run with buffered imports.
+    if self.added:
+      self.imodule.imports = tuple(self.imodule.imports) + tuple(self.added)
+
 # Each optimizer is called once per function of the module, as
 # optimizer(interp, ifun, imodule), in this order. Literal recovery runs last.
 # The monadic analysis then sees the call graph as the front end wrote it.
@@ -38,10 +67,10 @@ default_optimizers = [
         , lambda interp, ifun, imodule: replace_static_strings(ifun)
         )
   , ('%s.opt.saturate_applies'
-        , lambda interp, ifun, imodule: saturate_applies(interp, ifun, imodule)
+        , _saturate_apply_pass
         )
   , ('%s.opt.inline_calls'
-        , lambda interp, ifun, imodule: inline_calls(interp, ifun, imodule)
+        , _inline_call_pass
         )
   , ('%s.opt.inline_aliases'
         , _inline_alias_pass
@@ -91,21 +120,32 @@ def optimize(interp, imodule, optimizers=default_optimizers):
           imodule._literal_fallbacks = names
         index = 0
         functions = list(imodule.functions.values())
-        resolve = (_AliasResolver(interp.modules)
-                   if optimizer in (inline_aliases, _inline_alias_pass) else None)
+        alias_pass = optimizer is inline_aliases or optimizer is _inline_alias_pass
+        call_pass = optimizer is inline_calls or optimizer is _inline_call_pass
+        apply_pass = optimizer is saturate_applies or optimizer is _saturate_apply_pass
+        resolve = _AliasResolver(interp.modules) if alias_pass or call_pass else None
+        imports = _Imports(imodule) if alias_pass or call_pass or apply_pass else None
         # Dictionary specialization may append a local function.  It gets
         # this pass too, and all the following passes.
-        while index < len(functions):
-          ifun = functions[index]
-          if resolve is None:
-            optimizer(interp, ifun, imodule)
-          else:
-            _inline_aliases(interp, ifun, imodule, resolve)
-          added = len(imodule.functions) - len(functions)
-          if added > 0:
-            newest = reversed(imodule.functions.values())
-            functions.extend(reversed([next(newest) for _ in range(added)]))
-          index += 1
+        try:
+          while index < len(functions):
+            ifun = functions[index]
+            if alias_pass:
+              _inline_aliases(interp, ifun, imodule, resolve, imports)
+            elif call_pass:
+              _inline_calls(interp, ifun, imodule, interp.modules, None, resolve, imports)
+            elif apply_pass:
+              _saturate_applies(interp, ifun, imodule, interp.modules, imports)
+            else:
+              optimizer(interp, ifun, imodule)
+            added = len(imodule.functions) - len(functions)
+            if added > 0:
+              newest = reversed(imodule.functions.values())
+              functions.extend(reversed([next(newest) for _ in range(added)]))
+            index += 1
+        finally:
+          if imports is not None:
+            imports.__exit__()
         imodule.update_metadata({optkey: True})
         if hasattr(imodule, '_literal_bodies'):
           del imodule._literal_bodies
@@ -196,16 +236,18 @@ def saturate_applies(interp, ifun, imodule, modules=None):
   '''
   if modules is None:
     modules = interp.modules
-  imports = set(imodule.imports)
+  with _Imports(imodule) as imports:
+    _saturate_applies(interp, ifun, imodule, modules, imports)
+
+
+def _saturate_applies(interp, ifun, imodule, modules, imports):
   def join_imports(expr):
     def visitor(iobj, **kwds):
       if isinstance(iobj, types.ICall):
         symbol = analysis.lookup_symbol(iobj.symbolname, modules)
         modulename = None if symbol is None else symbol.modulename
-        if modulename is not None and modulename != imodule.fullname \
-            and modulename not in imports:
+        if modulename is not None:
           imports.add(modulename)
-          imodule.imports = imodule.imports + (modulename,)
     visit.visit(visitor, expr)
   def rewrite(expr):
     # The walk runs on the trampoline: the nest of calls of a long literal
@@ -251,17 +293,19 @@ def join_imports(imodule, symbolnames, modules):
   ``symbolnames`` that is loaded and that the module does not import yet, so
   that the generated code links against it.
   '''
-  imports = set(imodule.imports)
+  with _Imports(imodule) as imports:
+    _join_imports(imodule, symbolnames, modules, imports)
+
+
+def _join_imports(imodule, symbolnames, modules, imports):
   for symbolname in sorted(symbolnames):
     symbol = analysis.lookup_symbol(symbolname, modules)
     modulename = None if symbol is None else symbol.modulename
     if symbolname == 'Prelude._biString':
       # Static strings use a runtime table without an ICurry declaration.
       modulename = 'Prelude'
-    if modulename is not None and modulename != imodule.fullname \
-        and modulename not in imports:
+    if modulename is not None:
       imports.add(modulename)
-      imodule.imports = imodule.imports + (modulename,)
 
 def inline_calls(interp, ifun, imodule, modules=None, budget=None):
   '''
@@ -317,6 +361,12 @@ def inline_calls(interp, ifun, imodule, modules=None, budget=None):
   '''
   if modules is None:
     modules = interp.modules
+  with _Imports(imodule) as imports:
+    _inline_calls(interp, ifun, imodule, modules, budget,
+                  _AliasResolver(modules), imports)
+
+
+def _inline_calls(interp, ifun, imodule, modules, budget, resolve, imports):
   if budget is None:
     budget = interp.flags.get(INLINE_BUDGET_FLAG, DEFAULT_INLINE_BUDGET)
   def specialize(callee, shape, call, context):
@@ -348,13 +398,22 @@ def inline_calls(interp, ifun, imodule, modules=None, budget=None):
                              'all.dictionary_specialization': True})
       cache[key] = name
       imodule.functions[stem] = clone
-      join_imports(imodule, referenced_symbols(body), modules)
+      # An earlier lookup may have stopped at this previously absent name.
+      resolve.functions.clear()
+      resolve.resolved.clear()
+      _join_imports(imodule, referenced_symbols(body), modules, imports)
     return types.IFCall(name, call.exprs)
   inliner = analysis.Inliner(modules, budget, specialize=specialize)
+  inliner.resolve_alias = resolve
+  old_target = analysis.alias_target(ifun)
   if analysis.alias_target_of_body(ifun) is None:
     inliner.rewrite(ifun)
+    if analysis.alias_target(ifun) != old_target:
+      # Only a changed alias edge invalidates endpoints. Constant/body
+      # rewrites that keep the alias graph stable reuse the whole pass memo.
+      resolve.resolved.clear()
     if inliner.symbols:
-      join_imports(imodule, inliner.symbols, modules)
+      _join_imports(imodule, inliner.symbols, modules, imports)
   else:
     # An alias keeps its body: inline_aliases records its target, and a
     # caller of the alias gets the alias inlined, then the target.
@@ -390,21 +449,19 @@ def inline_aliases(interp, ifun, imodule):
   is recorded under analysis.ALIAS_KEY.  So a module loaded from its compiled
   form still tells its aliases to the modules that import it.
   '''
-  _inline_aliases(interp, ifun, imodule, _AliasResolver(interp.modules))
+  with _Imports(imodule) as imports:
+    _inline_aliases(interp, ifun, imodule, _AliasResolver(interp.modules), imports)
 
 
-def _inline_aliases(interp, ifun, imodule, resolve):
+def _inline_aliases(interp, ifun, imodule, resolve, imports):
   modules = interp.modules
-  imports = set(imodule.imports)
   def visitor(iobj, **kwds):
     if type(iobj) is types.IFCall:
       target = resolve(iobj.symbolname, len(iobj.exprs))
       if target != iobj.symbolname:
         iobj.symbolname = target
         modulename = analysis.lookup_function(target, modules).modulename
-        if modulename != imodule.fullname and modulename not in imports:
-          imports.add(modulename)
-          imodule.imports = imodule.imports + (modulename,)
+        imports.add(modulename)
   visit.visit(visitor, ifun.body)
   target = analysis.alias_target_of_body(ifun)
   if target is not None:

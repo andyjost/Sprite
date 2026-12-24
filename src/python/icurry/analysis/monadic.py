@@ -52,16 +52,23 @@ def set_monadic_metadata(ifun, modules):
 def _visit_calls(body):
   # Keep the walk iterative, as in visit.visit: literal strings may be deep.
   pending = [(body, False)]
+  completed = set()
   while pending:
     iobj, expanded = pending.pop()
+    key = id(iobj)
+    if key in completed:
+      continue
     if expanded:
-      if isinstance(iobj, types.ICall):
+      completed.add(key)
+      if isinstance(iobj, types.ICall) and \
+          iobj.symbolname != 'System.IO.Unsafe.unsafePerformIO':
         yield iobj
       continue
     if isinstance(iobj, types.ICall) and \
         iobj.symbolname == 'System.IO.Unsafe.unsafePerformIO':
       # Only this primitive consumes an IO action to produce a pure value.
       # Do not propagate effects from the action it owns.
+      pending.append((iobj, True))
       pending.extend((arg, False) for arg in reversed(iobj.exprs[1:]))
       continue
     pending.append((iobj, True))
