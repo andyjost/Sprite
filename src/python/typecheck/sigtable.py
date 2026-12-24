@@ -300,15 +300,19 @@ class _Names:
   '''Names the type variables in the order of their first use.'''
   def __init__(self, names=None):
     self.names = {} if names is None else dict(names)
+    self.used = set(self.names.values())
+    self.next = 0
 
   def __call__(self, index):
     name = self.names.get(index)
     if name is None:
-      used = set(self.names.values())
-      i = 0
-      while typevar_name(i) in used:
-        i += 1
-      name = self.names[index] = typevar_name(i)
+      while True:
+        name = typevar_name(self.next)
+        self.next += 1
+        if name not in self.used:
+          break
+      self.names[index] = name
+      self.used.add(name)
     return name
 
 def _collect_typevars(typeexpr, names):
@@ -401,9 +405,21 @@ def show_type(typeexpr, names=None, module=None):
 
 def show_predicate(pred, names=None, module=None):
   '''Prints a class constraint, e.g., ``Show (Maybe a)``.'''
-  names = _Names(names)
+  return _show_predicate(pred, _Names(names), module)
+
+def _show_predicate(pred, names, module):
+  '''Prints a predicate with the scheme's existing name allocation.'''
   classname = _qualify(tuple(pred.classname.rsplit('.', 1)), module)
-  return '%s %s' % (classname, _show(pred.typeexpr, names, 2, module))
+  size, next_name = len(names.names), names.next
+  try:
+    return '%s %s' % (classname, _show(pred.typeexpr, names, 2, module))
+  finally:
+    # Unused forall binders can introduce predicate-local names. Previously
+    # each predicate got a copy; discard only the names it added instead.
+    while len(names.names) > size:
+      _, name = names.names.popitem()
+      names.used.remove(name)
+    names.next = next_name
 
 def show_scheme(scheme, module=None, qualify=None):
   '''
@@ -425,7 +441,7 @@ def show_scheme(scheme, module=None, qualify=None):
   body = _show(scheme.typeexpr, names, 0, module)
   if not scheme.context:
     return body
-  preds = [show_predicate(pred, names.names, module) for pred in scheme.context]
+  preds = [_show_predicate(pred, names, module) for pred in scheme.context]
   if len(preds) == 1:
     return '%s => %s' % (preds[0], body)
   return '(%s) => %s' % (', '.join(preds), body)

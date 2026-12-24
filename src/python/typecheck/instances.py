@@ -218,10 +218,19 @@ class InstanceEnv:
     '''
     naming = terms.Naming()
     zonked = [terms.zonk(p.term, naming, self.arity) for p in preds]
+    # Distinct variables cannot entail each other's predicates. Keep the
+    # structural comparison for compound types, which need not be hashable.
+    groups = {}
+    for i, ty in enumerate(zonked):
+      key = ty.index if isinstance(ty, fc.TVar) else None
+      groups.setdefault(key, []).append(i)
     kept = []
     for i, pred in enumerate(preds):
       redundant = False
-      for j, other in enumerate(preds):
+      ty = zonked[i]
+      key = ty.index if isinstance(ty, fc.TVar) else None
+      for j in groups[key]:
+        other = preds[j]
         if i == j or zonked[i] != zonked[j]:
           continue
         if other.classname == pred.classname:
