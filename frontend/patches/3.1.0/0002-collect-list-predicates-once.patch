@@ -1,0 +1,23 @@
+Fix the cubic predicate-union path of Sprite #477 for list literals.
+Against v3.1.0 (00f7cb8). Preserve element-check order and overloads;
+collect constraints once, apply the final substitution and deduplicate.
+Residual substitution-chain costs remain. Source-only candidate; no
+claim of measured patched complexity until the Haskell build is run.
+
+--- a/src/Curry/Frontend/Checks/TypeCheck.hs
++++ b/src/Curry/Frontend/Checks/TypeCheck.hs
+@@ -1429,8 +1429,12 @@
+   return (plUnions plss, tupleType tys, Tuple spi es')
+ tcExpr e@(List spi _ es) = do
+   ty <- freshTypeVar
+-  (pls, es') <- mapAccumM (flip (tcArg spi "expression" (pPrintPrec 0 e)) ty)
+-                 [] es
++  -- Type each element in the same substitution state, but do not nub
++  -- the entire growing predicate prefix at every element (cubic work).
++  -- unify only unions its predicate arguments; it does not inspect them.
++  (plss, es') <- unzip <$> mapM (tcArg spi "expression" (pPrintPrec 0 e) [] ty) es
++  theta <- getTypeSubst
++  let pls = nub (subst theta (concat plss))
+   return (pls, listType ty, List spi (predType $ listType ty) es')
+ tcExpr (ListCompr spi e qs) = do
+   (pls, qs', pls', ty, e') <- withLocalValueEnv $ do

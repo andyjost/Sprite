@@ -6,7 +6,7 @@ from . import curryrtbindings as curryrt
 from . import passthrough
 from ...utility import formatDocstring, strings, visitation
 from ...utility.showflags import showflags
-import os
+import math, os
 
 __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 
@@ -86,7 +86,8 @@ __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 # Format 34: refusal diagnostics link to the compatibility page.
 # Format 35: keep free declarations in their original functions (#275).
 # Format 36: optional native Socket types require an external declaration.
-FORMAT_VERSION = 36
+# Format 37: non-finite float literals use numeric_limits in C++ expressions.
+FORMAT_VERSION = 37
 
 # The runtime headers every generated file includes, as vEmitHeader writes
 # them: one directive per name.  The toolchain digests the include closure
@@ -686,7 +687,7 @@ class CxxCompiler(compiler.CompilerBase):
     elif isinstance(br.lit, icurry.IFloat):
       yield 'auto switch_value = NodeU{%s.target}.float_->value;' % h_sel
       for branch in branches:
-        yield 'if(switch_value == %r)' % branch.lit.value
+        yield 'if(switch_value == %s)' % _cxxshow(branch.lit.value)
         yield list(self.compileS(branch.block))
       yield from fallback
     else:
@@ -953,11 +954,20 @@ def _check_int_literal(value):
 def _cxxshow(bit, use_char=False):
   return 'true' if bit else 'false'
 
-@_cxxshow.when((int, float))
+@_cxxshow.when(int)
 def _cxxshow(i, use_char=False):
   if i == INT_MIN and type(i) is int:
     return '(-9223372036854775807LL - 1)'
   return repr(i)
+
+@_cxxshow.when(float)
+def _cxxshow(value, use_char=False):
+  if math.isfinite(value):
+    return repr(value)
+  if math.isnan(value):
+    return 'std::numeric_limits<double>::quiet_NaN()'
+  sign = '-' if value < 0 else ''
+  return sign + 'std::numeric_limits<double>::infinity()'
 
 @_cxxshow.when(str)
 def _cxxshow(string, use_char=False):

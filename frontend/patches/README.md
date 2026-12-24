@@ -51,3 +51,41 @@ supports mtl ^>=2.3 and base ^>=4.19; no bounds are relaxed. Audited outcomes:
 The namespace of checks and generators is now `Curry.Frontend`. The base
 and syntax modules above retain their paths. These are source audit
 results; both native source builds and parity still require CI dispatch.
+
+## Carried fixes for 3.1.0.post3
+
+The minimal fork carries these patches in 3.1.0/, applied in name order with
+zero fuzz. The checksum-pinned upstream archive is unchanged.
+
+- 0001-lex-float-literals-with-read.patch fixes #475 (upstream
+  https://github.com/cau-placc/curry-frontend/issues/154). It carries only the
+  Lexer.hs hunks of https://github.com/cau-placc/curry-frontend/pull/155,
+  against v3.1.0 (00f7cb8): Haskell's read converts the literal text to Double.
+  Overflow keeps infinity. The Show Double writer stays unchanged.
+- 0002-collect-list-predicates-once.patch fixes #477. It preserves inference
+  order, collects each element's predicates once, then substitutes and
+  deduplicates once. Substitution chains and final nub can still cost
+  quadratically; the patch removes the repeated cubic union path.
+
+The float fix comes from upstream; an upstream report for the list fix
+is still pending. No submission or publication occurs in this task. Remove
+carried patches when their fixes are present in a newly pinned upstream.
+The let-pattern sharing candidate is deliberately excluded because it changes
+interfaces of otherwise correct programs. check-patches.py gates library
+byte identity for the list patch, the sole Prelude.pi correction for the
+float patch (curry-frontend#154), independent constraint order, rounding and
+list scaling in CI.
+
+## Known limits
+
+The old float patch's digit-at-a-time conversion limit no longer applies.
+The coordinator's check of the upstream lexer patch compiled a 100,000-digit
+mantissa and a 100,000-digit exponent in about 0.1 s each on a local system;
+this measurement is not an asymptotic bound on Haskell's read.
+
+List inference still follows substitution chains without memoization or path
+compression, reaching billions of link visits for a 100,000-element numeric
+list; final predicate deduplication can also be quadratic in the predicate count.
+The list patch removes the cubic repeated-union term, while the
+`check-work.py` mock replaces each predicate with zero and does not measure
+these remaining costs or repeated visits to shared type structure.

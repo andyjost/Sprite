@@ -265,6 +265,74 @@ class TestCMake(cytest.TestCase):
     self.assertNotIn(str(bindir / 'pakcs-frontend'), ninja)
 
   @cytest.posix_only('CMake probes POSIX shebang tool fixtures')
+  def test_auto_frontend_hint_precedence(self):
+    """Prefer staged patches; retain fallback, version checks and overrides."""
+    root = Path(self.directory.name)
+    staged = root / 'install/tools/curry-frontend'
+    adjacent = root / 'pakcs/bin/pakcs-frontend'
+    pakcs = adjacent.with_name('pakcs')
+    for path, version in [(staged, '3.1.0'), (adjacent, '3.1.0'),
+                          (pakcs, '3.10.0')]:
+      path.parent.mkdir(parents=True, exist_ok=True)
+      path.write_text('#!/bin/sh\necho ' + version + '\n')
+      path.chmod(0o755)
+    text = (ROOT / 'CMakeLists.txt').read_text()
+    discovery = text[text.index('function(sprite_find_versioned_tool'):
+                     text.index('foreach(tool WITH_PAKCS')]
+    script = root / 'discover.cmake'
+    env = dict(os.environ)
+    env.pop('SPRITE_FRONTEND', None)
+    for case, selected in [('staged', staged), ('explicit', adjacent),
+                           ('environment', adjacent), ('legacy', adjacent),
+                           ('absent', adjacent)]:
+      with self.subTest(case=case):
+        if case == 'legacy':
+          staged.write_text('#!/bin/sh\necho 2.0.0\n')
+        elif case == 'absent':
+          staged.unlink()
+        choice = adjacent.as_posix() if case == 'explicit' else 'AUTO'
+        case_env = dict(env)
+        if case == 'environment':
+          case_env['SPRITE_FRONTEND'] = str(adjacent)
+        script.write_text('cmake_minimum_required(VERSION 3.24)\n'
+            'set(CMAKE_SOURCE_DIR "' + root.as_posix() + '")\n'
+            'set(WITH_PAKCS "' + pakcs.as_posix() + '")\n'
+            'set(WITH_CURRY_FRONTEND "' + choice + '")\n' + discovery +
+            '\nfile(WRITE "' + (root / 'selected').as_posix() +
+            '" "${WITH_CURRY_FRONTEND}")\n')
+        result = run(cmake_executable(), '-P', script, env=case_env)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((root / 'selected').read_text(), selected.as_posix())
+
+  @cytest.posix_only('CMake probes POSIX shebang tool fixtures')
+  def test_versioned_tool_probe_work_counts(self):
+    """Each candidate is version-probed once, stopping at the first match."""
+    root = Path(self.directory.name)
+    text = (ROOT / 'CMakeLists.txt').read_text()
+    finder = text.split('function(sprite_find_versioned_tool', 1)[1]
+    finder = 'function(sprite_find_versioned_tool' + finder.split('endfunction()', 1)[0] + 'endfunction()\n'
+    for size in (8, 16):
+      directory = root / str(size)
+      hints = []
+      for index in range(size + 2):
+        candidate = directory / str(index) / 'curry-frontend'
+        candidate.parent.mkdir(parents=True)
+        version = '3.1.0' if index >= size else '2.0.0'
+        candidate.write_text('#!/bin/sh\necho probe >> "$0.log"\necho ' + version + '\n')
+        candidate.chmod(0o755)
+        hints.append('"' + candidate.parent.as_posix() + '"')
+      script = directory / 'finder.cmake'
+      script.write_text('cmake_minimum_required(VERSION 3.24)\n' + finder +
+          'sprite_find_versioned_tool(found 3.1.0 NAMES curry-frontend HINTS ' +
+          ' '.join(hints) + ')\n')
+      result = run(cmake_executable(), '-P', script)
+      self.assertEqual(result.returncode, 0, result.stdout)
+      probes = [path.read_text().splitlines() for path in directory.glob('*/*.log')]
+      self.assertEqual(len(probes), size + 1)
+      self.assertTrue(all(lines == ['probe'] for lines in probes))
+      self.assertFalse((directory / str(size + 1) / 'curry-frontend.log').exists())
+
+  @cytest.posix_only('CMake probes POSIX shebang tool fixtures')
   def test_optional_icurry_probe(self):
     """The optional route must translate into the pinned product directory."""
     program = Path(self.directory.name) / 'icurry'
