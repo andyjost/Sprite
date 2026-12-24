@@ -317,29 +317,28 @@ class TestReviewRegressions(cytest.TestCase):
     p = curry.import_('Prelude')
     info = _raw_symbol(p, 'id')
     original = type(info)._get_scheme
+    class CountedArrow(termshow.fc.FuncType):
+      @property
+      def range(self):
+        work[0] += 1
+        return super().range
+
     counts = []
     for n in (128, 256):
       t = termshow.fc.TVar(0)
       for _ in range(n):
-        t = termshow.fc.FuncType(t, t)
+        t = CountedArrow(t, t)
       scheme = SimpleNamespace(typeexpr=t, source_arity=1)
       work = [0]
-      def traced(frame, event, arg):
-        if event == 'line' and frame.f_code is termshow.application.__code__:
-          if 'arrows' in frame.f_locals and frame.f_locals.get('t') is not None:
-            work[0] += 1
-        return traced
-      old = sys.gettrace()
-      try:
-        with patch.object(type(info), '_get_scheme',
-            lambda self: scheme if self is info else original(self)):
-          sys.settrace(traced)
-          result = curry.show([[info] for _ in range(n)])
-      finally:
-        sys.settrace(old)
+      # Count traversed links, independent of line events and comprehension
+      # frames. The domain shares the range, but only the range is visited.
+      with patch.object(type(info), '_get_scheme',
+          lambda self: scheme if self is info else original(self)):
+        result = curry.show([[info] for _ in range(n)])
       self.assertEqual(result, '[' + ','.join(['id'] * n) + ']')
+      self.assertEqual(work[0], n)
       counts.append(work[0])
-      print('scheme uses=%d line_work=%d' % (n, work[0]))
+      print('scheme uses=%d range_reads=%d' % (n, work[0]))
     self.assertGreater(counts[0], 0)
     self.assertLessEqual(counts[1], 2.2 * counts[0])
 
