@@ -114,7 +114,6 @@ def build_environment(prefix):
 
 
 def main():
-  import library_pins
   parser = argparse.ArgumentParser(description=__doc__)
   for name in ['source', 'prefix', 'frontend', 'pakcs', 'icurry', 'cxx', 'ccache']:
     parser.add_argument('--' + name, default='')
@@ -123,7 +122,6 @@ def main():
   parser.add_argument('--rebuild-icy', default='OFF')
   args = parser.parse_args()
   args.jobs = os.environ.get('SPRITE_BUILD_JOBS', args.jobs)
-  object_suffix = '.dll' if sys.platform == 'win32' else '.so'
   source, prefix = Path(args.source).resolve(), Path(args.prefix).resolve()
   package = prefix / 'python/curry'
   for path in package.rglob('*.py'):
@@ -158,17 +156,27 @@ def main():
     target.chmod(0o755)
   for name in ['python', 'pakcs', 'coverage']:
     link('sprite-invoke', prefix / 'bin' / name)
-  lib = prefix / 'curry/lib'
-  sources = sorted((source / 'curry/lib').rglob('*.curry'))
-  sources = [p for p in sources if '.curry' not in p.parts]
-  for path in sources + [source / 'curry/lib' / n for n in ['LICENSE', 'NOTICE']]:
-    copy(path, lib / path.relative_to(source / 'curry/lib'))
+  modules = (prefix / 'sysconfig/currylib_module_names').read_text().split()
+  unsupported = (prefix / 'sysconfig/currylib_unsupported_modules').read_text().split()
+  for name in ('LICENSE', 'README.md', 'package.json', 'NOTICE'):
+    copy(source / 'curry/containers' / name, prefix / 'curry/containers' / name)
+  build_library(args, source / 'curry/lib', prefix, 'curry/lib', modules,
+                unsupported, ('LICENSE', 'NOTICE'))
+  build_library(args, source / 'curry/containers/src', prefix,
+                'curry/containers/src', ['Data.Map', 'Data.Set'], [], ())
+
+
+def build_library(args, source_root, prefix, directory, modules, unsupported, notices):
+  import library_pins
+  object_suffix = '.dll' if sys.platform == 'win32' else '.so'
+  lib = prefix / directory
+  sources = sorted(p for p in source_root.rglob('*.curry') if '.curry' not in p.parts)
+  for path in sources + [source_root / name for name in notices]:
+    copy(path, lib / path.relative_to(source_root))
   env = build_environment(prefix)
   def run(*command, cwd=lib):
     print(' '.join(map(str, command)), flush=True)
     subprocess.run(list(map(str, command)), cwd=cwd, env=env, check=True)
-  modules = (prefix / 'sysconfig/currylib_module_names').read_text().split()
-  unsupported = (prefix / 'sysconfig/currylib_unsupported_modules').read_text().split()
   def setting(name):
     return (prefix / 'sysconfig' / name).read_text().strip()
   frontend_subdir = setting('frontend_subdir')
@@ -176,37 +184,38 @@ def main():
   frontend_flags = shlex.split(setting('frontend_flags'))
   rebuild = args.rebuild_icy.upper() in ('1', 'ON', 'TRUE')
   use_pinned = setting('frontend_version') == '3.1.0' and not rebuild
+  import_path = os.pathsep.join(('.', str(prefix / 'curry/lib')))
   flat = lib / '.curry' / frontend_subdir
   suffixes = ['.fcy', '.fint', '.icurry']
   needs_interfaces = any(
-      not (flat / path.relative_to(source / 'curry/lib').with_suffix(s)).exists()
-      or (flat / path.relative_to(source / 'curry/lib').with_suffix(s)).stat().st_mtime
+      not (flat / path.relative_to(source_root).with_suffix(s)).exists()
+      or (flat / path.relative_to(source_root).with_suffix(s)).stat().st_mtime
           < path.stat().st_mtime
       for path in sources for s in suffixes)
   if needs_interfaces and args.frontend:
     run(args.frontend, '--flat', '-o', flat, '--no-verb', '--no-warn',
-        '--no-overlap-warn', *frontend_flags, '-i', '.', *modules)
+        '--no-overlap-warn', *frontend_flags, '-i', import_path, *modules)
   analysis = lib / '.curry' / setting('analysis_subdir')
   if args.frontend:
     # Keep stock reader products separate from the FlatCurry that Sprite
     # rewrites. The front end writes hierarchical modules below this root.
     run(args.frontend, '--flat', '--acy', '-o', analysis, '--no-verb',
-        '--no-warn', '--no-overlap-warn', *frontend_flags, '-i', '.', *modules)
+        '--no-warn', '--no-overlap-warn', *frontend_flags, '-i', import_path, *modules)
   else:
     for path in sources:
       if library_pins.problem(path):
         raise RuntimeError('%s: %s' % (path.name, library_pins.problem(path)))
-      rel = path.relative_to(source / 'curry/lib')
+      rel = path.relative_to(source_root)
       for suffix in ('.fcy', '.fint', '.acy'):
         copy(library_pins.product(path).with_suffix(suffix),
              analysis / rel.with_suffix(suffix))
   for path in sources:
-    rel = path.relative_to(source / 'curry/lib')
+    rel = path.relative_to(source_root)
     # Stock analyses have independent provenance from runtime recompilations.
     (analysis / rel.with_suffix('.source')).write_text(
         hashlib.sha256((lib / rel).read_bytes()).hexdigest() + '\n', encoding='ascii')
   for path in sources:
-    rel = path.relative_to(source / 'curry/lib')
+    rel = path.relative_to(source_root)
     dest = lib / rel.parent / '.curry' / intermediate_subdir / rel.stem
     pinned = library_pins.product(path)
     valid_pin = use_pinned and library_pins.problem(path) is None
@@ -272,7 +281,7 @@ def main():
   # Wheel installers need not preserve file times or extraction order.
   # These existing provenance sidecars identify unchanged shipped sources.
   for path in sources:
-    rel = path.relative_to(source / 'curry/lib')
+    rel = path.relative_to(source_root)
     icy = lib / rel.parent / '.curry' / intermediate_subdir / (rel.stem + '.icy')
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     Path(str(icy) + '.source').write_text(digest)
@@ -296,11 +305,12 @@ def main():
       lines[1] = os.path.relpath(prefix, stamp.parent)
       stamp.write_text('\n'.join(lines) + '\n')
   library_seconds = time.perf_counter() - library_start
-  (prefix / 'sysconfig/cxx_library_build_seconds').write_text('%.3f\n' % library_seconds)
-  print('Curry library build: %.3f seconds' % library_seconds, flush=True)
+  (prefix / 'sysconfig' / ('cxx_library_build_seconds' if directory == 'curry/lib'
+                         else 'cxx_containers_build_seconds')).write_text('%.3f\n' % library_seconds)
+  print('%s build: %.3f seconds' % (directory, library_seconds), flush=True)
   expected = ['.img', '.cpp', object_suffix, object_suffix + '.abi'] if args.cxx else ['.img']
   for path in sources:
-    rel = path.relative_to(source / 'curry/lib')
+    rel = path.relative_to(source_root)
     if '.'.join(rel.with_suffix('').parts) not in unsupported:
       for suffix in expected:
         product = lib / rel.parent / '.curry' / intermediate_subdir / (rel.stem + suffix)

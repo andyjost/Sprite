@@ -66,6 +66,8 @@ reproducers pass.
 - `curry/`: the Curry library. `curry/lib/` holds a copy of the library of
   the pinned PAKCS, Sprite's own `Control.SetFunctions`, the license of the
   origin, and the pinned ICurry products. See `curry/README.md`.
+- `curry/containers/`: unmodified containers 3.0.0 sources (`Data.Map` and
+  `Data.Set`), upstream metadata and licence, origin notice and pinned products.
 - `tests/`: unit tests (`unit_*.py`) and functional tests (`func_*.py`).
   `tests/README` explains the layout, the drivers, and the oracle.
 - `docs/`: Sphinx sources.
@@ -162,6 +164,10 @@ reproducers pass.
   4. The package binds a PAKCS constraint solver: clp-pakcs, clpbool.
   5. An external tool is absent, or the package is broken upstream
      under PAKCS too.
+- The wheel ships containers 3.0.0 under `curry/containers/src/`, compiled
+  like base. Its shipped modules need only base; upstream tests and random
+  are omitted. The directory follows base and all user and CPM paths, so a
+  project's own copy wins module by module. These modules are not reserved.
 - The Curry path adds local CPM project and installed-package source
   directories after `CURRYPATH` and before the installation at import;
   `SPRITE_CPM_PATH=0` disables discovery.
@@ -220,6 +226,31 @@ reproducers pass.
 - CMake honours `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`
   and `LDFLAGS` from the environment, so build in a clean environment when
   a conda or cross toolchain is active.
+
+## Cost
+
+- Every operation of the public API has a stated cost in the size of its
+  input and output. The developer notes will hold the table. A change that
+  worsens an entry says so in its report.
+- A walk over a term graph keeps a memo by node. Its cost is counted in
+  distinct nodes, never in paths. A shared part is visited once.
+- Nothing walks everything reachable on each call or each read. Keep the
+  result with the object, or compose it from the parts.
+- No scan of a collection inside a loop over the same collection. No copy
+  of the rest of a text or a list for each token or element.
+- The simplest case takes a short path. A constructor call with ground
+  arguments, a read of a loaded symbol and a list of numbers do not pay for
+  the general machinery.
+- No recursion on the depth of a value. A list of a million elements and a
+  term of depth 100 000 pass through every operation.
+- A check added to a hot path (stale module, liveness, reentrancy) states
+  what it costs for each call and is counted in a test.
+- Every new operation and every fixed scaling defect gets a work-count test
+  at two sizes: it counts calls, visits or rewrite steps and asserts the
+  growth. No test asserts a time.
+- The suite `api` of the benchmark harness, once it is on master, holds a
+  probe for every public name. A new public name comes with its probe and
+  its declared bound.
 
 ## Build and test
 
@@ -401,6 +432,7 @@ reproducers pass.
 
 - Every new feature or fixed bug gets a unit test. Mark a known failure
   with `unittest.expectedFailure` instead of deleting the test.
+- A scaling defect is fixed with a work-count test at two sizes; see the section Cost.
 - The modules under `tests/data/curry/typed_expr/` are generated from the
   corpus in `tests/func_typed_expr.py`. Edit the corpus and run
   `python func_typed_expr.py --write` from `tests/`; do not edit the

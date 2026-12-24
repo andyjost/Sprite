@@ -211,9 +211,9 @@ def rewrite_on_hit(curryfile):
 
 def in_system_library(curryfile):
   '''Tells whether ``curryfile`` lies in the Curry library of the installation.'''
-  root = os.path.realpath(config.system_curry_path())
   path = os.path.realpath(curryfile)
-  return path == root or path.startswith(root + os.sep)
+  return any(path == root or path.startswith(root + os.sep)
+             for root in map(os.path.realpath, config.installed_curry_paths()))
 
 def translated_before_rewrite(curryfile, icyfile):
   '''
