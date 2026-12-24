@@ -299,19 +299,33 @@ class _Names:
   '''Names the type variables in the order of their first use.'''
   def __init__(self, names=None):
     self.names = {} if names is None else dict(names)
-    self.used = set(self.names.values())
+    self.cacheable = all(type(name) is str or name is None
+        for name in self.names.values())
+    self.used = None
     self.next = 0
 
   def __call__(self, index):
     name = self.names.get(index)
     if name is None:
+      if not self.cacheable:
+        # Supplied objects may have observable hash/equality hooks. Preserve
+        # their calls and errors by rebuilding and searching from zero.
+        used = set(self.names.values())
+        i = 0
+        while typevar_name(i) in used:
+          i += 1
+        name = self.names[index] = typevar_name(i)
+        return name
+      # Delay hashing supplied names until an allocation needs it, as before.
+      if self.used is None:
+        self.used = set(self.names.values())
       while True:
         name = typevar_name(self.next)
         self.next += 1
         if name not in self.used:
           break
-      self.names[index] = name
       self.used.add(name)
+      self.names[index] = name
     return name
 
 def _collect_typevars(typeexpr, names):
@@ -347,58 +361,80 @@ def _qualify(qname, module):
 # Precedence levels of the printer: 0 allows an arrow, 1 is the domain of an
 # arrow or the head of an application, 2 is the argument of an application.
 def _show(te, names, prec, module):
-  return ''.join(_show_walk(te, names, prec, module))
+  return _show_walk(te, names, prec, module)
 
 def _show_walk(te, names, prec, module):
-  '''Emit tokens in spelling order; never copy an already rendered subtree.'''
-  stack = [(te, prec)]
-  while stack:
-    item = stack.pop()
-    if isinstance(item, str):
-      yield item
-      continue
-    te, prec = item
+  # Emit fragments in source order. Iterator frames keep traversal state
+  # proportional to depth even for a constructor with many arguments.
+  def pieces(te, prec):
     if isinstance(te, fc.TVar):
       yield names(te.index)
-      continue
-    parens = False
-    if isinstance(te, fc.FuncType):
-      parts = [(te.domain, 1), ' -> ', (te.range, 0)]
-      parens = prec > 0
+    elif isinstance(te, fc.FuncType):
+      if prec > 0: yield '('
+      yield te.domain, 1
+      yield ' -> '
+      yield te.range, 0
+      if prec > 0: yield ')'
     elif isinstance(te, fc.ForallType):
-      parts = ['forall ', ' '.join(names(i) for i, _ in te.typevars),
-               '. ', (te.typeexpr, 0)]
-      parens = prec > 0
+      if prec > 0: yield '('
+      yield 'forall '
+      yield ' '.join(names(i) for i, _ in te.typevars)
+      yield '. '
+      yield te.typeexpr, 0
+      if prec > 0: yield ')'
     elif isinstance(te, fc.TCons):
       modulename, name = te.name
       args = te.args
-      if modulename == PRELUDE and name == '[]' and len(args) == 1:
-        parts = ['[', (args[0], 0), ']']
-      elif modulename == PRELUDE and _is_tuple_name(name) \
-          and len(args) == len(name) - 1:
-        parts = ['(']
-        for i, arg in enumerate(args):
-          if i:
-            parts.append(', ')
-          parts.append((arg, 0))
-        parts.append(')')
-      elif modulename == PRELUDE and name == '(->)' and len(args) == 2:
-        parts = [(args[0], 1), ' -> ', (args[1], 0)]
-        parens = prec > 0
-      elif modulename == PRELUDE and name == 'Apply' and len(args) == 2:
-        parts = [(args[0], 1), ' ', (args[1], 2)]
-        parens = prec > 1
-      else:
-        parts = [_qualify(te.name, module)]
-        for arg in args:
-          parts.extend((' ', (arg, 2)))
-        parens = bool(args) and prec > 1
+      if modulename == PRELUDE:
+        if name == '[]' and len(args) == 1:
+          yield '['
+          yield args[0], 0
+          yield ']'
+          return
+        if name == '()' and not args:
+          yield '()'
+          return
+        if _is_tuple_name(name) and len(args) == len(name) - 1:
+          yield '('
+          for i, arg in enumerate(args):
+            if i: yield ', '
+            yield arg, 0
+          yield ')'
+          return
+        if name == '(->)' and len(args) == 2:
+          yield fc.FuncType(*args), prec
+          return
+        if name == 'Apply' and len(args) == 2:
+          if prec > 1: yield '('
+          yield args[0], 1
+          yield ' '
+          yield args[1], 2
+          if prec > 1: yield ')'
+          return
+      # Qualify before descending, as in the old renderer.
+      head = _qualify(te.name, module)
+      if args and prec > 1: yield '('
+      yield head
+      for arg in args:
+        yield ' '
+        yield arg, 2
+      if args and prec > 1: yield ')'
     else:
       raise TypeError('not a type expression: %r' % (te,))
-    if parens:
-      yield '('
-      stack.append(')')
-    stack.extend(reversed(parts))
+
+  fragments = []
+  stack = [pieces(te, prec)]
+  while stack:
+    try:
+      part = next(stack[-1])
+    except StopIteration:
+      stack.pop()
+    else:
+      if isinstance(part, str):
+        fragments.append(part)
+      else:
+        stack.append(pieces(*part))
+  return ''.join(fragments)
 
 def show_type(typeexpr, names=None, module=None):
   '''
@@ -423,7 +459,8 @@ def _show_predicate(pred, names, module):
     # each predicate got a copy; discard only the names it added instead.
     while len(names.names) > size:
       _, name = names.names.popitem()
-      names.used.remove(name)
+      if names.used is not None:
+        names.used.remove(name)
     names.next = next_name
 
 def show_scheme(scheme, module=None, qualify=None):

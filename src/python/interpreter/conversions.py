@@ -6,6 +6,7 @@ and Python.
 from .. import backends, exceptions, inspect
 from ..toolchain.flat2icurry import flatcurry as fc
 import numbers
+from collections.abc import Mapping
 from contextvars import ContextVar
 from functools import cached_property
 
@@ -14,6 +15,50 @@ __all__ = ['currytype', 'topython', 'unbox']
 LIST = ('Prelude', '[]')
 CHAR = ('Prelude', 'Char')
 _conversion = ContextVar('python_value_conversion', default=None)
+
+
+class _FreeVars(Mapping):
+  """Shared metadata edges; flatten only the map a caller actually reads."""
+  def __init__(self, parts):
+    self.parts = tuple(parts)
+    self.flat = None
+
+  def _leaves(self, reverse=False):
+    seen, stack = set(), [self]
+    while stack:
+      part = stack.pop()
+      if id(part) in seen:
+        continue
+      seen.add(id(part))
+      if isinstance(part, _FreeVars):
+        stack.extend(part.parts if reverse else reversed(part.parts))
+      else:
+        yield part
+
+  def _materialize(self):
+    if self.flat is None:
+      # First occurrence fixes insertion order; last occurrence fixes value,
+      # just as successive dict.update calls did. Each pass visits a shared
+      # metadata node once, even when different variables have the same name.
+      result = {}
+      for leaf in self._leaves():
+        result.update(leaf)
+      last = {}
+      for leaf in self._leaves(reverse=True):
+        for name, value in leaf.items():
+          last.setdefault(name, value)
+      result.update(last)
+      self.flat = result
+    return self.flat
+
+  def __iter__(self):
+    return iter(self._materialize())
+
+  def __len__(self):
+    return len(self._materialize())
+
+  def __getitem__(self, name):
+    return self._materialize()[name]
 
 
 class _TypeKeys:
@@ -57,6 +102,116 @@ class _Memo(dict):
     super().__init__()
     self.type_keys = _TypeKeys()
     self.arguments = {}
+    self.sources = {}
+    self.metadata = {}
+    self.dependencies = {}
+
+
+def _check_value_source(value, state):
+  """Discover immutable result dependencies once; check their owners each use."""
+  from ..objects.terms import Data, check_term
+  from ..utility.procfork import check
+  check()
+  memo = state[0].dependencies
+  dependencies = memo.get(id(value))
+  if dependencies is None:
+    found, seen = {}, set()
+    stack = [value]
+    while stack:
+      item = stack.pop()
+      if id(item) in seen:
+        continue
+      seen.add(id(item))
+      if isinstance(item, Data):
+        # Only conversion-owned immutable results reach this walk. Their
+        # forms contain their constructor and the same children as these
+        # value arguments; literal wrappers add no dependencies. Keep the
+        # first term for each owner/session, preserving stale diagnostics.
+        symbol = getattr(item, '.symbol')
+        key = id(item._interp), id(item._session), id(symbol._module)
+        found.setdefault(key, item)
+        stack.extend(reversed(item._value_args))
+      elif isinstance(item, tuple):
+        stack.extend(reversed(item))
+    dependencies = memo[id(value)] = tuple(found.values())
+  modules = set()
+  for item in dependencies:
+    check_term(item, modules)
+
+
+def _value_source(interp, value, memo):
+  """Rebuild a converted value's source form, retaining immutable tuples."""
+  from ..objects.terms import Term, ValueList, _ScalarValues, _convert
+  state = _conversion.get()
+  root = [None]
+  stack = [(value, root, 0, False)]
+  while stack:
+    value, target, index, finish = stack.pop()
+    if finish:
+      converted = tuple(target[index])
+      target[index] = converted
+      # A tuple containing a mutable list must still get an independent
+      # source list at each occurrence. Pin inputs against identity reuse.
+      if all(isinstance(x, Term) or type(x) in (bool, int, float, str)
+          or id(x) in memo
+          for x in value):
+        memo[id(value)] = value, converted
+    elif isinstance(value, tuple) and id(value) in memo:
+      target[index] = memo[id(value)][1]
+    elif isinstance(value, (tuple, list)):
+      scalars = _ScalarValues.of(value)
+      if scalars is not None:
+        target[index] = scalars
+        continue
+      if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
+        # Keep the source converter's exact validation and error.
+        target[index] = _convert(interp, value)
+        continue
+      children = ValueList([None] * len(value))
+      target[index] = children
+      if isinstance(value, tuple):
+        stack.append((value, target, index, True))
+      stack.extend((value[i], children, i, False)
+          for i in reversed(range(len(value))))
+    elif isinstance(value, Term) and state is not None and id(value) in state[1]:
+      _check_value_source(value, state)
+      target[index] = value
+    else:
+      target[index] = _convert(interp, value)
+  return root[0]
+
+
+def _value_metadata(args, sources, retained):
+  """Keep ordered edges, including repeated edges to shared containers."""
+  from ..objects.terms import Term
+  root = []
+  memo = {}
+  stack = [(arg, root, False) for arg in reversed(args)]
+  while stack:
+    arg, parts, finish = stack.pop()
+    if finish:
+      arg.parts = tuple(parts)
+    elif isinstance(arg, Term):
+      parts.append(arg._free_vars)
+    elif isinstance(arg, (list, tuple)):
+      found = memo.get(id(arg))
+      if found is None:
+        found = retained.get(id(arg))
+      if found is not None:
+        parts.append(found)
+        continue
+      children = []
+      # Finish after the children, retaining a node for every container.
+      found = _FreeVars(())
+      memo[id(arg)] = found
+      # Source-form memo entries pin tuples without mutable containers.
+      # Other containers are memoized only during this metadata snapshot.
+      if id(arg) in sources:
+        retained[id(arg)] = found
+      parts.append(found)
+      stack.append((found, children, True))
+      stack.extend((child, children, False) for child in reversed(arg))
+  return _FreeVars(root)
 
 
 def _immutable(value, completed):
@@ -357,7 +512,7 @@ class ToPython(object):
       return self._value(value, args, typeexpr, cls, symbol)
 
   def _value(self, node, args, typeexpr, cls=None, symbol=None):
-    from ..objects.terms import Data, Symbol, Term, _convert, unqualify, _write_term
+    from ..objects.terms import Data, Symbol, Term, unqualify, _write_term
     from ..typecheck import builder
     if symbol is None:
       symbol = self._symbol(node.info)
@@ -375,16 +530,13 @@ class ToPython(object):
     _write_term(result, '_value_args', tuple(args))
     # Child terms were just converted in this session. Reuse their metadata
     # without walking their whole subtrees at each enclosing constructor.
-    _write_term(result, '_args', tuple(a if isinstance(a, Term) else _convert(self.interp, a) for a in args))
+    state = _conversion.get()
+    sources = state[0].sources if state is not None else {}
+    retained = state[0].metadata if state is not None else {}
+    _write_term(result, '_args', tuple(a if isinstance(a, Term) else
+        _value_source(self.interp, a, sources) for a in args))
     _write_term(result, '_form', [symbol, *result._args])
-    _write_term(result, '_free_vars', {})
-    stack = list(reversed(args))
-    while stack:
-      arg = stack.pop()
-      if isinstance(arg, Term):
-        result._free_vars.update(arg._free_vars)
-      elif isinstance(arg, (list, tuple)):
-        stack.extend(reversed(arg))
+    _write_term(result, '_free_vars', _value_metadata(args, sources, retained))
     _write_term(result, '_signature', unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr)))
     if typeexpr is None:
       b = builder.TypedBuilder(self.interp)
@@ -414,15 +566,20 @@ def _argument_types(scheme, typeexpr, n, partial=False):
     params.append(result.domain)
     result = result.range
   mapping = {}
-  def match(pattern, actual):
+  stack, seen = [(result, typeexpr)], set()
+  while stack:
+    pattern, actual = stack.pop()
+    key = id(pattern), id(actual)
+    if key in seen:
+      continue
+    seen.add(key)
     if isinstance(pattern, fc.TVar) and actual is not None:
       mapping.setdefault(pattern.index, actual)
     elif isinstance(pattern, fc.TCons) and isinstance(actual, fc.TCons) and pattern.name == actual.name:
-      for p, a in zip(pattern.args, actual.args): match(p, a)
+      stack.extend(reversed(list(zip(pattern.args, actual.args))))
     elif isinstance(pattern, fc.FuncType) and isinstance(actual, fc.FuncType):
-      match(pattern.domain, actual.domain)
-      match(pattern.range, actual.range)
-  match(result, typeexpr)
+      stack.append((pattern.range, actual.range))
+      stack.append((pattern.domain, actual.domain))
   from ..typecheck.defaulting import substitute
   return [substitute(p, mapping) for p in params[:n]] + [None] * max(0, n - len(params))
 
