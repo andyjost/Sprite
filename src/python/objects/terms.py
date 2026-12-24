@@ -906,18 +906,46 @@ def _unpickle_type(state):
 
 class _RestoredField:
   '''Keep a container, its native node and its immediate dependencies alive.'''
-  def __init__(self, value, node, children, form, ty):
+  def __init__(self, value, node, children, form, ty, type_keys):
     self.value, self.node, self.children, self.form = value, node, children, form
     self.type = ty
-    self.type_keys = None
+    self.type_keys = type_keys
+
+
+class _PickleTypeKey:
+  '''An identity token for one live, interned type structure.'''
+  __slots__ = ('__weakref__',)
+
+
+class _PickleTypeStructures:
+  '''Share structural tokens, without keeping discarded schemas alive.
+
+  This supplies _TypeKeys' interning table. Keys contain immediate child
+  tokens, so hashing and equality never descend through a type graph.
+  The weak values disappear when their last schema memo releases them.
+  '''
+  def __init__(self):
+    import weakref
+    self.entries = weakref.WeakValueDictionary()
+
+  def __len__(self):
+    return len(self.entries)
+
+  def setdefault(self, key, default):
+    found = self.entries.get(key)
+    if found is None:
+      found = self.entries[key] = _PickleTypeKey()
+    return found
 
 
 class _RestoredSignature:
-  def __init__(self, cls, state):
-    from ..interpreter.conversions import _argument_types
+  def __init__(self, cls, state, structures):
+    from ..interpreter.conversions import _argument_types, _TypeKeys
     self.cls = cls
     self.type = _unpickle_type(state)
     self.fields = _argument_types(cls.symbol._info._get_scheme(), self.type, cls.symbol.arity)
+    self.type_keys = _TypeKeys()
+    self.type_keys.structures = structures
 
 
 class _RestoreFields:
@@ -936,17 +964,20 @@ class _RestoreFields:
       cached = getattr(interp, '_pickle_field_cache', None)
       if cached is None or cached[0] is not interp._session:
         cached = interp._pickle_field_cache = (interp._session,
-            weakref.WeakValueDictionary(), weakref.WeakValueDictionary())
-      self.memo, self.signatures = cached[1:]
+            weakref.WeakValueDictionary(), weakref.WeakValueDictionary(),
+            _PickleTypeStructures())
+      self.memo, self.signatures = cached[1:3]
+      self.structures = cached[3]
 
   def signature(self, cls, state):
     key = id(cls), state
     with self.interp._state_lock:
       found = self.signatures.get(key)
     if found is None:
-      found = _RestoredSignature(cls, state)
+      found = _RestoredSignature(cls, state, self.structures)
       with self.interp._state_lock:
         self.signatures[key] = found
+    self.field_types = found.type_keys
     return found
 
   def __call__(self, value, ty):
@@ -957,12 +988,9 @@ class _RestoreFields:
       with self.interp._state_lock:
         found = self.memo.get(id(item))
         if found is not None and found.type is not ty:
-          # The weakly indexed field owns these keys. Repeated reductions
-          # compare each distinct schema once, without retaining other loads.
-          if found.type_keys is None:
-            from ..interpreter.conversions import _TypeKeys
-            found.type_keys = _TypeKeys()
-          if found.type_keys(found.type) != found.type_keys(ty):
+          # Fields and reductions of one signature share its traversal memo.
+          # Compare canonical tokens without copying schemas between memos.
+          if found.type_keys(found.type) is not self.field_types(ty):
             raise pickle.UnpicklingError('a shared Curry pickle field has incompatible types')
       return found
     found = lookup(value, ty)
@@ -1011,7 +1039,8 @@ class _RestoreFields:
     else:
       form = value
     children = tuple(children)
-    return _RestoredField(value, self._node(value, ty, children), children, form, ty)
+    return _RestoredField(value, self._node(value, ty, children), children, form,
+                          ty, self.field_types)
 
   def _node(self, value, ty, children):
     import pickle

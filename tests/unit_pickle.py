@@ -311,6 +311,82 @@ class TestPickle(cytest.TestCase):
     self.assertLessEqual(counts[1], 3 * counts[0])
     self.assertLessEqual(counts[1], 30 * 40)
 
+  def test_shared_fields_share_type_schema_work(self):
+    from curry.interpreter import conversions
+    import gc
+    counts, storage = [], []
+    for size in (20, 40):
+      schema = '[' * (size + 1) + 'Bool' + ']' * (size + 1)
+      a = curry.eval(self.p.Just(curry.term([], type=schema))).one()
+      b = curry.eval(self.p.Right(curry.term([], type=schema))).one()
+      a.args[0].extend([] for _ in range(size))
+      b.args[0].extend(a.args[0])
+      payload = pickle.dumps((a, b))
+      # Wrap the operation itself: comprehensions have separate frames on
+      # Python 3.11, so filtering a profile by the caller misses their work.
+      with patch.object(conversions, 'id', wraps=id, create=True) as visits:
+        restored = pickle.loads(payload)
+      counts.append(visits.call_count)
+      print('shared fields size=%d type_visits=%d bytes=%d'
+            % (size, visits.call_count, len(payload)))
+      left, right = restored
+      self.assertIsNot(left.args[0], right.args[0])
+      for i in range(size):
+        self.assertIs(left.args[0][i], right.args[0][i])
+        self.assertIs(left._pickle_fields[0].children[i].node,
+                      right._pickle_fields[0].children[i].node)
+      self.assertEqual(len({id(item) for item in left.args[0]}), size)
+      memos = {id(record.type_keys): record.type_keys
+               for parent in restored
+               for record in (parent._pickle_fields[0],
+                              *parent._pickle_fields[0].children)
+               if record.type_keys is not None}
+      retained = sum(len(memo.seen) for memo in memos.values())
+      structures = next(iter(memos.values())).structures
+      storage.append((size, len(memos), retained, len(structures)))
+      print('shared fields size=%d retained_type_nodes=%d structures=%d'
+            % (size, retained, len(structures)))
+      del restored, left, right, memos
+      gc.collect()
+      storage[-1] += (len(structures),)
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 3 * counts[0])
+    self.assertLessEqual(counts[1], 40 * 40)
+    for size, memos, retained, structures, released in storage:
+      self.assertEqual(memos, 2)
+      self.assertLessEqual(retained, 20 * size)
+      self.assertLessEqual(structures, 10 * size)
+      self.assertEqual(released, 0)
+
+  def test_shared_fields_incompatible_schemas(self):
+    a = curry.eval(self.p.Just(curry.term([], type='[[Bool]]'))).one()
+    b = curry.eval(self.p.Right(curry.term([], type='[[Int]]'))).one()
+    shared = []
+    a.args[0].append(shared)
+    b.args[0].append(shared)
+    with self.assertRaisesRegex(pickle.UnpicklingError,
+                                'shared Curry pickle field has incompatible types'):
+      pickle.loads(pickle.dumps((a, b)))
+
+  def test_shared_schema_keys_release_at_depth_100000(self):
+    from curry.interpreter.conversions import _TypeKeys
+    from curry.objects.terms import _PickleTypeStructures
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    import gc
+    structures = _PickleTypeStructures()
+    keys = [_TypeKeys(), _TypeKeys()]
+    roots = []
+    for memo in keys:
+      memo.structures = structures
+      ty = fc.TCons(('Prelude', 'Bool'), [])
+      for _ in range(100000):
+        ty = fc.TCons(('Prelude', '[]'), [ty])
+      roots.append(memo(ty))
+    self.assertIs(roots[0], roots[1])
+    del roots, keys, memo
+    gc.collect()
+    self.assertEqual(len(structures), 0)
+
   def test_saved_type_and_version(self):
     from curry.objects.terms import _unpickle_type
     with self.assertRaisesRegex(pickle.UnpicklingError, 'version'):
