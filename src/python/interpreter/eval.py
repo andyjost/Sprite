@@ -91,15 +91,30 @@ class _Variables:
     self.interp = interp
     self.source = tuple(v for v in source if not getattr(v, '_anonymous', False))
     self.foreign = {}
+    self.begin_value()
 
-  def __call__(self, node):
-    vid = inspect.get_freevar_id(node)
+  def begin_value(self):
+    # A later answer (or stream event) can realize another PythonFree
+    # allocator. Defer the index until conversion actually needs a variable.
+    self.held = None
+
+  def _index(self):
+    held_vars = {}
     for var in self.source:
       held = var._marker._shared(self.interp)
       if held is not None:
         held = _follow(held)
-        if inspect.isa_freevar(held) and inspect.get_freevar_id(held) == vid:
-          return var
+        if inspect.isa_freevar(held):
+          # Preserve the first source identity when markers share an id.
+          held_vars.setdefault(inspect.get_freevar_id(held), var)
+    self.held = held_vars
+
+  def __call__(self, node):
+    vid = inspect.get_freevar_id(node)
+    if self.held is None:
+      self._index()
+    if vid in self.held:
+      return self.held[vid]
     if vid not in self.foreign:
       var = Var(self.interp)
       var._marker._share(self.interp, node)
@@ -108,8 +123,12 @@ class _Variables:
 
 
 def _converter(interp, typeexpr, variables):
-  to_python = conversions.ToPython(variable=_Variables(interp, variables), interp=interp)
-  return lambda ip, value: to_python(value, typeexpr=_under_io(typeexpr))
+  variables = _Variables(interp, variables)
+  to_python = conversions.ToPython(variable=variables, interp=interp)
+  def convert(ip, value):
+    variables.begin_value()
+    return to_python(value, typeexpr=_under_io(typeexpr))
+  return convert
 
 
 def _live_values(interp, session, values):
@@ -273,7 +292,8 @@ def stream(interp, action):
   return_io = make(interp._symbol('Prelude.returnIO'),
       partial_info=interp.backend.fundamental_symbols.PartApplic)
   goal._expr = make(interp._symbol('Prelude.$!!'), return_io, goal.expr)
-  convert = conversions.ToPython(variable=_Variables(interp, variables), interp=interp)
+  variables = _Variables(interp, variables)
+  convert = conversions.ToPython(variable=variables, interp=interp)
   def run():
     if interp._session is not session:
       raise StaleError('the interpreter was reset before consuming the stream')
@@ -285,6 +305,7 @@ def stream(interp, action):
     abandoned = False
     try:
       for output, value in _live_values(interp, session, events):
+        variables.begin_value()
         if output:
           item, printer = value.successors
           yield convert(item, typeexpr=_yield_type(interp, printer))
