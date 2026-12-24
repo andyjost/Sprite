@@ -95,8 +95,7 @@ def make_node(info, *args, **kwds):
   from ....common import F_INT_TYPE
   if info.flags & 0xf == F_INT_TYPE and args and isinstance(args[0], int):
     if not -2 ** 63 <= args[0] < 2 ** 63:
-      from ....utility.strings import int_text
-      node = make_integer(int_text(args[0]))
+      node = make_integer(args[0])
       if target is not None:
         target.forward_to(node)
         return target

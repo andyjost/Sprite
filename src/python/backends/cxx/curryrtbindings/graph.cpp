@@ -1,6 +1,7 @@
 #include "curryrt/bigint.hpp"
 #include "curryrt/evaluation_test.hpp"
 #include "heap.hpp"
+#include "integer.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -531,7 +532,7 @@ namespace curryrt { namespace python
       .def("successor"
           , [](Node & self, index_type pos) -> py::object {
               if(is_bigint(&self) && pos == 0)
-                return py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self));
+                return integer_to_python(&self);
               return py::cast(Expr(self.successor(pos)));
             }
           , curryrt::python::heap_access{})
@@ -539,7 +540,7 @@ namespace curryrt { namespace python
           , [](Node & self) -> std::vector<py::object>
             {
               if(is_bigint(&self))
-                return {py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self))};
+                return {integer_to_python(&self)};
               std::vector<py::object> vec;
               for(index_type i=0; i<self.size(); ++i)
                 vec.push_back(py::cast(Expr(self.successor(i))));
@@ -600,7 +601,7 @@ namespace curryrt { namespace python
               if(pos < 0)
                 pos += arity;
               if(is_bigint(&self))
-                return py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self));
+                return integer_to_python(&self);
               return py::cast(Expr(self[static_cast<index_type>(pos)]));
             }
           , curryrt::python::heap_access{})
@@ -616,6 +617,13 @@ namespace curryrt { namespace python
     mod.def("make_integer", [](std::string const & digits) {
       return integer(digits.c_str());
     }, reference, curryrt::python::heap_access{});
+    mod.def("make_integer", [](py::int_ value) {
+      return curryrt::python::integer_from_python(value);
+    }, reference, curryrt::python::heap_access{});
+    mod.def("_integer_import_work", &integer_import_work,
+        curryrt::python::heap_access{});
+    mod.def("_integer_export_work", &integer_export_work,
+        curryrt::python::heap_access{});
     mod.def("bigint_live_count", &bigint_live_count, curryrt::python::heap_access{});
 
     // The collector.  See curryrt/graph/gc/wdgc.cpp.

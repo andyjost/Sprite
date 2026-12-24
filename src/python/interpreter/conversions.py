@@ -6,6 +6,7 @@ and Python.
 from .. import backends, exceptions, inspect
 from ..toolchain.flat2icurry import flatcurry as fc
 import numbers
+from collections.abc import Mapping
 from contextvars import ContextVar
 
 __all__ = ['currytype', 'topython', 'unbox']
@@ -13,6 +14,50 @@ __all__ = ['currytype', 'topython', 'unbox']
 LIST = ('Prelude', '[]')
 CHAR = ('Prelude', 'Char')
 _conversion = ContextVar('python_value_conversion', default=None)
+
+
+class _FreeVars(Mapping):
+  """Shared metadata edges; flatten only the map a caller actually reads."""
+  def __init__(self, parts):
+    self.parts = tuple(parts)
+    self.flat = None
+
+  def _leaves(self, reverse=False):
+    seen, stack = set(), [self]
+    while stack:
+      part = stack.pop()
+      if id(part) in seen:
+        continue
+      seen.add(id(part))
+      if isinstance(part, _FreeVars):
+        stack.extend(part.parts if reverse else reversed(part.parts))
+      else:
+        yield part
+
+  def _materialize(self):
+    if self.flat is None:
+      # First occurrence fixes insertion order; last occurrence fixes value,
+      # just as successive dict.update calls did. Each pass visits a shared
+      # metadata node once, even when different variables have the same name.
+      result = {}
+      for leaf in self._leaves():
+        result.update(leaf)
+      last = {}
+      for leaf in self._leaves(reverse=True):
+        for name, value in leaf.items():
+          last.setdefault(name, value)
+      result.update(last)
+      self.flat = result
+    return self.flat
+
+  def __iter__(self):
+    return iter(self._materialize())
+
+  def __len__(self):
+    return len(self._materialize())
+
+  def __getitem__(self, name):
+    return self._materialize()[name]
 
 
 class _TypeKeys:
@@ -371,14 +416,15 @@ class ToPython(object):
     # without walking their whole subtrees at each enclosing constructor.
     _write_term(result, '_args', tuple(a if isinstance(a, Term) else _convert(self.interp, a) for a in args))
     _write_term(result, '_form', [symbol, *result._args])
-    _write_term(result, '_free_vars', {})
+    parts = []
     stack = list(reversed(args))
     while stack:
       arg = stack.pop()
       if isinstance(arg, Term):
-        result._free_vars.update(arg._free_vars)
+        parts.append(arg._free_vars)
       elif isinstance(arg, (list, tuple)):
         stack.extend(reversed(arg))
+    _write_term(result, '_free_vars', _FreeVars(parts))
     _write_term(result, '_signature', unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr)))
     if typeexpr is None:
       b = builder.TypedBuilder(self.interp)

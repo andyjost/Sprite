@@ -1,6 +1,7 @@
 #include "curryrt/bigint.hpp"
 #include "curryrt/evaluation.hpp"
 #include "heap.hpp"
+#include "integer.hpp"
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -138,7 +139,7 @@ namespace
       int overflow = 0;
       PyLong_AsLongAndOverflow(tup[1].ptr(), &overflow);
       if(overflow)
-        return integer(py::module_::import("curry.utility.strings").attr("int_text")(tup[1]).cast<std::string>().c_str(), true);
+        return curryrt::python::integer_from_python(tup[1], true);
       return int_literal(int_literal_value(tup[1]));
     }
     if(kind == "C")
