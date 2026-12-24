@@ -3,10 +3,14 @@
 import re
 from ..exceptions import StaleError
 from ..utility import locking
+from ..typecheck import builder
+from ..toolchain.flat2icurry import flatcurry as fc
+from ..interpreter.conversions import _argument_types, _component_types, _element_type, _is_char
 
 from .terms import (
     Char, ConstructorClass, Data, DataClass, Function, Term, Values
   , check_module, _graph_key, _unapplied_key, variable_nodes, _write_term
+  , _call_symbol
   )
 
 
@@ -27,34 +31,41 @@ class _ConstructorMeta(type):
     # A stale owner must fail before the term cache's reentrant-entry check.
     module = cls.symbol._module
     check_module(module)
-    term = Term.from_symbol(cls.symbol._info, module)
-    if args:
-      term = term(*args)
-    elif cls.symbol.arity:
-      return term()
+    locking.check_entry()
+    interp = getattr(module, '.interp')
+    plan = builder.CallPlan.of(interp, cls.symbol)
+    arity = len(plan.params) if plan is not None else cls.symbol.arity
+    if args and plan is not None:
+      term = _call_symbol(interp, cls.symbol, args, plan=plan)
+    else:
+      term = Term.from_symbol(cls.symbol._info, module)
+      if args:
+        term = term(*args)
+      elif arity:
+        return term()
     if args and all(isinstance(arg, Data) for arg in args) \
         and getattr(term, '_typeexpr', None) is not None and term._reused_nodes:
       result = object.__new__(cls)
       _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
       _write_term(result, '_value_args', tuple(args))
-      _write_term(result, '_value_immutable', not _newtype(cls) and all(
+      _write_term(result, '_value_immutable', (plan is not None or not _newtype(cls)) and all(
           getattr(arg, '_value_immutable', False) for arg in args))
-      from ..interpreter.conversions import _argument_types
-      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      types = plan.params if plan is not None else _argument_types(
+          cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
       # A fixed parent can still contain a polymorphic child retained by
       # this released shortcut. Such a parent must be evaluated beside a
       # literal, even though its converted fields are immutable.
-      _write_term(result, '.value_normalized', len(args) == cls.symbol.arity and all(
+      _write_term(result, '.value_normalized', len(args) == arity and all(
           normalize.safe(arg, ty) for arg, ty in zip(args, types)))
       return result
-    if len(args) == cls.symbol.arity and _values(args):
-      from ..interpreter.conversions import _argument_types
-      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+    if len(args) == arity and _values(args):
+      types = plan.params if plan is not None else _argument_types(
+          cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
       # A class-constrained expression, a specialized child or an opaque
       # value needs the released whole-goal cardinality and type semantics.
-      if not _newtype(cls) and not getattr(term._scheme, 'context', ()) and all(
+      if (plan is not None or not _newtype(cls)) and not getattr(term._scheme, 'context', ()) and all(
           normalize.safe(arg, ty) for arg, ty in zip(args, types)):
         fields = tuple(normalize(arg, ty) for arg, ty in zip(args, types))
         result = object.__new__(cls)
@@ -125,7 +136,6 @@ def _newtype(cls):
   if not isinstance(cls, _ConstructorMeta):
     return False
   if '.newtype' not in cls.__dict__:
-    from ..toolchain.flat2icurry import flatcurry as fc
     interp = getattr(cls.symbol._module, '.interp')
     setattr(cls, '.newtype', isinstance(interp.sigtable.type_decl(cls.datatype.fullname), fc.TypeNew))
   return cls.__dict__['.newtype']
@@ -135,11 +145,16 @@ class _LiteralFields:
   '''Normalize only total builtin literals beside unchanged immutable data.'''
   def __init__(self, interp):
     self.interp = interp
+    self.memo = {}
+    self.builtin_types = {}
 
   def immutable(self, value):
-    pending = [value]
+    pending, seen = [value], set()
     while pending:
       value = pending.pop()
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       if isinstance(value, tuple):
         pending.extend(value)
       elif type(value) not in (bool, int, float, str) and not (
@@ -148,11 +163,14 @@ class _LiteralFields:
     return True
 
   def safe(self, arg, typeexpr):
-    from ..toolchain.flat2icurry import flatcurry as fc
-    from ..interpreter.conversions import _element_type
+    seen = set()
     pending = [(arg, typeexpr, True)]
     while pending:
       value, ty, data_allowed = pending.pop()
+      key = id(value), id(ty), data_allowed
+      if key in seen:
+        continue
+      seen.add(key)
       if data_allowed and isinstance(value, Data):
         if not (getattr(value, '.value_normalized', False)
             and getattr(value, '_value_immutable', False)
@@ -192,41 +210,63 @@ class _LiteralFields:
         return False
     return True
 
-  @staticmethod
-  def builtin_type(ty):
-    from ..toolchain.flat2icurry import flatcurry as fc
-    pending = [ty]
+  def builtin_type(self, ty):
+    # Cache every descendant, not just the root: safe() asks about each
+    # nested list's element type in the same normalization operation.
+    memo = self.builtin_types
+    pending = [(ty, False)]
     while pending:
-      ty = pending.pop()
-      if not isinstance(ty, fc.TCons) or ty.name[0] != 'Prelude':
-        return False
-      name = ty.name[1]
-      if name in ('Int', 'Float', 'Char', 'Bool') and not ty.args:
+      item, finish = pending.pop()
+      key = id(item)
+      if key in memo:
         continue
-      if (name == '[]' and len(ty.args) == 1) or (
-          name == '(' + ',' * (len(ty.args) - 1) + ')'
-          and len(ty.args) != 1):
-        pending.extend(ty.args)
+      children = None
+      if isinstance(item, fc.TCons) and item.name[0] == 'Prelude':
+        name = item.name[1]
+        if name in ('Int', 'Float', 'Char', 'Bool') and not item.args:
+          children = ()
+        elif (name == '[]' and len(item.args) == 1) or (
+            name == '(' + ',' * (len(item.args) - 1) + ')'
+            and len(item.args) != 1):
+          children = item.args
+      if children is None:
+        memo[key] = item, False
+      elif not finish:
+        pending.append((item, True))
+        pending.extend((child, False) for child in children)
       else:
-        return False
-    return True
+        memo[key] = item, all(memo[id(child)][1] for child in children)
+    return memo[id(ty)][1]
 
   def __call__(self, arg, typeexpr):
-    stack = [self._steps(arg, typeexpr)]
+    from ..interpreter.conversions import _TypeKeys
+    if not hasattr(self, 'type_keys'):
+      self.type_keys = _TypeKeys()
+    def frame(value, ty):
+      return (id(value), self.type_keys(ty)), value, self._steps(value, ty)
+    first = frame(arg, typeexpr)
+    if first[0] in self.memo:
+      return self.memo[first[0]][1]
+    stack = [first]
     result, ready = None, False
     while stack:
       try:
-        child, ty = stack[-1].send(result) if ready else next(stack[-1])
+        steps = stack[-1][2]
+        child, ty = steps.send(result) if ready else next(steps)
       except StopIteration as done:
         result, ready = done.value, True
-        stack.pop()
+        key, value, _ = stack.pop()
+        self.memo[key] = value, result
       else:
-        stack.append(self._steps(child, ty))
-        ready = False
+        childframe = frame(child, ty)
+        if childframe[0] in self.memo:
+          result, ready = self.memo[childframe[0]][1], True
+        else:
+          stack.append(childframe)
+          ready = False
     return result
 
   def _steps(self, arg, typeexpr):
-    from ..interpreter.conversions import _component_types, _element_type
     if isinstance(arg, Data):
       return arg
     if isinstance(arg, tuple):
@@ -239,15 +279,30 @@ class _LiteralFields:
       values = []
       for x in arg:
         values.append((yield x, _element_type(typeexpr)))
-      from ..interpreter.conversions import _is_char
       return ''.join(values) if _is_char(_element_type(typeexpr)) else values
+    return self._literal(arg, typeexpr)
+
+  def _literal(self, arg, typeexpr):
+    # safe() already checked these exact builtin literals and their types.
+    # Evaluating another typed goal per scalar repeats construction, defaulting
+    # and conversion without changing its value.
+    if type(arg) in (bool, int, float, str, Char):
+      if isinstance(typeexpr, fc.TCons):
+        if typeexpr.name == ('Prelude', 'Float'):
+          return float(arg)
+        if typeexpr.name == ('Prelude', 'Char'):
+          return Char(arg)
+        return arg
     return self.interp._eval(Term(self.interp, arg, annotation=typeexpr)).one()
 
 
 def _values(args):
-  pending = list(args)
+  pending, seen = list(args), set()
   while pending:
     arg = pending.pop()
+    if id(arg) in seen:
+      continue
+    seen.add(id(arg))
     if isinstance(arg, (list, tuple)):
       pending.extend(arg)
     elif isinstance(arg, Term):
@@ -298,6 +353,9 @@ class _MetadataField(property):
 def build_classes(interp, module):
   '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
+  # A deliberate rebuild must not serve classes or values from the old table.
+  # Invalidate before any class is replaced, including a partial rebuild.
+  getattr(module, '.public_symbols').clear()
   if not getattr(module, '.types'):
     return
   metadata._fields = _record_fields(module)
@@ -333,10 +391,15 @@ def build_classes(interp, module):
 def module_symbol(info, module):
   '''Return the constructor class, nullary value, or ordinary term.'''
   locking.check_entry()
+  from . import _copy_module_value
+  cache = getattr(module, '.public_symbols')
   cls = getattr(module, '.info')._classes.get(info.name)
   if cls is None:
-    return Term.from_symbol(info, module)
+    result = Term.from_symbol(info, module)
+    cache[info] = (result, getattr(result, '.symbol'), None)
+    return _copy_module_value(result)
   if cls.symbol.arity:
+    cache[info] = (cls, cls.symbol, cls)
     return cls
   # A nullary constructor is already in normal form. No evaluation runs.
   from ..interpreter.conversions import ToPython
@@ -344,4 +407,5 @@ def module_symbol(info, module):
   result = ToPython(interp=term._interp)(term._node)
   _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
   _write_term(result, '.value_normalized', True)
-  return result
+  cache[info] = (result, getattr(result, '.symbol'), cls)
+  return _copy_module_value(result)

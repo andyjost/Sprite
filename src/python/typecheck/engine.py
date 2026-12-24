@@ -198,7 +198,7 @@ def spec_of(*args):
   application and any other list as a Curry list; a tuple; a free marker;
   a choice marker as a call of ``Prelude.?``; an iterator.
   '''
-  from ..objects.terms import Term, ValueList
+  from ..objects.terms import Term, ValueList, _ScalarValues
   from ..objects.classes import constructor_term
   if args:
     args = (constructor_term(args[0]), *args[1:])
@@ -215,6 +215,8 @@ def spec_of(*args):
         'invalid arguments after %r' % (args[0],) if args else 'no expression'
       )
   arg = args[0]
+  if isinstance(arg, _ScalarValues):
+    return List(arg.forms())
   if isinstance(arg, Spec):
     return arg
   if isinstance(arg, CurryNodeInfo):
@@ -292,6 +294,7 @@ class Problem:
     self.knowns = []
     self.iters = []
     self._markers = {}
+    self._ground_types = {}
     self._env_vars = []
     self._current = None
     self._newtypes = {}
@@ -515,7 +518,7 @@ class Problem:
 
   def _unify(self, actual, expected, spec):
     try:
-      unify.unify(actual, expected, self.arity, self._on_bind)
+      unify.unify(actual, expected, self.arity, self._on_bind, self._ground_types)
     except unify.UnifyError as err:
       raise self._mismatch(spec, actual, expected, err) from None
 

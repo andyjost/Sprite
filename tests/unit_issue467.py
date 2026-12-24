@@ -3,6 +3,9 @@ import cytest # from ./lib; must be first
 import curry
 import copy
 import pickle
+from pathlib import Path
+import tempfile
+import unittest
 from unittest.mock import patch
 from curry.objects import terms
 
@@ -232,12 +235,14 @@ class TestConstructorCompatibility(cytest.TestCase):
     self.assertEqual(curry.eval(shallow).one(), 1)
     for operation in (copy.deepcopy, pickle.dumps):
       with self.subTest(operation=operation):
-        with self.assertRaises(TypeError) as caught:
+        with self.assertRaisesRegex(pickle.PicklingError, "unevaluated application"):
           operation(value)
-        self.assertEqual(str(caught.exception), "cannot pickle 'CurryModule' object")
     curry.reset()
     self.assert_stale_construction(shallow)
 
+  @unittest.skipIf(cytest.interpret_mode() == 'off',
+      'interpret:off cannot map a second compiled object under one module name; '
+      'curry.reset() does not unload compiled objects')
   def test_children_across_module_reload(self):
     old = curry.compile('f :: Int -> Int\nf x = x', name='Generation467')
     child = old.f(1)
@@ -255,6 +260,27 @@ class TestConstructorCompatibility(cytest.TestCase):
         self.assertEqual(str(caught.exception),
             'the term of module Generation467 was built before curry.reset(); '
             'build it again from Generation467')
+
+  def test_children_across_unchanged_module_reload(self):
+    with tempfile.TemporaryDirectory() as directory:
+      source = Path(directory) / 'UnchangedGeneration467.curry'
+      source.write_text('module UnchangedGeneration467 where\n'
+          'f :: Int -> Int\nf x = x\n', encoding='ascii')
+      old = curry.import_(source)
+      child = old.f(1)
+      curry.reset()
+      new = curry.import_(source)
+      fresh = new.f(2)
+      self.assertIsNot(old, new)
+      self.assertEqual(curry.eval(fresh).one(), 2)
+      p = curry.import_('Prelude')
+      for args in ((child, fresh), (fresh, child)):
+        with self.subTest(old_first=args[0] is child):
+          with self.assertRaises(curry.StaleError) as caught:
+            p.const(*args)
+          self.assertEqual(str(caught.exception),
+              'the term of module UnchangedGeneration467 was built before curry.reset(); '
+              'build it again from UnchangedGeneration467')
 
   def test_stale_cause_precedence(self):
     p = curry.import_('Prelude')

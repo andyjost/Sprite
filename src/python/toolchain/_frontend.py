@@ -260,7 +260,7 @@ def searchdirs(file_in, currypath):
     # A direct file API establishes source-file scope. Pipeline callers
     # already supplied the resolved path, including any explicit-file root.
     dirs.insert(0, source_root(file_in))
-  dirs.append(config.system_curry_path())
+  dirs.extend(config.installed_curry_paths())
   seen = set()
   unique = []
   for dirname in dirs:
@@ -295,11 +295,11 @@ def flatcurry_dirs(file_in, currypath):
   library belong to the installation, which ``make stage`` makes, and
   their committed ICurry pairs with the text of the front end.
   '''
-  system = os.path.abspath(config.system_curry_path())
+  system = [os.path.abspath(root) for root in config.installed_curry_paths()]
   return [
       os.path.join(dirname, '.curry', config.frontend_subdir())
           for dirname in searchdirs(file_in, currypath)
-          if os.path.abspath(dirname) != system
+          if os.path.abspath(dirname) not in system
     ]
 
 def _flatcurry_stamps(dirs):

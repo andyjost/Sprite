@@ -61,32 +61,21 @@ class TestImmutableTerms(cytest.TestCase):
         self.assertIs(shallow._operator_modules, value._operator_modules)
         self.assertEqual(curry.show(shallow), curry.show(value))
         self.assertEqual(curry.typeof(shallow), curry.typeof(value))
-        # Live terms already cannot deepcopy/pickle their runtime ownership.
-        # Pin the old outcome with the pre-guard writer in this scope only.
+        # Held terms name their pickle refusal; constructor values use the
+        # value reduction instead. A deepcopy memo cannot bypass this rule.
         for operation in (copy.deepcopy, pickle.dumps):
-          with patch.object(Term, '__setattr__', object.__setattr__):
-            with self.assertRaises(TypeError) as previous:
-              operation(value)
-          with self.assertRaises(type(previous.exception)) as current:
+          with self.assertRaisesRegex(pickle.PicklingError, 'cannot pickle Curry'):
             operation(value)
-          self.assertEqual(str(current.exception), str(previous.exception))
-        # Callers can supply a deepcopy memo retaining opaque runtime objects.
         memo = {id(item): item for name, item in value.__dict__.items()
                 if name != 'payload'}
         memo[id(value._operator_modules)] = value._operator_modules
-        deep = copy.deepcopy(value, memo)
-        self.assertIs(type(deep), cls)
-        self.assertIsNot(deep, value)
-        self.assertEqual(deep.payload, value.payload)
-        self.assertIsNot(deep.payload, value.payload)
-        self.assertIs(deep._operator_modules, value._operator_modules)
-        self.assertEqual(curry.show(deep), curry.show(value))
-        for copied in (shallow, deep):
-          for name in ('payload', '_operator_modules', 'symbol'):
-            with self.assertRaisesRegex(AttributeError, 'term is immutable'):
-              setattr(copied, name, None)
-            with self.assertRaisesRegex(AttributeError, 'term is immutable'):
-              delattr(copied, name)
+        with self.assertRaisesRegex(pickle.PicklingError, 'cannot pickle Curry'):
+          copy.deepcopy(value, memo)
+        for name in ('payload', '_operator_modules', 'symbol'):
+          with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+            setattr(shallow, name, None)
+          with self.assertRaisesRegex(AttributeError, 'term is immutable'):
+            delattr(shallow, name)
 
   def test_copy_and_pickle_python_state(self):
     # Python-only state was copyable and picklable before the guard, including

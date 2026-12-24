@@ -1,10 +1,11 @@
 '''Typed Curry terms and the metadata of their names.'''
 from ..utility.locking import RLock as _SpriteRLock
 
-import threading, types
+import builtins, threading, types
 from ..typecheck.defaulting import DefaultingError
 from ..typecheck.errors import ConversionError, MismatchError, ExprTypeMismatchError
 from ..exceptions import StaleError
+from ..expressions import typed as _TypedForm
 from ..utility.locking import synchronized, entry
 from ..utility import locking
 
@@ -207,6 +208,35 @@ class Char(str):
       raise ValueError('Char takes a str of exactly one character, got %r' % (value,))
     return str.__new__(cls, value)
 
+@dataclass(frozen=True)
+class _ScalarValues(_TypedForm):
+  '''An owned snapshot with no terms, variables or module dependencies.'''
+  values: tuple
+  kind: type
+  exprtype = None
+
+  @property
+  def value(self):
+    # Existing source-form readers understand typed wrappers. Expand only
+    # when such a reader asks; construction uses the immutable snapshot.
+    return self.forms()
+
+  @staticmethod
+  def of(value):
+    if type(value) is not list or not value:
+      return None
+    values = tuple(value)
+    kind = type(values[0])
+    if kind not in (int, float, bool, Char) or any(type(v) is not kind for v in values):
+      return None
+    return _ScalarValues(values, kind)
+
+  def forms(self):
+    from ..expressions import typed
+    annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}.get(self.kind)
+    return ValueList(self.values if annotation is None else
+        (typed(value, annotation) for value in self.values))
+
 class IteratorSource:
   '''The items of a held iterator, shared by its evaluations.'''
   def __init__(self, source):
@@ -241,6 +271,44 @@ class Term:
 
   def __delattr__(self, name):
     raise AttributeError('a Curry term is immutable')
+
+  def __copy__(self):
+    result = object.__new__(type(self))
+    _write_term(result, '__dict__', self.__dict__.copy())
+    for cls in type(self).__mro__:
+      for name, slot in vars(cls).items():
+        if isinstance(slot, types.MemberDescriptorType):
+          try:
+            value = slot.__get__(self, type(self))
+          except AttributeError:
+            continue
+          _write_term(result, name, value)
+    return result
+
+  def __reduce_ex__(self, protocol):
+    import pickle
+    if isinstance(self, Var):
+      kind = 'free variable'
+    elif isinstance(self, Function):
+      kind = 'function or partial application'
+    elif isinstance(self, Reference):
+      kind = 'reference'
+    else:
+      from .. import inspect
+      from ..typecheck.builder import _follow
+      node = getattr(self, '_node', None)
+      if node is None:
+        # An uninitialized Python-only shell has no Curry ownership to
+        # serialize. Preserve its existing dictionary/slot copy protocol.
+        return object.__reduce_ex__(self, protocol)
+      node = _follow(node)
+      if inspect.isa_choice(node) or node.info.name == '?':
+        kind = 'choice'
+      elif node.info.is_partial:
+        kind = 'function or partial application'
+      else:
+        kind = 'unevaluated application or function %s' % node.info.name
+    raise pickle.PicklingError('cannot pickle Curry %s; evaluate to a constructor value first' % kind)
 
   def __setstate__(self, state):
     # Restoration is only for an empty allocation. Inspect actual slots across
@@ -290,12 +358,42 @@ class Term:
 
   @entry
   def __init__(self, interp, form, symbol=None, args=(), annotation=None,
-               *, _owned_form=None):
+               *, _owned_form=None, _call_plan=None):
     # Only the creating call site can hand over exclusive ownership. A copied
     # form supplied by a caller is borrowed, regardless of its Python class.
     owned = _owned_form is not None and form is _owned_form
     forms = _construction_summary(form, owned=owned)
     check_live(forms if owned else form)
+    if owned and annotation is None and symbol is not None and args:
+      plan = _call_plan if _call_plan is not None else builder.CallPlan.of(interp, symbol)
+      node = None if plan is None else plan.build(interp, symbol, args)
+      if node is not None:
+        _write_term(self, '_interp', interp)
+        _write_term(self, '_session', interp._session)
+        _write_term(self, '_form', form)
+        _write_term(self, '.symbol', symbol)
+        _write_term(self, '_args', tuple(args))
+        _write_term(self, '_annotation', None)
+        _write_term(self, '_operator_modules', operator_modules(forms))
+        _write_term(self, '_iterator_sessions', ())
+        _write_term(self, '_held_vars', ())
+        _write_term(self, '_free_vars', {})
+        _write_term(self, '_has_refs', False)
+        _write_term(self, '_construction_forms', forms)
+        _write_term(self, '_node', node)
+        _write_term(self, '_spec', None)
+        _write_term(self, '_scheme', plan.scheme)
+        _write_term(self, '_display_scheme', plan.scheme)
+        _write_term(self, '_typeexpr', plan.result)
+        _write_term(self, '_variable_types', ())
+        _write_term(self, '_environment_types', ())
+        _write_term(self, '_iterator_types', ())
+        _write_term(self, '_signature', lambda: unqualify(str(plan.scheme)))
+        _write_term(self, '_defaulted', lambda: unqualify(builder.show_type(plan.result)))
+        _write_term(self, '_reused_nodes', True)
+        builder.record_of(interp).put(node, plan.scheme, plan.result)
+        _write_term(self, '__doc__', plan.doc)
+        return
     _write_term(self, '_interp', interp)
     _write_term(self, '_session', interp._session)
     _write_term(self, '_form', form)
@@ -366,7 +464,7 @@ class Term:
         , expected=err.expected, actual=err.actual, value=err.value
         ) from None
     fix_variable_types(problem)
-    _write_term(self, '_signature', signature(problem))
+    _write_term(self, '_signature', signature(problem, lazy=True))
     _write_term(self, '_display_scheme', problem.display_scheme)
     if not problem.frees and not problem._env_vars:
       _write_term(self, '_scheme', problem.scheme)
@@ -393,7 +491,7 @@ class Term:
       fix_variable_types(problem)
       _write_term(self, '_node', b.materialize(problem))
       _write_term(self, '_typeexpr', problem.typeexpr)
-      _write_term(self, '_defaulted', unqualify(builder.show_type(self._typeexpr)))
+      _write_term(self, '_defaulted', lambda ty=self._typeexpr: unqualify(builder.show_type(ty)))
       builder.record_of(interp).put(self._node, problem.scheme, self._typeexpr)
     _write_term(self, '_iterator_sessions', tuple(dict.fromkeys((*self._iterator_sessions,
         *b._iterator_sessions))))
@@ -518,34 +616,12 @@ class Term:
     if not args:
       raise TypeError('a call needs at least one argument; %s alone is the term %s' % (self, self))
     symbol = getattr(self, '.symbol')
-    values = []
-    for index, arg in enumerate(args, len(self._args) + 1):
-      try:
-        values.append(_convert(self._interp, arg))
-      except ConversionError as error:
-        if symbol is None:
-          raise
-        where = 'argument %d of %s :: %s' % (
-            index, symbol.fullname, symbol.signature)
-        raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
-            where=where, symbol=symbol.fullname, value=arg) from None
-    values = tuple(values)
     if symbol is not None:
-      values = self._args + values
-      form = [symbol._info, *values]
-      try:
-        return Term(self._interp, form, symbol, values, _owned_form=form)
-      except (ConversionError, MismatchError) as error:
-        pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
-        match = re.match(pattern, error.where or '')
-        if match:
-          index = int(match[1]) - 1
-          inputs = (*self._args, *args)
-          if index < len(inputs):
-            if isinstance(error, MismatchError) and not isinstance(inputs[index], float):
-              raise
-            raise _conversion_error(error, inputs[index]) from None
-        raise
+      return _call_symbol(self._interp, symbol, args, self._args)
+    values = []
+    for arg in args:
+      values.append(_convert(self._interp, arg))
+    values = tuple(values)
     apply_ = _raw_symbol(self._interp._prelude, 'apply')
     head = self
     for arg in values:
@@ -719,6 +795,286 @@ class DataClass(Data):
 
 class ConstructorClass(DataClass):
   '''The base of the values of one loaded Curry constructor.'''
+
+  def __reduce_ex__(self, protocol):
+    check_term(self)
+    symbol = getattr(self, '.symbol')
+    return _restore_constructor, (symbol._module.__name__, symbol.name,
+        self._value_args, _pickle_type(self._typeexpr))
+
+  def __copy__(self):
+    check_term(self)
+    return Term.__copy__(self)
+
+
+@entry
+def _restore_constructor(module_name, constructor_name, args, type_state=None):
+  '''Resolve pickle's Curry names in the current session, never an old owner.'''
+  import curry
+  import pickle
+  try:
+    module = curry.import_(module_name)
+  except exceptions.CurryError as error:
+    raise pickle.UnpicklingError(
+        'cannot load Curry module %s for a constructor value; make its source '
+        'available on curry.path (text-only compiled modules must be supplied again)'
+        % module_name) from error
+  cls = getattr(module, '.info')._classes.get(constructor_name)
+  if cls is None:
+    raise pickle.UnpicklingError('Curry constructor %s.%s does not exist'
+        % (module_name, constructor_name))
+  arity = cls.symbol.arity
+  if arity != len(args):
+    raise pickle.UnpicklingError('Curry constructor %s.%s has arity %d; pickle has %d arguments'
+        % (module_name, constructor_name, arity, len(args)))
+  if type_state is None:
+    raise pickle.UnpicklingError('Curry constructor pickle has no saved type')
+  interp = getattr(module, '.interp')
+  fields = _RestoreFields(interp)
+  signature = fields.signature(cls, type_state)
+  typeexpr = signature.type
+  records = tuple(fields(value, ty) for value, ty in zip(args, signature.fields))
+  from .classes import _newtype
+  node = records[0].node if _newtype(cls) else interp.backend.make_node(
+      cls.symbol._info, *(r.node for r in records))
+  result = object.__new__(cls)
+  _write_term(result, '_interp', interp)
+  _write_term(result, '_session', getattr(module, '.session'))
+  _write_term(result, '.symbol', cls.symbol)
+  _write_term(result, '_node', node)
+  _write_term(result, '_args', tuple(record.form for record in records))
+  _write_term(result, '_form', [cls.symbol._info, *result._args])
+  _write_term(result, '_value_args', args)
+  _write_term(result, '_pickle_fields', records)
+  _write_term(result, '_pickle_signature', signature)
+  _write_term(result, '_value_immutable', False)
+  _write_term(result, '.value_normalized', True)
+  _write_term(result, '_free_vars', {})
+  _write_term(result, '_typeexpr', typeexpr)
+  _write_term(result, '_annotation', typeexpr)
+  _write_term(result, '_signature', lambda: unqualify(builder.show_type(typeexpr)))
+  _write_term(result, '_defaulted', lambda: unqualify(builder.show_type(typeexpr)))
+  check_module(module)
+  return result
+
+
+def _pickle_type(root):
+  '''A flat, address-free type graph; indices are local to this reduction.'''
+  memo, records = {}, []
+  stack = [(root, False)]
+  while stack:
+    ty, ready = stack.pop()
+    if id(ty) in memo:
+      continue
+    if isinstance(ty, fc.TCons):
+      tag, payload, children = 'cons', ty.name, ty.args
+    elif isinstance(ty, fc.FuncType):
+      tag, payload, children = 'arrow', None, (ty.domain, ty.range)
+    elif isinstance(ty, fc.TVar):
+      tag, payload, children = 'var', ty.index, ()
+    else:
+      import pickle
+      raise pickle.PicklingError('cannot pickle a constructor with an unknown value type')
+    if not ready:
+      stack.append((ty, True))
+      stack.extend((child, False) for child in reversed(children))
+    else:
+      memo[id(ty)] = len(records)
+      records.append((tag, payload, tuple(memo[id(child)] for child in children)))
+  return 1, tuple(records), memo[id(root)]
+
+
+def _unpickle_type(state):
+  import pickle
+  version, records, root = state
+  if version != 1:
+    raise pickle.UnpicklingError('unsupported Curry constructor pickle version %r' % version)
+  types_ = []
+  for tag, payload, indices in records:
+    args = [types_[index] for index in indices]
+    if tag == 'cons':
+      ty = fc.TCons(payload, args)
+    elif tag == 'arrow':
+      ty = fc.FuncType(*args)
+    elif tag == 'var':
+      ty = fc.TVar(payload)
+    else:
+      raise pickle.UnpicklingError('unknown Curry pickle type tag %r' % tag)
+    types_.append(ty)
+  return types_[root]
+
+
+class _RestoredField:
+  '''Keep a container, its native node and its immediate dependencies alive.'''
+  def __init__(self, value, node, children, form, ty, type_keys):
+    self.value, self.node, self.children, self.form = value, node, children, form
+    self.type = ty
+    self.type_keys = type_keys
+
+
+class _PickleTypeKey:
+  '''An identity token for one live, interned type structure.'''
+  __slots__ = ('__weakref__',)
+
+
+class _PickleTypeStructures:
+  '''Share structural tokens, without keeping discarded schemas alive.
+
+  This supplies _TypeKeys' interning table. Keys contain immediate child
+  tokens, so hashing and equality never descend through a type graph.
+  The weak values disappear when their last schema memo releases them.
+  '''
+  def __init__(self):
+    import weakref
+    self.entries = weakref.WeakValueDictionary()
+
+  def __len__(self):
+    return len(self.entries)
+
+  def setdefault(self, key, default):
+    found = self.entries.get(key)
+    if found is None:
+      found = self.entries[key] = _PickleTypeKey()
+    return found
+
+
+class _RestoredSignature:
+  def __init__(self, cls, state, structures):
+    from ..interpreter.conversions import _argument_types, _TypeKeys
+    self.cls = cls
+    self.type = _unpickle_type(state)
+    self.fields = _argument_types(cls.symbol._info._get_scheme(), self.type, cls.symbol.arity)
+    self.type_keys = _TypeKeys()
+    self.type_keys.structures = structures
+
+
+class _RestoreFields:
+  '''Rebuild value containers once across pickle's constructor reductions.
+
+  The interpreter's index is weak. Each restored constructor owns only its
+  immediate field records, which own their children. Thus unrelated loads
+  do not retain each other, and a live record pins its identity key's input.
+  '''
+  def __init__(self, interp):
+    import weakref
+    from ..interpreter.conversions import _TypeKeys
+    self.interp = interp
+    self.types = _TypeKeys()
+    with interp._state_lock:
+      cached = getattr(interp, '_pickle_field_cache', None)
+      if cached is None or cached[0] is not interp._session:
+        cached = interp._pickle_field_cache = (interp._session,
+            weakref.WeakValueDictionary(), weakref.WeakValueDictionary(),
+            _PickleTypeStructures())
+      self.memo, self.signatures = cached[1:3]
+      self.structures = cached[3]
+
+  def signature(self, cls, state):
+    key = id(cls), state
+    with self.interp._state_lock:
+      found = self.signatures.get(key)
+    if found is None:
+      found = _RestoredSignature(cls, state, self.structures)
+      with self.interp._state_lock:
+        self.signatures[key] = found
+    self.field_types = found.type_keys
+    return found
+
+  def __call__(self, value, ty):
+    import pickle
+    def lookup(item, ty):
+      if not isinstance(item, (list, tuple, str, Data)):
+        return None
+      with self.interp._state_lock:
+        found = self.memo.get(id(item))
+        if found is not None and found.type is not ty:
+          # Fields and reductions of one signature share its traversal memo.
+          # Compare canonical tokens without copying schemas between memos.
+          if found.type_keys(found.type) is not self.field_types(ty):
+            raise pickle.UnpicklingError('a shared Curry pickle field has incompatible types')
+      return found
+    found = lookup(value, ty)
+    if found is not None:
+      return found
+    active = {id(value)}
+    stack = [(value, self._steps(value, ty))]
+    result, ready = None, False
+    while stack:
+      try:
+        steps = stack[-1][1]
+        item, ty = steps.send(result) if ready else next(steps)
+      except StopIteration as done:
+        result, ready = done.value, True
+        item, _ = stack.pop()
+        active.remove(id(item))
+        if isinstance(item, (list, tuple, str, Data)):
+          with self.interp._state_lock:
+            self.memo[id(item)] = result
+      else:
+        result = lookup(item, ty)
+        if result is not None:
+          ready = True
+        else:
+          if id(item) in active:
+            raise pickle.UnpicklingError('cannot restore a cyclic Python container as a Curry value')
+          active.add(id(item))
+          stack.append((item, self._steps(item, ty)))
+          ready = False
+    return result
+
+  def _steps(self, value, ty):
+    from ..interpreter.conversions import _element_type, _component_types
+    children = []
+    if isinstance(value, list):
+      element = _element_type(ty)
+      for item in value:
+        children.append((yield item, element))
+      form = ValueList(child.form for child in children)
+    elif isinstance(value, tuple):
+      for item, component in zip(value, _component_types(ty, len(value))):
+        children.append((yield item, component))
+      form = tuple(child.form for child in children)
+    elif isinstance(value, (bool, float, str)):
+      form = _TypedForm(value, ty)
+    else:
+      form = value
+    children = tuple(children)
+    return _RestoredField(value, self._node(value, ty, children), children, form,
+                          ty, self.field_types)
+
+  def _node(self, value, ty, children):
+    import pickle
+    interp = self.interp
+    make = interp.backend.make_node
+    prelude = interp._prelude
+    name = ty.name if isinstance(ty, fc.TCons) else None
+    if isinstance(value, Data):
+      check_term(value)
+      if self.types(value._typeexpr) == self.types(ty):
+        return value._node
+    elif isinstance(value, list) and name == ('Prelude', '[]'):
+      node = make(_raw_symbol(prelude, 'Nil'))
+      cons = _raw_symbol(prelude, 'Cons')
+      for child in reversed(children):
+        node = make(cons, child.node, node)
+      return node
+    elif isinstance(value, tuple):
+      tuple_name = '()' if not value else '(' + ',' * (len(value) - 1) + ')'
+      if name == ('Prelude', tuple_name) and len(ty.args) == len(children):
+        return make(_raw_symbol(prelude, tuple_name), *(child.node for child in children))
+    elif isinstance(value, bool) and name == ('Prelude', 'Bool'):
+      return make(_raw_symbol(prelude, 'True_' if value else 'False_'))
+    elif isinstance(value, Char) and name == ('Prelude', 'Char'):
+      return make(_raw_symbol(prelude, 'Char'), value)
+    elif isinstance(value, str) and name == ('Prelude', '[]') and ty.args \
+        and isinstance(ty.args[0], fc.TCons) and ty.args[0].name == ('Prelude', 'Char'):
+      return builder.scalar_list_node(interp, value, builder.CHAR)
+    elif type(value) is int and name == ('Prelude', 'Int'):
+      return make(_raw_symbol(prelude, 'Int'), value)
+    elif type(value) in (int, float) and name == ('Prelude', 'Float'):
+      return make(_raw_symbol(prelude, 'Float'), float(value))
+    raise pickle.UnpicklingError('Curry pickle field %s does not match its saved type'
+        % type(value).__name__)
 
 
 class Values(Term, Collection):
@@ -897,6 +1253,51 @@ def _has_term(value):
   return False
 
 
+def _call_symbol(interp, symbol, args, previous=(), plan=None):
+  '''Apply a checked receiver without making an unapplied term first.'''
+  values = []
+  simple = plan is not None and all(
+      type(arg) in (int, float, bool, Char) or
+      (isinstance(arg, Term) and '_construction_forms' in arg.__dict__)
+      for arg in args)
+  if simple:
+    # These conversions cannot call user code or fail. Compose and validate
+    # their dependencies together in Term, before the plan builds any node.
+    # Containers and borrowed forms keep the ordered conversion checks below.
+    for arg in args:
+      kind = type(arg)
+      if kind in (float, bool, Char):
+        annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
+        values.append(_TypedForm(arg, annotation))
+      else:
+        values.append(arg)
+  else:
+    memo = {}
+    for index, arg in enumerate(args, len(previous) + 1):
+      try:
+        values.append(_convert(interp, arg, memo))
+      except ConversionError as error:
+        where = 'argument %d of %s :: %s' % (
+            index, symbol.fullname, symbol.signature)
+        raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
+            where=where, symbol=symbol.fullname, value=arg) from None
+  values = previous + tuple(values)
+  form = [symbol._info, *values]
+  try:
+    return Term(interp, form, symbol, values, _owned_form=form, _call_plan=plan)
+  except (ConversionError, MismatchError) as error:
+    pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
+    match = re.match(pattern, error.where or '')
+    if match:
+      index = int(match[1]) - 1
+      inputs = (*previous, *args)
+      if index < len(inputs):
+        if isinstance(error, MismatchError) and not isinstance(inputs[index], float):
+          raise
+        raise _conversion_error(error, inputs[index]) from None
+    raise
+
+
 def _conversion_error(error, value):
   from ..typecheck.sigtable import show_type
   expected = show_type(error.expected) if error.expected is not None else None
@@ -925,27 +1326,47 @@ def _conversion_error(error, value):
       expected=error.expected, actual=error.actual, value=value)
 
 
-def _convert(interp, value):
+def _convert(interp, value, memo=None):
   # Containers can be deeper than the Python call stack. Convert their
   # elements in source order and assemble tuples after their children.
+  memo = {} if memo is None else memo
+  active = set()
   root = [None]
   stack = [(value, root, 0, False)]
   while stack:
     value, target, index, finish = stack.pop()
+    identity = id(value)
     if finish:
-      target[index] = tuple(value)
+      converted = target[index]
+      if isinstance(value, tuple):
+        converted = target[index] = tuple(converted)
+      memo[identity] = value, converted
+      active.remove(identity)
+    elif identity in active:
+      raise ConversionError('cannot convert a cyclic Python container to a Curry value')
+    elif identity in memo:
+      target[index] = memo[identity][1]
+    elif isinstance(value, _ScalarValues):
+      target[index] = value
+    elif (scalars := _ScalarValues.of(value)) is not None:
+      target[index] = scalars
+      memo[identity] = value, scalars
     elif isinstance(value, (tuple, Sequence)) and not isinstance(value, (str, bytes)):
       if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
         raise ConversionError('a Curry tuple has zero or 2 to 15 components')
       converted = ValueList([None] * len(value))
-      if isinstance(value, tuple):
-        stack.append((converted, target, index, True))
-      else:
-        target[index] = converted
+      active.add(identity)
+      target[index] = converted
+      stack.append((value, target, index, True))
       stack.extend((value[i], converted, i, False)
           for i in reversed(range(len(value))))
     else:
       target[index] = _convert_leaf(interp, value)
+      # Bare iterators are streams: each occurrence consumes what remains.
+      # A held IteratorSource, like a held term, still shares its source.
+      if not isinstance(value, (bool, int, float, str, bytes, type(None), Iterator)) \
+          and value is not anonymous:
+        memo[identity] = value, target[index]
   return root[0]
 
 
@@ -974,7 +1395,7 @@ def _convert_leaf(interp, value):
   if isinstance(value, dict):
     raise ConversionError('cannot convert dict: write list(d.items())')
   if isinstance(value, str):
-    return typed(str.__str__(value), 'Char' if isinstance(value, Char) else '[Char]')
+    return typed(value, 'Char' if isinstance(value, Char) else '[Char]')
   if isinstance(value, bool):
     return typed(value, 'Bool')
   if isinstance(value, float):
@@ -989,8 +1410,34 @@ def _convert_leaf(interp, value):
 
 
 def term(interp, value, type=None):
+  locking.check_entry()
+  session = interp._session
+  scalars = _ScalarValues.of(value)
+  if scalars is not None:
+    plans = getattr(interp, '_scalar_list_plans', None)
+    if plans is None or plans[0] is not interp._session:
+      plans = interp._scalar_list_plans = (interp._session, {})
+    metadata = plans[1].get(scalars.kind) if type is None else None
+    if metadata is not None:
+      from ..utility.procfork import check
+      check()
+      kind = {int: builder.INT, float: builder.FLOAT,
+              bool: builder.BOOL, Char: builder.CHAR}[scalars.kind]
+      node = builder.scalar_list_node(interp, scalars.values, kind)
+      return _from_literal_plan(interp, metadata, scalars, node)
+    result = Term(interp, scalars, annotation=type, _owned_form=scalars)
+    if type is None:
+      plans[1][scalars.kind] = _literal_metadata(result)
+    return result
   check_live(value)
   check_refs(value)
+  # An unannotated Python int keeps Num polymorphism. Cache that derivation,
+  # not the node or value, and invalidate it with the interpreter session.
+  integer = builtins.type(value) is int and type is None
+  cached = getattr(interp, '_integer_term_plan', None) if integer else None
+  if cached is not None and cached[0] is interp._session:
+    node = interp.backend.make_node(_raw_symbol(interp._prelude, 'Int'), value)
+    return _from_literal_plan(interp, cached[1], value, node)
   if isinstance(value, Term) and type is None:
     return value
   converted = _convert(interp, value)
@@ -1000,6 +1447,30 @@ def term(interp, value, type=None):
   # compatibility wrapper still enters Term through the borrowed-form path.
   owned = converted if isinstance(value, (int, float, str)) else None
   result = Term(interp, converted, annotation=type, _owned_form=owned)
+  if integer:
+    metadata = _literal_metadata(result)
+    with interp._state_lock:
+      if interp._session is session and result._session is session:
+        interp._integer_term_plan = (session, metadata)
+  return result
+
+
+def _literal_metadata(term):
+  # Only type metadata and the empty dependency frontier survive the call.
+  metadata = term.__dict__.copy()
+  metadata.pop('_node')
+  metadata.pop('_form')
+  metadata['_spec'] = None
+  return metadata
+
+
+def _from_literal_plan(interp, metadata, form, node):
+  result = object.__new__(Term)
+  _write_term(result, '__dict__', metadata.copy())
+  _write_term(result, '_form', form)
+  _write_term(result, '_free_vars', {})
+  _write_term(result, '_node', node)
+  builder.record_of(interp).put(node, result._scheme, result._typeexpr)
   return result
 
 
@@ -1103,15 +1574,20 @@ def _construction_summary(root, *, owned=False):
   and named-variable identity. Equal provenance is checked only once.
   """
   from ..expressions import typed
-  found = {}
+  found, seen = {}, set()
   pending = list(reversed(root)) if owned and isinstance(root, list) else [root]
   while pending:
     value = pending.pop()
+    if id(value) in seen:
+      continue
+    seen.add(id(value))
     # Plain literals and our own literal wrappers carry no dependencies.
     # Borrowed typed forms remain opaque because their value is mutable.
     if type(value) in (int, float, str, bool, Char) or (
         owned and type(value) is typed
         and type(value.value) in (int, float, str, bool, Char)):
+      continue
+    if isinstance(value, _ScalarValues):
       continue
     if isinstance(value, Term) and '_construction_forms' in value.__dict__:
       pending.extend(reversed(value._construction_forms))
@@ -1140,6 +1616,9 @@ def walk_forms(root, *, construction=False):
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(reversed(value))
     elif isinstance(value, Bindings):
       stack.extend(reversed(list(value.values())))
@@ -1167,6 +1646,9 @@ def _walk_construction_forms(root):
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(reversed(value))
     elif isinstance(value, Bindings):
       stack.extend(reversed(list(value.values())))
@@ -1237,18 +1719,22 @@ def iterator_sessions(root):
 
 def operator_modules(root):
   """The distinct modules supplying operators to a form and its children."""
-  found = {}
+  found, checked = {}, set()
   for value in walk_forms(root):
     if isinstance(value, Term) or type(value) is _TermDependencies:
       modules = list(getattr(value, '_operator_modules', ()))
       symbol = getattr(value, '.symbol')
       if symbol is not None:
-        modules.append(symbol.module)
+        modules.append(symbol._module)
     elif isinstance(value, CurryNodeInfo) and value.module is not None:
       modules = [value.module]
     else:
       continue
-    found.update(dict.fromkeys(modules))
+    # The frontier can mention the same owner through several children.
+    # Read each once per operation, after any native construction wait.
+    for module in modules:
+      check_module(module, checked)
+      found[module] = None
   return tuple(found)
 
 
@@ -1290,6 +1776,9 @@ def has_refs(root):
         else:
           stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(value)
     elif isinstance(value, typed):
       stack.append(value.value)
@@ -1332,12 +1821,12 @@ def fix_variable_types(problem):
           _write_term(marker._var, '_signature', unqualify(show_type(inferred)))
 
 
-def signature(problem):
+def signature(problem, lazy=False):
   """Include Data for polymorphic free variables, as a free declaration does."""
   if not problem.frees:
     scheme, _ = problem._undefaulted()
     problem.scheme = problem.display_scheme = scheme
-    return unqualify(str(scheme))
+    return (lambda: unqualify(str(scheme))) if lazy else unqualify(str(scheme))
   from ..typecheck.instances import DATA_CLASS, Pred, NoInstance
   from ..typecheck import terms
   from ..toolchain.flat2icurry import flatcurry as fc
