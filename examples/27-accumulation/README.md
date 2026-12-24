@@ -74,8 +74,9 @@ And (Or T F) (Not F)
 ```
 
 A functional pattern matches whatever its function can produce, and both
-renderers produce the same text. The accumulating form also parses in
-fewer rewrite steps, though both parsers remain toys for long inputs.
+renderers produce the same text. For the text above, the accumulating
+form parses in fewer rewrite steps, though both parsers remain toys for
+long inputs.
 
 [go.py](go.py) builds a left-nested chain and a balanced tree in Python,
 each with an outer `Not`. Sizes count every constructor occurrence,
