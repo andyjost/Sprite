@@ -1,10 +1,11 @@
 '''Typed Curry terms and the metadata of their names.'''
 from ..utility.locking import RLock as _SpriteRLock
 
-import threading, types
+import builtins, threading, types
 from ..typecheck.defaulting import DefaultingError
 from ..typecheck.errors import ConversionError, MismatchError, ExprTypeMismatchError
 from ..exceptions import StaleError
+from ..expressions import typed as _TypedForm
 from ..utility.locking import synchronized, entry
 from ..utility import locking
 
@@ -207,6 +208,37 @@ class Char(str):
       raise ValueError('Char takes a str of exactly one character, got %r' % (value,))
     return str.__new__(cls, value)
 
+@dataclass(frozen=True)
+class _ScalarValues(_TypedForm):
+  '''An owned snapshot with no terms, variables or module dependencies.'''
+  values: tuple
+  kind: type
+  exprtype = None
+
+  @property
+  def value(self):
+    # Existing source-form readers understand typed wrappers. Expand only
+    # when such a reader asks; construction uses the immutable snapshot.
+    return self.forms()
+
+  @staticmethod
+  def of(value):
+    if type(value) is not list or not value:
+      return None
+    values = tuple(value)
+    kind = type(values[0])
+    if kind not in (int, float, bool, Char) or any(type(v) is not kind for v in values):
+      return None
+    if kind is Char:
+      values = tuple(str(v) for v in values)
+    return _ScalarValues(values, kind)
+
+  def forms(self):
+    from ..expressions import typed
+    annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}.get(self.kind)
+    return ValueList(self.values if annotation is None else
+        (typed(value, annotation) for value in self.values))
+
 class IteratorSource:
   '''The items of a held iterator, shared by its evaluations.'''
   def __init__(self, source):
@@ -296,6 +328,36 @@ class Term:
     owned = _owned_form is not None and form is _owned_form
     forms = _construction_summary(form, owned=owned)
     check_live(forms if owned else form)
+    if owned and annotation is None and symbol is not None and args:
+      plan = builder.CallPlan.of(interp, symbol)
+      node = None if plan is None else plan.build(interp, symbol, args)
+      if node is not None:
+        _write_term(self, '_interp', interp)
+        _write_term(self, '_session', interp._session)
+        _write_term(self, '_form', form)
+        _write_term(self, '.symbol', symbol)
+        _write_term(self, '_args', tuple(args))
+        _write_term(self, '_annotation', None)
+        _write_term(self, '_operator_modules', operator_modules(forms))
+        _write_term(self, '_iterator_sessions', ())
+        _write_term(self, '_held_vars', ())
+        _write_term(self, '_free_vars', {})
+        _write_term(self, '_has_refs', False)
+        _write_term(self, '_construction_forms', forms)
+        _write_term(self, '_node', node)
+        _write_term(self, '_spec', None)
+        _write_term(self, '_scheme', plan.scheme)
+        _write_term(self, '_display_scheme', plan.scheme)
+        _write_term(self, '_typeexpr', plan.result)
+        _write_term(self, '_variable_types', ())
+        _write_term(self, '_environment_types', ())
+        _write_term(self, '_iterator_types', ())
+        _write_term(self, '_signature', lambda: unqualify(str(plan.scheme)))
+        _write_term(self, '_defaulted', lambda: unqualify(builder.show_type(plan.result)))
+        _write_term(self, '_reused_nodes', True)
+        builder.record_of(interp).put(node, plan.scheme, plan.result)
+        _write_term(self, '__doc__', plan.doc)
+        return
     _write_term(self, '_interp', interp)
     _write_term(self, '_session', interp._session)
     _write_term(self, '_form', form)
@@ -934,6 +996,10 @@ def _convert(interp, value):
     value, target, index, finish = stack.pop()
     if finish:
       target[index] = tuple(value)
+    elif isinstance(value, _ScalarValues):
+      target[index] = value
+    elif (scalars := _ScalarValues.of(value)) is not None:
+      target[index] = scalars
     elif isinstance(value, (tuple, Sequence)) and not isinstance(value, (str, bytes)):
       if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
         raise ConversionError('a Curry tuple has zero or 2 to 15 components')
@@ -989,8 +1055,32 @@ def _convert_leaf(interp, value):
 
 
 def term(interp, value, type=None):
+  scalars = _ScalarValues.of(value)
+  if scalars is not None:
+    plans = getattr(interp, '_scalar_list_plans', None)
+    if plans is None or plans[0] is not interp._session:
+      plans = interp._scalar_list_plans = (interp._session, {})
+    metadata = plans[1].get(scalars.kind) if type is None else None
+    if metadata is not None:
+      from ..utility.procfork import check
+      check()
+      kind = {int: builder.INT, float: builder.FLOAT,
+              bool: builder.BOOL, Char: builder.CHAR}[scalars.kind]
+      node = builder.scalar_list_node(interp, scalars.values, kind)
+      return _from_literal_plan(interp, metadata, scalars, node)
+    result = Term(interp, scalars, annotation=type, _owned_form=scalars)
+    if type is None:
+      plans[1][scalars.kind] = _literal_metadata(result)
+    return result
   check_live(value)
   check_refs(value)
+  # An unannotated Python int keeps Num polymorphism. Cache that derivation,
+  # not the node or value, and invalidate it with the interpreter session.
+  integer = builtins.type(value) is int and type is None
+  cached = getattr(interp, '_integer_term_plan', None) if integer else None
+  if cached is not None and cached[0] is interp._session:
+    node = interp.backend.make_node(_raw_symbol(interp._prelude, 'Int'), value)
+    return _from_literal_plan(interp, cached[1], value, node)
   if isinstance(value, Term) and type is None:
     return value
   converted = _convert(interp, value)
@@ -1000,6 +1090,27 @@ def term(interp, value, type=None):
   # compatibility wrapper still enters Term through the borrowed-form path.
   owned = converted if isinstance(value, (int, float, str)) else None
   result = Term(interp, converted, annotation=type, _owned_form=owned)
+  if integer:
+    interp._integer_term_plan = (interp._session, _literal_metadata(result))
+  return result
+
+
+def _literal_metadata(term):
+  # Only type metadata and the empty dependency frontier survive the call.
+  metadata = term.__dict__.copy()
+  metadata.pop('_node')
+  metadata.pop('_form')
+  metadata['_spec'] = None
+  return metadata
+
+
+def _from_literal_plan(interp, metadata, form, node):
+  result = object.__new__(Term)
+  _write_term(result, '__dict__', metadata.copy())
+  _write_term(result, '_form', form)
+  _write_term(result, '_free_vars', {})
+  _write_term(result, '_node', node)
+  builder.record_of(interp).put(node, result._scheme, result._typeexpr)
   return result
 
 
@@ -1112,6 +1223,8 @@ def _construction_summary(root, *, owned=False):
     if type(value) in (int, float, str, bool, Char) or (
         owned and type(value) is typed
         and type(value.value) in (int, float, str, bool, Char)):
+      continue
+    if isinstance(value, _ScalarValues):
       continue
     if isinstance(value, Term) and '_construction_forms' in value.__dict__:
       pending.extend(reversed(value._construction_forms))

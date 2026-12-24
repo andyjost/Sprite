@@ -27,10 +27,13 @@ class _ConstructorMeta(type):
     # A stale owner must fail before the term cache's reentrant-entry check.
     module = cls.symbol._module
     check_module(module)
+    from ..typecheck.builder import CallPlan
+    plan = CallPlan.of(getattr(module, '.interp'), cls.symbol)
+    arity = len(plan.params) if plan is not None else cls.symbol.arity
     term = Term.from_symbol(cls.symbol._info, module)
     if args:
       term = term(*args)
-    elif cls.symbol.arity:
+    elif arity:
       return term()
     if args and all(isinstance(arg, Data) for arg in args) \
         and getattr(term, '_typeexpr', None) is not None and term._reused_nodes:
@@ -40,17 +43,19 @@ class _ConstructorMeta(type):
       _write_term(result, '_value_immutable', not _newtype(cls) and all(
           getattr(arg, '_value_immutable', False) for arg in args))
       from ..interpreter.conversions import _argument_types
-      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      types = plan.params if plan is not None else _argument_types(
+          cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
       # A fixed parent can still contain a polymorphic child retained by
       # this released shortcut. Such a parent must be evaluated beside a
       # literal, even though its converted fields are immutable.
-      _write_term(result, '.value_normalized', len(args) == cls.symbol.arity and all(
+      _write_term(result, '.value_normalized', len(args) == arity and all(
           normalize.safe(arg, ty) for arg, ty in zip(args, types)))
       return result
-    if len(args) == cls.symbol.arity and _values(args):
+    if len(args) == arity and _values(args):
       from ..interpreter.conversions import _argument_types
-      types = _argument_types(cls.symbol._info._get_scheme(), term._typeexpr, len(args))
+      types = plan.params if plan is not None else _argument_types(
+          cls.symbol._info._get_scheme(), term._typeexpr, len(args))
       normalize = _LiteralFields(term._interp)
       # A class-constrained expression, a specialized child or an opaque
       # value needs the released whole-goal cardinality and type semantics.
@@ -241,6 +246,17 @@ class _LiteralFields:
         values.append((yield x, _element_type(typeexpr)))
       from ..interpreter.conversions import _is_char
       return ''.join(values) if _is_char(_element_type(typeexpr)) else values
+    # safe() already checked these exact builtin literals and their types.
+    # Evaluating another typed goal per scalar repeats construction, defaulting
+    # and conversion without changing its value.
+    if type(arg) in (bool, int, float, str, Char):
+      from ..toolchain.flat2icurry import flatcurry as fc
+      if isinstance(typeexpr, fc.TCons):
+        if typeexpr.name == ('Prelude', 'Float'):
+          return float(arg)
+        if typeexpr.name == ('Prelude', 'Char'):
+          return Char(arg)
+        return arg
     return self.interp._eval(Term(self.interp, arg, annotation=typeexpr)).one()
 
 

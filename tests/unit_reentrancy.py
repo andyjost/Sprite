@@ -42,9 +42,10 @@ def handler(*args):
     raise AssertionError('metadata entry was accepted')
 signal.signal(signal.SIGUSR1, handler)
 # The native hook dispatches after acquisition, before returning to the
-# signature table. The interrupted operation is ordinary typed construction.
+# signature table. The interrupted operation is ordinary typed construction;
+# the stated type keeps it off the cached derivation of a plain integer.
 cytest.raw.interp().sigtable._lock._signal_at_transition('acquire', signal.SIGUSR1)
-assert curry.eval(curry.term(7)).one() == 7
+assert curry.eval(curry.term(7, type='Int')).one() == 7
 assert received == [action], received
 print('ok')
 ''')
