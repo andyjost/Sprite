@@ -196,26 +196,36 @@ def _parts(t):
     return (t.typeexpr,)
   return None
 
-def occurs(var, term):
+def occurs(var, term, ground=None):
   '''
-  Whether the unbound variable ``var`` occurs in ``term``.  A structural
-  node is visited once, so a term whose tree is exponential in the size of
-  its graph (the type of a value that shares a node between two components
-  of a pair, at every level) costs the size of the graph.
+  Whether the unbound variable occurs in the type graph. Retain only proven
+  ground subgraphs between checks: bindings cannot introduce a variable into
+  them. Unresolved subgraphs are visited once per call and never cached.
+  The caller owns the identity memo and its retained type objects.
   '''
   var = var.find()
+  ground = {} if ground is None else ground
   seen = set()
-  stack = [term]
+  stack = [(term, False)]
   while stack:
-    t = prune(stack.pop())
+    t, ready = stack.pop()
+    t = prune(t)
+    if id(t) in ground:
+      continue
     if isinstance(t, Var):
       if t is var:
         return True
       continue
     parts = _parts(t)
-    if parts is not None and id(t) not in seen:
+    if parts is None:
+      ground[id(t)] = t
+    elif ready:
+      if all(id(prune(child)) in ground for child in parts):
+        ground[id(t)] = t
+    elif id(t) not in seen:
       seen.add(id(t))
-      stack.extend(parts)
+      stack.append((t, True))
+      stack.extend((child, False) for child in parts)
   return False
 
 def free_vars(term):

@@ -909,6 +909,7 @@ class _RestoredField:
   def __init__(self, value, node, children, form, ty):
     self.value, self.node, self.children, self.form = value, node, children, form
     self.type = ty
+    self.type_keys = None
 
 
 class _RestoredSignature:
@@ -955,9 +956,14 @@ class _RestoreFields:
         return None
       with self.interp._state_lock:
         found = self.memo.get(id(item))
-      if found is not None and found.type is not ty \
-          and self.types(found.type) != self.types(ty):
-        raise pickle.UnpicklingError('a shared Curry pickle field has incompatible types')
+        if found is not None and found.type is not ty:
+          # The weakly indexed field owns these keys. Repeated reductions
+          # compare each distinct schema once, without retaining other loads.
+          if found.type_keys is None:
+            from ..interpreter.conversions import _TypeKeys
+            found.type_keys = _TypeKeys()
+          if found.type_keys(found.type) != found.type_keys(ty):
+            raise pickle.UnpicklingError('a shared Curry pickle field has incompatible types')
       return found
     found = lookup(value, ty)
     if found is not None:

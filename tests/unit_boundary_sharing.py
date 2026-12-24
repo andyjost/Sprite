@@ -63,6 +63,59 @@ class TestBoundarySharing(cytest.TestCase):
     self.assertIs(value[0], value[512])
     self.assertIs(restored[0], restored[512])
 
+  def test_shared_ground_input_depth_100000(self):
+    value = True
+    for _ in range(100000):
+      value = (value, value)
+    term = curry.term(value)
+    result = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+    for _ in range(100000):
+      self.assertIs(result[0], result[1])
+      result = result[0]
+    self.assertIs(result, True)
+
+  def test_occurs_cache_keeps_unresolved_variables_live(self):
+    from curry.typecheck import terms, unify
+    ground = {}
+    a, b, c = terms.Var(), terms.Var(), terms.Var()
+    unresolved = terms.tcons('[]', a)
+    self.assertFalse(terms.occurs(b, unresolved, ground))
+    a.union(b)
+    self.assertTrue(terms.occurs(b, unresolved, ground))
+    with self.assertRaises(unify.OccursError):
+      unify.unify(b, unresolved, ground=ground)
+    unify.unify(b, terms.tcons('Bool'), ground=ground)
+    self.assertFalse(terms.occurs(c, unresolved, ground))
+    self.assertIs(ground[id(unresolved)], unresolved)
+    self.assertFalse(terms.occurs(c, unresolved, ground))
+
+  def test_shared_inference_occurs_work(self):
+    from curry.typecheck import terms
+    original_occurs, original_prune = terms.occurs, terms.prune
+    counts = []
+    for size in (20, 40):
+      value = True
+      for _ in range(size):
+        value = (value, value)
+      visits = [0]
+      def prune(term):
+        visits[0] += 1
+        return original_prune(term)
+      def occurs(*args, **kwds):
+        with patch.object(terms, 'prune', prune):
+          return original_occurs(*args, **kwds)
+      with patch.object(terms, 'occurs', occurs):
+        term = curry.term(value)
+      result = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+      for _ in range(size):
+        self.assertIs(result[0], result[1])
+        result = result[0]
+      self.assertIs(result, True)
+      counts.append(visits[0])
+      print('shared inference size=%d occurs_prunes=%d' % (size, visits[0]))
+    self.assertLessEqual(counts[1], 3 * counts[0])
+    self.assertLessEqual(counts[1], 12 * 40)
+
   def test_01_doubling_tuple_depth_40(self):
     # Isolate the old exponential path, so a regression ends with a timeout
     # instead of exhausting the whole suite's memory or wall-clock budget.

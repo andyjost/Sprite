@@ -276,6 +276,41 @@ class TestPickle(cytest.TestCase):
       print('fixed pickle depth=%d schemas=%d fields=%d'
             % (size, schemas.call_count, nodes.call_count))
 
+  def test_alternating_fixed_field_type_work(self):
+    from curry.objects.terms import _pickle_type
+    from curry.interpreter import conversions
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    import gc
+    import weakref
+    counts = []
+    for size in (20, 40):
+      name = 'PickleAlternating%d' % size
+      typename = '[' * size + 'Bool' + ']' * size
+      curry.compile('data Box = A ' + typename + ' | B ' + typename, name=name)
+      state = _pickle_type(fc.TCons((name, 'Box'), []))
+      shared = []
+      class Reduction:
+        def __init__(self, constructor):
+          self.constructor = constructor
+        def __reduce__(self):
+          return _restore_constructor, (name, self.constructor, (shared,), state)
+      payload = pickle.dumps([Reduction('A' if i % 2 else 'B')
+                              for i in range(size)])
+      with patch.object(conversions, 'id', wraps=id, create=True) as visits:
+        restored = pickle.loads(payload)
+      counts.append(visits.call_count)
+      print('alternating pickle size=%d type_visits=%d bytes=%d'
+            % (size, visits.call_count, len(payload)))
+      self.assertIs(restored[0].args[0], restored[-1].args[0])
+      self.assertIs(restored[0]._pickle_fields[0].node,
+                    restored[-1]._pickle_fields[0].node)
+      record = weakref.ref(restored[0]._pickle_fields[0])
+      del restored
+      gc.collect()
+      self.assertIsNone(record())
+    self.assertLessEqual(counts[1], 3 * counts[0])
+    self.assertLessEqual(counts[1], 30 * 40)
+
   def test_saved_type_and_version(self):
     from curry.objects.terms import _unpickle_type
     with self.assertRaisesRegex(pickle.UnpicklingError, 'version'):

@@ -48,7 +48,7 @@ def _arrow_cons(t):
     return fc.TCons(ARROW, [t.domain, t.range])
   return t
 
-def unify(lhs, rhs, arity=None, on_bind=None):
+def unify(lhs, rhs, arity=None, on_bind=None, ground=None):
   '''
   Unifies two terms in place.
 
@@ -58,6 +58,9 @@ def unify(lhs, rhs, arity=None, on_bind=None):
     arity:
         A function from a qualified type name to its declared arity, or
         None; :func:`terms.whnf` folds ``Apply`` with it.
+    ground:
+        Optional identity memo of proven ground subtypes, owned by one
+        inference problem and shared by its unification calls.
     on_bind:
         Called as ``on_bind(var, term)`` after a variable is bound to a
         term that is not a variable.
@@ -65,6 +68,7 @@ def unify(lhs, rhs, arity=None, on_bind=None):
   Raises:
     TypeMismatch, OccursError
   '''
+  ground = {} if ground is None else ground
   top = (lhs, rhs)
   work = [(lhs, rhs)]
   seen = {}
@@ -75,10 +79,10 @@ def unify(lhs, rhs, arity=None, on_bind=None):
     if s is t:
       continue
     if isinstance(s, Var):
-      _bind(s, t, top, on_bind)
+      _bind(s, t, top, on_bind, ground)
       continue
     if isinstance(t, Var):
-      _bind(t, s, top, on_bind)
+      _bind(t, s, top, on_bind, ground)
       continue
     if isinstance(s, fc.ForallType) or isinstance(t, fc.ForallType):
       if isinstance(s, fc.ForallType):
@@ -120,14 +124,14 @@ def unify(lhs, rhs, arity=None, on_bind=None):
       continue
     raise TypeMismatch(s, t, top)
 
-def _bind(var, term, top, on_bind):
+def _bind(var, term, top, on_bind, ground):
   '''Binds the unbound representative ``var`` to ``term``.'''
   if isinstance(term, Var):
     var.union(term)
     return
   if isinstance(term, fc.ForallType):
     term = terms.instantiate(term, {})
-  if not isinstance(term, Rigid) and terms.occurs(var, term):
+  if not isinstance(term, Rigid) and terms.occurs(var, term, ground):
     raise OccursError(var, term, top)
   var.binding = term
   if on_bind is not None:
