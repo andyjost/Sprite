@@ -446,7 +446,8 @@ namespace
   };
 
   tag_type compare_term_heads(RuntimeState * rts, Configuration * C,
-      Variable & lhs, Variable & rhs, int & result, bool & descend, ComparisonNames & names)
+      Variable & lhs, Variable & rhs, int & result, bool & descend,
+      xid_type & free_id, ComparisonNames & names)
   {
     descend = false;
     auto ltag = rts->hnf_or_free(C, &lhs, &free_in_configuration);
@@ -455,9 +456,12 @@ namespace
     if(rtag != T_FREE && rtag != T_UNBOXED && rtag < T_CTOR) return rtag;
     if(ltag == T_FREE || rtag == T_FREE)
     {
-      result = ltag == rtag
-          ? order(C->grp_id(obj_id(lhs.target)), C->grp_id(obj_id(rhs.target)))
-          : ltag == T_FREE ? -1 : 1;
+      if(ltag == rtag)
+      {
+        free_id = C->grp_id(obj_id(lhs.target));
+        result = order(free_id, C->grp_id(obj_id(rhs.target)));
+      }
+      else result = ltag == T_FREE ? -1 : 1;
       return T_CTOR;
     }
     auto l = lhs.target;
@@ -575,11 +579,19 @@ namespace
       if(!is_partial(*info)) heads.emplace(info, id);
       return id;
     }
-    size_t leaf(Cursor cur)
+    size_t leaf(Cursor cur, xid_type free_id)
     {
       if(cur.kind == 'p')
       {
-        if(!is_int(*cur->info)) return 0; // free variables are not immutable
+        if(cur->info->tag == T_FREE)
+        {
+          // Reuse the group identity already read by compare_term_heads.
+          // It is stable until a demand invalidates this comparison epoch.
+          std::string key = "v";
+          append(key, free_id);
+          return atom(std::move(key));
+        }
+        if(!is_int(*cur->info)) return 0;
         auto found = nodes.find(cur);
         if(found != nodes.end()) return found->second;
         if(count_inspection) ++inspection_work.integer_hashes;
@@ -639,8 +651,12 @@ namespace
       // A demanded computation can mutate a graph or reenter Python. Drop
       // completed facts before it runs; pending frames from an earlier epoch
       // must not publish classes containing facts invalidated by that demand.
+      // With free_in_configuration, a free head either stays free or makes
+      // hnf return control (binding/restart or generator/choice). It cannot
+      // execute a computation and then reuse these tables in this invocation.
       auto unstable = [](Variable const & v) {
-        return v.target.kind == 'p' && v.target->info->tag < T_CTOR;
+        return v.target.kind == 'p' && v.target->info->tag < T_CTOR
+            && v.target->info->tag != T_FREE;
       };
       if(unstable(lhs) || unstable(rhs))
       {
@@ -648,15 +664,16 @@ namespace
         names.memo.clear();
       }
       bool descend;
+      xid_type free_id = 0;
       size_t lsize = lhs.guards.size(), rsize = rhs.guards.size();
-      auto tag = compare_term_heads(rts, C, lhs, rhs, result, descend, names);
+      auto tag = compare_term_heads(rts, C, lhs, rhs, result, descend, free_id, names);
       if(tag < T_CTOR || result) return tag;
       lguards.suffix(lhs, lsize);
       rguards.suffix(rhs, rsize);
       // Guards affect choices, failures and free-variable demands, not the
-      // equality of a completed ground constructor graph. Such a graph may
-      // share a class across guard contexts. A free child returns class zero;
-      // any demanded computation invalidates the epoch before it can act.
+      // equality of a completed constructor graph with stable free identities.
+      // Such a graph may share a class across guard contexts; any demanded
+      // computation invalidates the epoch before it can act.
       size_t completed = 0;
       if(descend)
       {
@@ -676,7 +693,7 @@ namespace
               {classes.head(lhs.target, names)}});
         }
       }
-      else completed = classes.leaf(lhs.target);
+      else completed = classes.leaf(lhs.target, free_id);
       if(count_inspection)
       {
         inspection_work.path_peak = std::max(inspection_work.path_peak,

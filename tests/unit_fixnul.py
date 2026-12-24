@@ -152,6 +152,67 @@ class TestInspection(cytest.TestCase):
     for small, large in zip(*all_counts):
       self.assert_linear(small, large)
 
+  def test_shared_free_dag_work(self):
+    # The review's public-API shape: two separately built tuple DAGs with
+    # one free leaf. Measure only evaluation, not typed construction.
+    curry.reset(interpret='all', jit='off')
+    prelude = curry.import_('Prelude')
+    unsafe = curry.import_('System.IO.Unsafe')
+    counts = []
+    for depth in (8, 12):
+      x = curry.free(type='Bool')
+      a = b = x
+      for _ in range(depth):
+        a = prelude['(,)'](a, a)
+        b = prelude['(,)'](b, b)
+      value, work = self.measure_goal(unsafe.compareAnyTerm(a, b))
+      print('free dag', depth, curry.show(value), work, flush=True)
+      self.assertEqual(curry.show(value), 'EQ')
+      counts.append((depth, work))
+    for depth, work in counts:
+      with self.subTest(depth=depth):
+        # The public free marker has one lazy allocator. Its first demand
+        # invalidates an epoch, so allow two linear traversals of the DAG.
+        self.assertLessEqual(work['nodes'], 4 * depth + 1)
+        self.assertLessEqual(work['class_items'], 16 * depth)
+        self.assertLessEqual(work['seen_peak'], 2 * depth + 1)
+        self.assertLessEqual(work['path_items'], 16 * depth)
+        self.assertLessEqual(work['frame_items'], 4 * depth)
+    self.assert_linear(counts[0][1], counts[1][1])
+
+  def test_differently_shared_free_dags(self):
+    counts = []
+    for depth in (6, 7):
+      leaf = self.module.Leaf(curry.free(type='Bool'))
+      left = []
+      for _ in range(2 ** depth):
+        node = leaf
+        for _ in range(depth):
+          node = self.module.Fork(node, node)
+        left.append(node)
+      while len(left) > 1:
+        left = [self.module.Fork(a, b) for a, b in zip(left[::2], left[1::2])]
+      right = [leaf] * (2 ** depth)
+      while len(right) > 1:
+        right = [self.module.Fork(a, b) for a, b in zip(right[::2], right[1::2])]
+      right = right[0]
+      for _ in range(depth):
+        right = self.module.Fork(right, right)
+      distinct = (depth + 2) * 2 ** depth + depth
+      for guarded in (False, True):
+        compare = self.module.guardedCmp if guarded else self.module.cmpTree
+        value, work = self.measure_goal(compare(left[0], right))
+        actual = [curry.show(v) for v in value] if guarded else curry.show(value)
+        print('crossed free dag', depth, guarded, distinct, actual, work, flush=True)
+        self.assertEqual(actual, ['EQ'] if guarded else 'EQ')
+        counts.append((distinct, work))
+    for distinct, work in counts:
+      with self.subTest(distinct=distinct, nodes=work['nodes']):
+        self.assertLessEqual(work['nodes'], 4 * distinct)
+        self.assertLessEqual(work['seen_peak'], 2 * distinct)
+        self.assertLessEqual(work['class_items'], 8 * distinct)
+    self.assertLessEqual(counts[2][1]['nodes'], 3 * counts[0][1]['nodes'])
+
   def test_differently_shared_dags(self):
     counts = []
     for depth in (6, 7):
@@ -274,6 +335,37 @@ class TestInspection(cytest.TestCase):
         [left._node, raw.expr(self.module.Leaf, callback_module.change), left._node],
         [right._node, raw.expr(self.module.Leaf, True), right._node])
     self.assertEqual(curry.show(next(raw.values(goal))), 'LT')
+    self.assertEqual(calls, [1])
+
+  def test_free_comparison_identity_and_invalidation(self):
+    x, y = curry.free(type='Bool'), curry.free(type='Bool')
+    left, right = self.module.Leaf(x), self.module.Leaf(y)
+    # Equal prefixes classify both leaves; their classes must remain distinct.
+    for a, b in ((left, right), (right, left)):
+      goal = self.module.cmpTrees([left, right, a], [left, right, b])
+      self.assertNotEqual(curry.show(curry.eval(goal).one()), 'EQ')
+    alias = curry.parse('if x =:= y then compareAnyTerm '
+                        '[Just x,Just y,Just x] [Just y,Just x,Just y] '
+                        'else failed where x,y free',
+                        imports=['System.IO.Unsafe'])
+    self.assertEqual(curry.show(curry.eval(alias).one()), 'EQ')
+
+    calls = []
+    def callback():
+      calls.append(1)
+      left._node.set_successor(0, y._node)
+      return True
+    rt.register_primitive('FixnulFreeCallback.change', 0, callback)
+    module = curry.compile('module FixnulFreeCallback where\n'
+                           'change :: Bool\nchange external\n')
+    peer = self.module.Leaf(x)
+    raw = cytest.raw
+    # Compare one repeated free-containing pair before and after a callback.
+    # Borrow the nodes so evaluation's input copy does not hide the mutation.
+    goal = raw.expr(self.module.cmpTrees,
+        [left._node, raw.expr(self.module.Leaf, module.change), left._node],
+        [peer._node, raw.expr(self.module.Leaf, True), peer._node])
+    self.assertNotEqual(curry.show(next(raw.values(goal))), 'EQ')
     self.assertEqual(calls, [1])
 
   def test_lazy_normalization_probe(self):
