@@ -398,6 +398,66 @@ print(json.dumps(rows))
         self.assertEqual(blocks, n-1)
     self.assertLess(rows[1][1][0][0], 3*rows[0][1][0][0])
 
+  @cytest.skipUnlessGcBackend('wdgc', 'the queue scan counters belong to wdgc')
+  @cytest.linux_only('allocation failure uses RLIMIT_AS and /proc/self/statm')
+  def test_collection_retry_queue_work(self):
+    for depth in (17, 18):
+      with self.subTest(depth=depth):
+        # A fresh process keeps the mark stack at its initial capacity for
+        # each size. No Python node handle retains the queue's list root.
+        result = cytest.run_in_subprocess('''
+import ctypes, json, os, resource
+import curry
+from curry import expressions as e
+from curry.backends.cxx import curryrtbindings as rt
+
+curry.reset(interpret='all', jit='off', rotation='steps:65536')
+interp = curry._interpreter_
+rt.gc_collect()
+rt.gc_set_threshold(100000000)
+goal = e.raw_expr(interp, [True])
+for k in range(%d):
+    goal = e.raw_expr(interp, e.choice(200000+k, goal, goal))
+state = rt.RuntimeState(interp, goal)
+del goal
+assert interp.topython(state.next()) == [True]
+pending = state.queue_size
+counters = (state.steps_total, state.forks_total)
+
+ctypes.CDLL(None).malloc_trim(0)
+with open('/proc/self/statm') as stream:
+    vm = int(stream.read().split()[0]) * os.sysconf('SC_PAGE_SIZE')
+old = resource.getrlimit(resource.RLIMIT_AS)
+resource.setrlimit(resource.RLIMIT_AS, (vm, old[1]))
+failed = False
+try:
+    rt.gc_collect()
+except MemoryError:
+    failed = True
+finally:
+    resource.setrlimit(resource.RLIMIT_AS, old)
+failure = rt.gc_last_collection()
+assert failed and failure['marked'] == 0, (failed, failure)
+assert 0 < failure['configurations_pushed'] < pending, failure
+
+rt.gc_collect()
+retry = rt.gc_last_collection()
+assert (state.steps_total, state.forks_total) == counters
+junk = [e.raw_expr(interp, [False]) for _ in range(1024)]
+answer = interp.topython(state.next())
+state.close()
+print(json.dumps([pending, failure['configurations_pushed'],
+    retry['configurations_pushed'], retry['marked'], answer]))
+''' % depth, timeout=60, address_space=2 << 30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row = json.loads(result.stdout)
+        print('collection retry', row, flush=True)
+        pending, failed_visits, visits, marked, answer = row
+        self.assertEqual(pending, (1 << depth)-1)
+        self.assertEqual(visits, pending)
+        self.assertGreater(marked, 0)
+        self.assertEqual(answer, [True])
+
   def test_large_fork_isolation(self):
     for size in (128, 1024):
       values, steps, forks = json.loads(self.child('''

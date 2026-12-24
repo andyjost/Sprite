@@ -3222,10 +3222,10 @@
     },
     "unit_stores.py": {
       "cxx": {
-        "duration_s": 4.5,
+        "duration_s": 5.5,
         "failures": 0,
-        "peak_rss_mb": 221,
-        "tests": 8
+        "peak_rss_mb": 372,
+        "tests": 9
       }
     },
     "unit_stream.py": {

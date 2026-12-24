@@ -459,8 +459,8 @@ namespace curryrt
   }
 
   // Marks a queue from a runtime state or SetEval node. Shared queues
-  // present their roots once per collection; the registry sweep clears
-  // the mark for the next collection.
+  // present their roots once per mark attempt; run_mark_phase clears the
+  // marks even when the previous attempt failed before the registry sweep.
   static inline void mark_queue(std::vector<Node *> & stack, Queue * queue,
                                 StoreScanMemo & stores)
   {
@@ -505,6 +505,11 @@ namespace curryrt
 
   static void run_mark_phase(bool nested)
   {
+    // A failed collection can leave queues marked before all their roots
+    // have been pushed. Start each attempt with an empty queue memo; this
+    // registry walk neither allocates nor descends into configurations.
+    for(Queue * queue: g_queues)
+      queue->marked = false;
     // The stack keeps its room between collections: in stress mode a
     // collection runs per step.
     static std::vector<Node *> stack;
