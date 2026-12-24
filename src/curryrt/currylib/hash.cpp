@@ -1,12 +1,13 @@
 #include "curryrt/curryrt.hpp"
 #include "curryrt/bigint.hpp"
+#include "curryrt/currylib/prelude.hpp"
 #include "curryrt/module.hpp"
 #include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <string>
-#include <vector>
+#include <array>
 
 // This is the only translation unit that includes the vendored implementation.
 // XXH_INLINE_ALL gives every xxHash function internal linkage.
@@ -24,7 +25,8 @@ namespace
       "Data.FloatBits requires IEEE binary64 Float");
 
   // BigInt nodes are canonical: all signed 64-bit values use Int_Info.
-  // Parse larger positive values exactly, without conversion through double.
+  // Compare before decimal conversion: the accepted conversion is at most
+  // 20 digits, even when the rejected input occupies millions of bits.
   bool word(Node * node, uint64_t & value, bool allow_signed)
   {
     if(!is_bigint(node))
@@ -34,6 +36,10 @@ namespace
       value = static_cast<uint64_t>(integer);
       return true;
     }
+    static Node * const zero = literal_node(&Int_Info, Arg(unboxed_int_type(0)));
+    static Node * const maximum = integer("18446744073709551615", true);
+    if(integer_compare(node, zero) < 0 || integer_compare(node, maximum) > 0)
+      return false;
     auto text = integer_string(node);
     auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     return parsed.ec == std::errc() && parsed.ptr == text.data() + text.size();
@@ -56,11 +62,24 @@ namespace
     value.guards.append(child.guards.begin(), child.guards.end());
   }
 
-  tag_type hash_words(RuntimeState * rts, Configuration * C)
+  std::string rejected_word(Node * node)
+  {
+    static Node * const zero = literal_node(&Int_Info, Arg(unboxed_int_type(0)));
+    // A bounded description, with no conversion of the rejected magnitude.
+    if(integer_compare(node, zero) < 0)
+      return is_bigint(node) ? "negative integer with at least 64 magnitude bits"
+                            : "negative signed 64-bit integer";
+    return "positive integer with more than 64 bits";
+  }
+
+  tag_type hash_normal_words(RuntimeState * rts, Configuration * C)
   {
     Cursor root = C->cursor();
     Variable value = root[0];
-    std::vector<unsigned char> bytes;
+    XXH3_state_t state;
+    XXH3_128bits_reset(&state);
+    std::array<unsigned char, 1024> bytes;
+    size_t used = 0;
     size_t index = 0;
     for(;; ++index)
     {
@@ -77,20 +96,43 @@ namespace
       if(!word(value.target, bits, true))
       {
         C->set_error("Data.Hash.xxh3_128Words: element at index "
-            + std::to_string(index) + " outside [-2^63, 2^64-1]");
+            + std::to_string(index) + " outside [-2^63, 2^64-1]: "
+            + rejected_word(value.target));
         return E_ERROR;
       }
       for(unsigned shift = 0; shift < 64; shift += 8)
-        bytes.push_back(static_cast<unsigned char>(bits >> shift));
+        bytes[used++] = static_cast<unsigned char>(bits >> shift);
+      if(used == bytes.size())
+      {
+        XXH3_128bits_update(&state, bytes.data(), used);
+        used = 0;
+      }
       value.realpath.resize(path_size);
       value.guards.resize(guards_size);
       descend(value, cell, 1);
     }
-    auto hash = XXH3_128bits(bytes.data(), bytes.size());
+    XXH3_128bits_update(&state, bytes.data(), used);
+    auto hash = XXH3_128bits_digest(&state);
     Node * high = box_word(hash.high64);
     Node * low = box_word(hash.low64);
-    Node * base = integer("18446744073709551616");
+    static Node * const base = integer("18446744073709551616", true);
     root->forward_to(integer_binary('+', integer_binary('*', high, base), low));
+    return T_FWD;
+  }
+
+  InfoTable const hash_normal_info {T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
+      "xxh3_128Words.normal", "p", hash_normal_words, nullptr};
+
+  tag_type hash_words(RuntimeState *, Configuration * C)
+  {
+    Cursor root = C->cursor();
+    // Let procN keep its scan position while reducing the lazy spine and
+    // elements. Calling hnf down an ever-growing path would rescan each
+    // prefix. The continuation lives in the graph, not in a raw-pointer
+    // local across a scheduler/collector safepoint. ($!!) leaves free cells
+    // for the native walk to demand, retaining ordinary suspension behavior.
+    static Node * const finish = partial_node(&hash_normal_info, 1);
+    root->forward_to(Node::create(&applynf_Info, finish, root[0]));
     return T_FWD;
   }
 
@@ -115,7 +157,8 @@ namespace
     uint64_t bits;
     if(!word(value.target, bits, false))
     {
-      C->set_error("Data.FloatBits.bitsToFloat: argument outside [0, 2^64-1]");
+      C->set_error("Data.FloatBits.bitsToFloat: argument outside [0, 2^64-1]: "
+          + rejected_word(value.target));
       return E_ERROR;
     }
     unboxed_float_type result;
