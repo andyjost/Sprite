@@ -10,6 +10,7 @@ from .. import config
 
 
 _views = {}
+_products = {}
 
 
 def _remove_view(owner, directory):
@@ -36,6 +37,8 @@ def loaded_interface_view(outdir, search, sources=False):
 
 @contextmanager
 def _view(outdir, loaded_only, sources=False):
+  if not _views:
+    _products.clear()
   outdir = Path(outdir)
   products = []
   from ._findcurry import _translation_interp, loaded_source, loaded_generation
@@ -92,23 +95,32 @@ def _view(outdir, loaded_only, sources=False):
   atexit.register(_remove_view, os.getpid(), work)
   library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))
   library.mkdir(parents=True)
-  for name, suffix, product, _, _ in products:
+  for name, suffix, product, time, digest in products:
     parts = name.split('.')
     target = library.joinpath(*parts)
     target.parent.mkdir(parents=True, exist_ok=True)
-    if isinstance(product, bytes):
-      Path(str(target) + suffix).write_bytes(product)
+    target = Path(str(target) + suffix)
+    # A larger view needs new directory entries, not another copy of every
+    # unchanged interface. Publish only complete files; concurrent builders
+    # can safely publish different files for the same immutable product.
+    product_key = (os.getpid(), name, suffix, time, digest)
+    previous = _products.get(product_key)
+    if previous is not None and previous.is_file():
+      os.link(previous, target)
     else:
-      shutil.copy2(product, str(target) + suffix)
+      if isinstance(product, bytes):
+        target.write_bytes(product)
+      else:
+        shutil.copy2(product, target)
+      if suffix == '.curry':
+        os.utime(target, (0, 0))
+      _products[product_key] = target
     if suffix == '.curry':
-      os.utime(str(target) + suffix, (0, 0))
       continue
     nested = library.joinpath(*(outdir.parts[1:] if outdir.anchor else outdir.parts), *parts)
+    nested = Path(str(nested) + suffix)
     if nested != target:
       nested.parent.mkdir(parents=True, exist_ok=True)
-      if isinstance(product, bytes):
-        Path(str(nested) + suffix).write_bytes(product)
-      else:
-        shutil.copy2(product, str(nested) + suffix)
+      os.link(target, nested)
   _views[key] = stamp, str(library)
   yield str(library)

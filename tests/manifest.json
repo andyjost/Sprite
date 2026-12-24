@@ -980,6 +980,16 @@
         "tests": 33
       }
     },
+    "unit_fixtoola.py": {
+      "cxx": {
+        "duration_s": 20.5,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 194,
+        "tests": 4
+      }
+    },
     "unit_flat2icurry.py": {
       "cxx": {
         "duration_s": 9.5,

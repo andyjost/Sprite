@@ -426,11 +426,29 @@ class Resolver:
     self.references = {}
     self.tags = {}
     self.inputs = {}
-    for dep in interp.modules.copy().values():
+    # Capture only the import closure, including indirect references that
+    # optimization can expose. Loaded generations own their dependency list.
+    # Do not copy the registry: unrelated modules are not resolver inputs.
+    modules = interp.modules
+    pending = list(module.imports)
+    seen = set()
+    while pending:
+      name = pending.pop()
+      if name in seen:
+        continue
+      seen.add(name)
+      dep = modules.get(name)
+      if dep is None:
+        continue
       h = getHandle(dep)
       raw = h.icurry
       if not isinstance(raw, icurry.IModule):
         continue
+      generation = getattr(raw, '_loaded_generation', None)
+      if generation is not None:
+        pending.extend(name for name, _ in generation.imports)
+      else:
+        pending.extend(raw.imports)
       symbols = h.symbols
       self.inputs[raw.fullname] = raw
       for name, symbol in symbols.items():
