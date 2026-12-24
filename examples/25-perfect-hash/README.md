@@ -5,8 +5,8 @@ alternatives per position; `program n` is every program of length n, by
 nondeterminism; `perfect keys size n` keeps the programs that send the keys
 into distinct slots of a table.  go.py asks for lengths 1, 2, 3 and stops
 at the first solution: a search for a program in a dozen lines of Curry.
-The program is evaluated to a value before the test, so its choices are
-made once, not once for each key.
+The program is evaluated to a value before the test, so each key is
+tested without carrying the program's choices through the test.
 The same search in Python, written out with itertools, runs beside it for
 the time (reported on standard error so expected.out is repeatable).
 

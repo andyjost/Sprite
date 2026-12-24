@@ -33,8 +33,8 @@ injective (x:xs) = x `notElem` xs && injective xs
 
 -- A program of length n that is perfect for the keys in a table of the
 -- given size.  Nondeterminism enumerates the programs; the guard keeps the
--- perfect ones.  Evaluate the program to a value first, so its choices are
--- made once, not once for each key.
+-- perfect ones.  Evaluate the program to a value first, so each key is
+-- tested without carrying the program's choices through the test.
 perfect :: [String] -> Int -> Int -> [Op]
 perfect keys size n = check $!! program n
   where check p | injective (map slot keys) = p
