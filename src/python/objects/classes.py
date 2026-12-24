@@ -298,6 +298,9 @@ class _MetadataField(property):
 def build_classes(interp, module):
   '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
+  # A deliberate rebuild must not serve classes or values from the old table.
+  # Invalidate before any class is replaced, including a partial rebuild.
+  getattr(module, '.public_symbols').clear()
   if not getattr(module, '.types'):
     return
   metadata._fields = _record_fields(module)

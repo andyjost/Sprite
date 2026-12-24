@@ -74,6 +74,23 @@ class CurryModule(types.ModuleType):
   def __getattribute__(self, name):
     value = types.ModuleType.__getattribute__(self, name)
     if isinstance(value, CurryNodeInfo):
+      state = types.ModuleType.__getattribute__(self, '__dict__')
+      cached = state['.public_symbols'].get(value)
+      if cached is not None:
+        public, symbol, cls = cached
+        if symbol._module is self and (cls is None or cls.symbol is symbol):
+          # A reset also invalidates modules removed from the registry.
+          # Missing private state must use check_module's AttributeError,
+          # not the dictionary's KeyError. Keep stale before reentrancy.
+          try:
+            live = state['.session'] is state['.interp']._session
+          except KeyError:
+            live = False
+          if not live or state.get('.retired', False):
+            from .terms import check_module
+            check_module(self)
+          locking.check_entry()
+          return public if public is cls else _copy_module_value(public)
       return _read_module_symbol(self, value)
     return value
 
@@ -85,8 +102,8 @@ class CurryModule(types.ModuleType):
       info = symbols[name]
       public = _read_module_symbol(self, info)
       if not getattr(info.icurry, 'is_private', False):
-        # Operators can use the ordinary attribute path too. Store metadata,
-        # so subsequent reads still pass through the lifetime guard.
+        # Apostrophized names can use the ordinary attribute path too.
+        # Store metadata so later reads still pass through the lifetime guard.
         types.ModuleType.__getattribute__(self, '__dict__').setdefault(name, info)
       return public
     from ..exceptions import SymbolLookupError
@@ -239,21 +256,15 @@ class CurryNodeInfo(object):
 
 
 def _read_module_symbol(module, info):
-  state = types.ModuleType.__getattribute__(module, '__dict__')
-  cached = state['.public_symbols'].get(info)
+  from .terms import check_module
+  check_module(module)
+  # Private names stay on the fallback path; reuse their cached wrappers too.
+  cached = getattr(module, '.public_symbols').get(info)
   if cached is not None:
     public, symbol, cls = cached
     if symbol._module is module and (cls is None or cls.symbol is symbol):
-      # Keep the guard on every read, including a warm attribute. A reset
-      # changes the session even for modules no longer in the registry.
-      if (state['.session'] is not state['.interp']._session
-          or state.get('.retired', False)):
-        from .terms import check_module
-        check_module(module)
       locking.check_entry()
       return public if public is cls else _copy_module_value(public)
-  from .terms import check_module
-  check_module(module)
   from .classes import module_symbol
   return module_symbol(info, module)
 
@@ -262,8 +273,8 @@ def _copy_module_value(value):
   '''Keep fresh wrappers and nullary computations on a cached symbol read.'''
   result = object.__new__(type(value))
   state = value.__dict__.copy()
-  if value._fresh_computation:
-    state['_node'] = value._node.copy()
+  if state['_fresh_computation']:
+    state['_node'] = state['_node'].copy()
     if '_typed_node' in state:
       state['_typed_node'] = state['_typed_node'].copy()
   object.__setattr__(result, '__dict__', state)
