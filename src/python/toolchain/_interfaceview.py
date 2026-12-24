@@ -42,6 +42,52 @@ def _unlink(path):
     path.unlink(missing_ok=True)
 
 
+class _Writers:
+  """A max heap with indexed deletion, bounded by the live alias writers."""
+  def __init__(self):
+    self.rows = []
+    self.positions = {}
+    self.identity = None
+
+  def add(self, row):
+    if row not in self.positions:
+      self.positions[row] = len(self.rows)
+      self.rows.append(row)
+      self._sift(len(self.rows) - 1)
+
+  def discard(self, row):
+    index = self.positions.pop(row, None)
+    if index is not None:
+      last = self.rows.pop()
+      if index < len(self.rows):
+        self.rows[index] = last
+        self.positions[last] = index
+        self._sift(index)
+
+  def _sift(self, index):
+    rows = self.rows
+    while index:
+      parent = (index - 1) // 2
+      if rows[parent] >= rows[index]:
+        break
+      self._swap(parent, index)
+      index = parent
+    while 2 * index + 1 < len(rows):
+      child = 2 * index + 1
+      if child + 1 < len(rows) and rows[child + 1] > rows[child]:
+        child += 1
+      if rows[index] >= rows[child]:
+        break
+      self._swap(index, child)
+      index = child
+
+  def _swap(self, left, right):
+    rows = self.rows
+    rows[left], rows[right] = rows[right], rows[left]
+    self.positions[rows[left]] = left
+    self.positions[rows[right]] = right
+
+
 class _View:
   def __init__(self, outdir, layout):
     work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
@@ -66,40 +112,50 @@ class _View:
     self.library = root.joinpath(*(['parent'] * outdir.parts.count('..')))
 
   def forget(self, row):
-    for key in self.locations.pop(row, ()):
-      writers = self.writers[key]
-      del writers[row]
-      if not writers:
-        del self.writers[key]
+    locations = self.locations.pop(row, {})
+    for writers in locations.values():
+      writers.discard(row)
+    return locations
 
-  def conflicts(self, paths, current):
+  def conflicts(self, paths):
     # Preserve the old sorted-write precedence when different spellings
-    # identify one file (for example, on a case-insensitive filesystem).
-    for path in paths:
-      _, key = _path_key(path, self.root)
-      last = None
-      for row, relative in self.writers.get(key, {}).items():
-        if row in current and (last is None or row > last):
-          try:
-            if path.samefile(self.root / relative):
-              last = row
-          except FileNotFoundError:
-            pass
-      if last is not None:
-        yield last
-
-  def record(self, row, paths):
-    keys = self.locations[row] = set()
+    # identify one file. stat uses the same identity as samefile, without
+    # enumerating distinct files that happen to have case-folded names.
+    groups = {}
     for path in paths:
       relative, key = _path_key(path, self.root)
-      keys.add(key)
-      self.writers.setdefault(key, {})[row] = relative
+      try:
+        info = path.stat()
+      except FileNotFoundError:
+        continue
+      group = self.writers.get((key, info.st_dev, info.st_ino))
+      if group is not None:
+        groups[relative] = group
+    # These files are about to be unlinked. Detach their old identities
+    # before the filesystem can reuse an inode for a different file.
+    for group in groups.values():
+      self.writers.pop(group.identity, None)
+      group.identity = None
+    return groups, {group.rows[0] for group in groups.values() if group.rows}
+
+  def record(self, row, paths, groups):
+    locations = self.locations[row] = {}
+    for path in paths:
+      relative, key = _path_key(path, self.root)
+      info = path.stat()
+      identity = key, info.st_dev, info.st_ino
+      group = self.writers.get(identity) or groups.get(relative) or _Writers()
+      if group.identity is not None:
+        self.writers.pop(group.identity, None)
+      group.identity = identity
+      self.writers[identity] = group
+      group.add(row)
+      locations[relative] = group
 
 
 def _path_key(path, root):
   relative = os.path.relpath(path, root)
-  # This only selects candidates. samefile confirms actual aliases, so
-  # case-sensitive filesystems keep distinct files with these spellings.
+  # Filesystem identity distinguishes files with the same folded spelling.
   return relative, relative.casefold()
 
 
@@ -207,10 +263,15 @@ def _view(outdir, loaded_only, sources=False):
         state = _View(outdir, layout)
       current = {(name, suffix): (time, digest) for name, suffix, time, digest in stamp}
       dirty = set()
-      for name, suffix in state.products.keys() - current.keys():
-        state.forget((name, suffix))
+      removed = state.products.keys() - current.keys()
+      # Remove every departed writer before querying any maximum. Heap
+      # lookup then needs no scan past writers absent from this snapshot.
+      for row in removed:
+        state.forget(row)
+      for name, suffix in removed:
         paths = list(_paths(state.library, outdir, name, suffix))
-        dirty.update(state.conflicts(paths, current))
+        _, conflicts = state.conflicts(paths)
+        dirty.update(conflicts)
         for target in paths:
           _unlink(target)
           parent = target.parent
@@ -225,8 +286,10 @@ def _view(outdir, loaded_only, sources=False):
         if state.products.get(row) == (time, digest) and row not in dirty:
           continue
         paths = list(_paths(state.library, outdir, name, suffix))
-        dirty.update(state.conflicts(paths, current))
-        state.forget(row)
+        groups, conflicts = state.conflicts(paths)
+        dirty.update(conflicts)
+        previous_groups = state.forget(row)
+        previous_groups.update(groups)
         target = paths[0]
         target.parent.mkdir(parents=True, exist_ok=True)
         _unlink(target)
@@ -240,7 +303,7 @@ def _view(outdir, loaded_only, sources=False):
           nested.parent.mkdir(parents=True, exist_ok=True)
           _unlink(nested)
           shutil.copy2(target, nested)
-        state.record(row, paths)
+        state.record(row, paths, previous_groups)
       state.products = current
       _views[key] = stamp, str(state.library), state
     _slots[slot] = key

@@ -309,6 +309,118 @@ class TestFixToola(cytest.TestCase):
       print('F2', size, 'alias pairs: writes, path keys', counts[-1], flush=True)
     self.assertEqual(counts, [(40, 176), (80, 352)])
 
+  def test_a_casefold_collision_work(self):
+    counts = []
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      names = ['A' + ''.join('b' if number & (1 << bit) else 'B'
+                            for bit in range(7)) for number in range(size)]
+      generations = {name: SimpleNamespace(texts={'.fint': name.encode('ascii')})
+                     for name in names}
+      interp = SimpleNamespace(modules=dict.fromkeys(names))
+      paths, path_key = _interfaceview._paths, _interfaceview._path_key
+      samefile, stat_path = Path.samefile, Path.stat
+      identities = dict(zip(names, range(size)))
+      work = [0, 0]
+      def distinct(library, outdir, name, suffix):
+        # Model distinct files even on a case-insensitive filesystem.
+        return paths(library, outdir, 'entry%d' % identities[name], suffix)
+      def collision(path, root):
+        relative, key = path_key(path, root)
+        return relative, str(Path(key).parent / 'abbbbbbb.fint')
+      def compared(path, other):
+        work[0] += 1
+        return samefile(path, other)
+      def inspected(path, *args, **kwds):
+        work[1] += 1
+        return stat_path(path, *args, **kwds)
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]), \
+           mock.patch.object(_interfaceview, '_paths', distinct), \
+           mock.patch.object(_interfaceview, '_path_key', collision), \
+           mock.patch.object(Path, 'samefile', compared), \
+           mock.patch.object(Path, 'stat', inspected):
+        with _interfaceview.interface_view('.curry/frontend') as library:
+          for name in names:
+            for path in distinct(Path(library), Path('.curry/frontend'), name, '.fint'):
+              self.assertEqual(path.read_bytes(), name.encode('ascii'))
+      counts.append(tuple(work))
+      print('F5', size, 'distinct casefold collisions: samefile, stat calls', counts[-1], flush=True)
+    self.assertLessEqual(counts[0][0], 4 * 64)
+    self.assertLessEqual(counts[1][0], 4 * 128)
+    self.assertLessEqual(counts[1][1], 2.1 * counts[0][1])
+
+  def test_a_alias_group_work(self):
+    counts = []
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      comparisons = 0
+      class Name(str):
+        def __gt__(self, other):
+          nonlocal comparisons
+          comparisons += 1
+          return str.__gt__(self, other)
+        def __ge__(self, other):
+          nonlocal comparisons
+          comparisons += 1
+          return str.__ge__(self, other)
+      names = sorted(Name('A' + ''.join('b' if number & (1 << bit) else 'B'
+                                      for bit in range(7))) for number in range(size))
+      generations = {name: SimpleNamespace(texts={'.fint': name.encode('ascii')})
+                     for name in names}
+      interp = SimpleNamespace(modules=dict.fromkeys(names))
+      paths = _interfaceview._paths
+      samefile, stat_path = Path.samefile, Path.stat
+      work = [0, 0]
+      def folded(library, outdir, name, suffix):
+        return paths(library, outdir, name.casefold(), suffix)
+      def compared(path, other):
+        work[0] += 1
+        return samefile(path, other)
+      def inspected(path, *args, **kwds):
+        work[1] += 1
+        return stat_path(path, *args, **kwds)
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]), \
+           mock.patch.object(_interfaceview, '_paths', folded), \
+           mock.patch.object(Path, 'samefile', compared), \
+           mock.patch.object(Path, 'stat', inspected):
+        for phase in ('initial', 'update', 'remove-last', 'remove-half', 'empty'):
+          if phase == 'update':
+            generations[names[0]] = SimpleNamespace(texts={'.fint': b'changed'})
+          elif phase == 'remove-last':
+            del interp.modules[names[-1]]
+          elif phase == 'remove-half':
+            for name in names[size // 2:-1]:
+              del interp.modules[name]
+          elif phase == 'empty':
+            interp.modules.clear()
+          with _interfaceview.interface_view('.curry/frontend') as library:
+            for path in folded(Path(library), Path('.curry/frontend'), names[0], '.fint'):
+              if interp.modules:
+                self.assertEqual(path.read_bytes(), generations[max(interp.modules, key=str)].texts['.fint'])
+              else:
+                self.assertFalse(path.exists())
+            state = next(entry[2] for entry in _interfaceview._views.values()
+                         if entry[1] == library)
+            # Live writers only: neither heap tombstones nor old inode keys.
+            self.assertEqual(len(state.writers), 2 if interp.modules else 0)
+            for group in state.writers.values():
+              self.assertEqual(len(group.rows), len(interp.modules))
+              self.assertEqual(set(group.positions), set(group.rows))
+              self.assertEqual(group.rows[0], (max(interp.modules, key=str), '.fint'))
+              for index, row in enumerate(group.rows):
+                self.assertEqual(group.positions[row], index)
+      counts.append((*work, comparisons))
+      print('F5', size, 'one alias group: samefile, stat calls, order comparisons', counts[-1], flush=True)
+    self.assertEqual([count[0] for count in counts], [0, 0])
+    self.assertLessEqual(counts[1][1], 2.1 * counts[0][1])
+    self.assertLessEqual(counts[1][2], 2.5 * counts[0][2])
+    for size, count in zip((64, 128), counts):
+      self.assertLessEqual(count[2], 16 * size * size.bit_length())
+
   def test_a_readonly_products(self):
     _interfaceview._views.clear()
     with tempfile.TemporaryDirectory() as directory:
