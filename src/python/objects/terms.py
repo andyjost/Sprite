@@ -72,20 +72,29 @@ class Symbol:
     if interface is None:
       return None
     generation = getattr(getattr(self._module, '.icurry'), '_loaded_generation', None)
-    if generation is not None:
-      text = generation.texts.get('.icurry', b'').decode('utf-8')
-    else:
-      try:
-        with open(exprtype.icurry_filename(interface.path), encoding='utf-8') as stream:
-          text = stream.read()
-      except OSError:
-        return None
-    for assoc, prec, names in re.findall(
-        r'^(infixl|infixr|infix)\s+(\d+)\s+(.+?);\s*$', text, re.M
-      ):
-      if info.name in [n.strip().strip('`') for n in names.split(',')]:
-        return '%s %s' % (assoc, prec)
-    return None
+    metadata = getattr(self._module, '.info')
+    with metadata._cache_lock:
+      if generation is not None:
+        source = generation.texts.get('.icurry', b'')
+        cached = getattr(metadata, '_fixities', None)
+        if cached is not None and cached[0] is generation and cached[1] is source:
+          return cached[2].get(info.name)
+        text = source.decode('utf-8')
+      else:
+        try:
+          with open(exprtype.icurry_filename(interface.path), encoding='utf-8') as stream:
+            text = stream.read()
+        except OSError:
+          return None
+      index = {}
+      for assoc, prec, names in re.findall(
+          r'^(infixl|infixr|infix)\s+(\d+)\s+(.+?);\s*$', text, re.M
+        ):
+        for name in names.split(','):
+          index.setdefault(name.strip().strip('`'), '%s %s' % (assoc, prec))
+      if generation is not None:
+        metadata._fixities = generation, source, index
+      return index.get(info.name)
 
   def __eq__(self, other):
     return isinstance(other, Symbol) and self._info is other._info
@@ -129,7 +138,8 @@ class DataType:
     metadata = getattr(self._module, '.info')
     symbols = getattr(self._module, '.symbols')
     return metadata._read(lambda current: tuple(
-        current._symbol(c.name, symbols[c.name]) for c in datatype.constructors
+        current._symbol(c.name, symbols[c.name]) if c.name in symbols
+        else current._symbols[c.name] for c in datatype.constructors
       ), cached=True)
 
   def __getattr__(self, name):

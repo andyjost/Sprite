@@ -19,6 +19,7 @@ class Context:
     self.next_variable = 0
     self.lets = {}
     self.defining = set()
+    self.arities = {}
 
 
 def _walk(root):
@@ -141,10 +142,17 @@ def application(info, args, pieces=None):
   arity = sym.arity
   scheme = info._get_scheme()
   if scheme is not None:
-    t, arrows = scheme.typeexpr, 0
-    while isinstance(t, fc.FuncType):
-      arrows += 1
-      t = t.range
+    context = _CONTEXT.get()
+    cache = context.arities if context is not None else {}
+    cached = cache.get(id(scheme))
+    if cached is None:
+      t, arrows = scheme.typeexpr, 0
+      while isinstance(t, fc.FuncType):
+        arrows += 1
+        t = t.range
+      cache[id(scheme)] = scheme, arrows
+    else:
+      arrows = cached[1]
     arity = max(arity, arrows)
   direct, extra = pieces[:arity], pieces[arity:]
   operator = name and not (name[0].isalnum() or name[0] == '_' or name[0] in '([')
@@ -260,6 +268,7 @@ def show(term, context=None):
     ctx.used.update(_used_names(term))
     lets, defining = ctx.lets, ctx.defining
     ctx.lets, ctx.defining = {}, set()
+  arities, ctx.arities = ctx.arities, {}
   token = _CONTEXT.set(ctx)
   restored = False
   try:
@@ -285,12 +294,14 @@ def show(term, context=None):
       return ''.join(_fragments(text))
     finally:
       _CONTEXT.reset(token)
+      ctx.arities = arities
       if context is not None:
         ctx.lets, ctx.defining = lets, defining
       restored = True
   finally:
     # No cleanup object, lock or exception allocation on the normal path.
     if not restored:
+      ctx.arities = arities
       try:
         _CONTEXT.reset(token)
       except RuntimeError: # This token was already reset.

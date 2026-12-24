@@ -4,6 +4,8 @@ import cProfile
 import pstats
 import sys
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
 import curry
 from curry import expressions
 from curry.objects import terms, termshow, _raw_symbol
@@ -48,7 +50,7 @@ class TestConstructorMetadata(cytest.TestCase):
           and getattr(arg, '__name__', '') == 'startswith':
         counts[0] += 1
       if frame.f_code.co_name == '_symbol' and event == 'call' \
-          and frame.f_code.co_filename.endswith('/objects/terms.py'):
+          and frame.f_code is terms.ModuleInfo._symbol.__code__:
         counts[1] += 1
     return profiled(operation, observe), counts
 
@@ -113,15 +115,13 @@ class TestPrinting(cytest.TestCase):
   def measured_show(self, value):
     counts = [0, 0, 0]
     def observe(frame, event, result):
-      if not frame.f_code.co_filename.endswith('/objects/termshow.py'):
-        return
-      if frame.f_code.co_name == '_format':
+      if frame.f_code is termshow._format.__code__:
         if event == 'call':
           counts[0] += 1
         elif event == 'return' and isinstance(result, tuple) \
             and isinstance(result[0], str):
           counts[1] += len(result[0])
-      elif frame.f_code.co_name == '_fragments' and event == 'return' \
+      elif frame.f_code is termshow._fragments.__code__ and event == 'return' \
           and isinstance(result, str):
         counts[2] += len(result)
     return profiled(lambda: curry.show(value), observe), counts
@@ -240,3 +240,119 @@ class TestAliases(cytest.TestCase):
     with self.assertRaises(ValueError) as caught:
       cytest.raw.expr(ref('missing'), typed=True)
     self.assertEqual(str(caught.exception), "reference to the undefined anchor 'missing'")
+
+
+class TestReviewRegressions(cytest.TestCase):
+  def test_windows_counter_filenames(self):
+    functions = [terms.ModuleInfo._symbol, termshow._format, termshow._fragments]
+    originals = [f.__code__ for f in functions]
+    try:
+      for function in functions:
+        function.__code__ = function.__code__.replace(
+            co_filename=function.__code__.co_filename.replace('/', chr(92)))
+      p = curry.import_('Prelude')
+      _, work = TestConstructorMetadata().measure(
+          lambda: curry.info(p).types['Bool'].constructors)
+      self.assertEqual(work, [0, 2])
+      text, work = TestPrinting().measured_show([0])
+      self.assertEqual(work[2], len(text))
+    finally:
+      for function, code in zip(functions, originals):
+        function.__code__ = code
+
+  def test_deleted_constructor_falls_back_to_cached_wrapper(self):
+    p = curry.import_('Prelude')
+    datatype = curry.info(p).types['Bool']
+    previous = datatype.constructors
+    raw = getattr(p, '.symbols')
+    saved = raw.pop('False')
+    try:
+      self.assertEqual(datatype.constructors, previous)
+    finally:
+      raw['False'] = saved
+
+  def test_cycle_alias_work(self):
+    counts = []
+    for n in (64, 128):
+      bindings = {'a%d' % i: curry.ref('a%d' % ((i + 1) % n))
+                  for i in range(n)}
+      body = [curry.ref('a%d' % i) for i in range(n)]
+      goal, work = TestAliases().measured(lambda: curry.let(body, **bindings))
+      self.assertIsInstance(goal, curry.Term)
+      counts.append(sum(work))
+      print('cycle aliases=%d work=%s' % (n, work))
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 2.2 * counts[0])
+
+  def test_fixity_index_work(self):
+    p = curry.import_('Prelude')
+    plus = _raw_symbol(p, '+')
+    scheme = plus._get_scheme()
+    get_scheme = type(plus)._get_scheme
+    imodule = getattr(p, '.icurry')
+    original = imodule._loaded_generation
+    findall = terms.re.findall
+    counts = []
+    try:
+      for n in (128, 256):
+        text = original.texts['.icurry'] + ('-- padding\n' * (n * 100)).encode()
+        imodule._loaded_generation = SimpleNamespace(texts={'.icurry': text})
+        work = [0]
+        def counted(pattern, text, *args):
+          work[0] += len(text)
+          return findall(pattern, text, *args)
+        with patch.object(terms.re, 'findall', counted), patch.object(
+            type(plus), '_get_scheme', lambda self: scheme if self is plus else get_scheme(self)):
+          result = curry.show([[plus, 1, 2] for _ in range(n)])
+        self.assertEqual(result, '[' + ','.join(['1 + 2'] * n) + ']')
+        counts.append(work[0])
+        print('fixity uses=%d scanned_chars=%d' % (n, work[0]))
+      self.assertGreater(counts[0], 0)
+      self.assertLessEqual(counts[1], 2.2 * counts[0])
+    finally:
+      imodule._loaded_generation = original
+
+  def test_scheme_arrow_work(self):
+    p = curry.import_('Prelude')
+    info = _raw_symbol(p, 'id')
+    original = type(info)._get_scheme
+    counts = []
+    for n in (128, 256):
+      t = termshow.fc.TVar(0)
+      for _ in range(n):
+        t = termshow.fc.FuncType(t, t)
+      scheme = SimpleNamespace(typeexpr=t, source_arity=1)
+      work = [0]
+      def traced(frame, event, arg):
+        if event == 'line' and frame.f_code is termshow.application.__code__:
+          if 'arrows' in frame.f_locals and frame.f_locals.get('t') is not None:
+            work[0] += 1
+        return traced
+      old = sys.gettrace()
+      try:
+        with patch.object(type(info), '_get_scheme',
+            lambda self: scheme if self is info else original(self)):
+          sys.settrace(traced)
+          result = curry.show([[info] for _ in range(n)])
+      finally:
+        sys.settrace(old)
+      self.assertEqual(result, '[' + ','.join(['id'] * n) + ']')
+      counts.append(work[0])
+      print('scheme uses=%d line_work=%d' % (n, work[0]))
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 2.2 * counts[0])
+
+
+  def test_alias_cycle_entries_and_forwarding_order(self):
+    class Node:
+      def __init__(self, number): self.number = number
+      def id(self): return self.number
+      def forward_to(self, other): forwarded.append((self.number, other.number))
+    nodes = [Node(i) for i in range(6)]
+    anchors = dict(enumerate(nodes))
+    broken = {0: 1, 1: 2, 2: 1, 3: 2, 4: 5}
+    resolved, forwarded = {}, []
+    for key, expected in ((0, 1), (3, 2), (1, 1), (2, 2), (4, 5), (0, 1)):
+      node = expressions._anchor_node(key, broken, anchors, resolved)
+      self.assertIs(node, nodes[expected])
+    self.assertEqual(forwarded, [(1, 1), (2, 2), (1, 1), (2, 2), (1, 1)])
