@@ -14,6 +14,7 @@ roles by position or tag. The scheme is experimental, with no promise across
 releases yet. ``Data.FloatBits`` adds binary64 bit-copy conversions
 ``floatToBits`` and ``bitsToFloat``, preserving signed zero and NaN payloads.
 The runtime privately includes the vendored xxHash v0.8.3 header.
+Wheels now include containers 3.0.0 (``Data.Map`` and ``Data.Set``); a project's own copy takes precedence.
 
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.

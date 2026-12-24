@@ -193,6 +193,15 @@ def with_loader_inputs(function):
   return wrapped
 
 
+def _installed_library_source(modulename):
+  relative = modulename.replace('.', os.sep) + '.curry'
+  for parts in (('lib',), ('containers', 'src')):
+    source = config.installed_path('curry', *parts, relative)
+    if os.path.isfile(source):
+      return source
+  return None
+
+
 def is_loader_snapshot(modulename, filename, records=None):
   """Check installed origin and unchanged bytes in the job's authorization."""
   import hashlib
@@ -204,8 +213,9 @@ def is_loader_snapshot(modulename, filename, records=None):
       return False
     with open(source, 'rb') as stream:
       digest = hashlib.sha256(stream.read()).hexdigest()
-    installed = config.installed_path(
-        'curry', 'lib', modulename.replace('.', os.sep) + '.curry')
+    installed = _installed_library_source(modulename)
+    if installed is None:
+      return False
     with open(installed, 'rb') as stream:
       expected = hashlib.sha256(stream.read()).hexdigest()
     return record == dict(name=modulename, digest=digest,
@@ -220,8 +230,9 @@ def record_loader_input(modulename, filename, origin, records=None):
   active = _loader_inputs.get()
   if active is None:
     return
-  installed = config.installed_path(
-      'curry', 'lib', modulename.replace('.', os.sep) + '.curry')
+  installed = _installed_library_source(modulename)
+  if installed is None:
+    return
   try:
     if not (os.path.samefile(origin, installed) or
         is_loader_snapshot(modulename, origin, records=records)):
@@ -275,7 +286,9 @@ def _installed_library_file(filename):
     return False
   # Native module identity belongs to this installation. The source path
   # used to classify build products can be a different tree.
-  return _under_directory(filename, config.installed_path('curry', 'lib'))
+  return any(_under_directory(filename, root) for root in (
+      config.installed_path('curry', 'lib'),
+      config.installed_path('curry', 'containers', 'src')))
 
 # Translation and execution share loaded names for the duration of a plan.
 _translation_interp = ContextVar('translation_interp', default=None)

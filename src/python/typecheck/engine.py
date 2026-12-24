@@ -198,7 +198,7 @@ def spec_of(*args):
   application and any other list as a Curry list; a tuple; a free marker;
   a choice marker as a call of ``Prelude.?``; an iterator.
   '''
-  from ..objects.terms import Term, ValueList
+  from ..objects.terms import Term, ValueList, _ScalarValues
   from ..objects.classes import constructor_term
   if args:
     args = (constructor_term(args[0]), *args[1:])
@@ -215,6 +215,8 @@ def spec_of(*args):
         'invalid arguments after %r' % (args[0],) if args else 'no expression'
       )
   arg = args[0]
+  if isinstance(arg, _ScalarValues):
+    return List(arg.forms())
   if isinstance(arg, Spec):
     return arg
   if isinstance(arg, CurryNodeInfo):
