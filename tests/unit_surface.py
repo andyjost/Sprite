@@ -140,6 +140,26 @@ class TestSurface(cytest.TestCase):
     self.assertEqual(list(inspect.signature(curry.wait).parameters), ['module'])
     self.assertEqual(list(inspect.signature(curry.reset).parameters), ['flags'])
 
+  def test_experimental_definition_metadata(self):
+    def annotations(name):
+      declaration = next(node for node in self.tree.body
+          if isinstance(node, ast.ClassDef) and node.name == name)
+      return {node.target.id: ast.unparse(node.annotation)
+              for node in declaration.body if isinstance(node, ast.AnnAssign)}
+    info = curry.info(curry.import_('Prelude'))
+    self.assertEqual(annotations('_ModuleInfo')['compilation'], 'CompilationInfo')
+    self.assertEqual(annotations('_ModuleInfo')['definitions'], 'Mapping[str, Symbol]')
+    self.assertIsInstance(info.compilation, curry.CompilationInfo)
+    self.assertEqual(tuple(annotations('CompilationInfo')), curry.CompilationInfo._fields)
+    self.assertIn('DefinitionUnavailableError', self.names)
+    for item in (info.definitions['Prelude.id'], info.types['Bool']):
+      fields = annotations(type(item).__name__)
+      for name in ('closure_digest', 'definition_digest', 'references'):
+        self.assertEqual(fields[name], 'tuple[str, ...]' if name == 'references' else 'str')
+        self.assertIsInstance(getattr(item, name), tuple if name == 'references' else str)
+        with self.assertRaises(AttributeError):
+          setattr(item, name, None)
+
   def test_constructor_class_surface(self):
     for name in ('DataClass', 'ConstructorClass'):
       self.assertIn(name, self.names)

@@ -2,6 +2,9 @@
 class CurryError(Exception):
   '''The root of the Curry exception tree.'''
 
+class DefinitionUnavailableError(CurryError, LookupError):
+  '''A loaded definition or its declaration has no verified text.'''
+
 class ForkError(CurryError, RuntimeError):
   '''Sprite was busy when this child process was forked.'''
 

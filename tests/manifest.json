@@ -884,6 +884,14 @@
         "tests": 9
       }
     },
+    "unit_definition_digests.py": {
+      "cxx": {
+        "duration_s": 22.7,
+        "failures": 0,
+        "peak_rss_mb": 137,
+        "tests": 13
+      }
+    },
     "unit_dissect.py": {
       "cxx": {
         "duration_s": 0.5,

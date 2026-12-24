@@ -5,6 +5,14 @@ Release Notes
 Unreleased
 ==========
 
+The experimental :ref:`definition metadata <definition-digests>` scheme
+``sprite-definitions-sha256-draft1`` adds ``closure_digest`` to function
+symbols and data types. It covers the referenced definitions, including
+those in imported modules, without evaluating a goal. ``definition_digest``
+and ``references`` expose the finer view. ``curry.info(M)`` adds
+``definitions`` and ``compilation``. Missing definition text raises
+``DefinitionUnavailableError``. The scheme makes no cross-release promise.
+
 Sprite's own ``Data.Hash`` provides native ``xxh3_128Words :: [Int] -> Int``
 with scheme ``sprite-words-xxh3-128-draft1``. Each checked 64-bit word is
 encoded least significant byte first; the unseeded XXH3 result is a

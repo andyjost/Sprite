@@ -406,6 +406,88 @@ interpreter and falls back to ``python`` on PATH when that file is gone.
 It needs a matching Sprite installation. The launcher has no runtime DLL
 dependency; the Python child loads the runtime from the installation.
 
+.. _definition-digests:
+
+Which definitions produced a value? (experimental)
+--------------------------------------------------
+
+Start with the qualified name of the entry point and its ``closure_digest``.
+If ``entry`` calls ``step`` and ``step`` calls ``price``, changing the rule
+for ``price`` changes the digest of ``entry`` even when its own text stays
+the same. You can read the digest before running the program:
+
+    >>> M = curry.compile('price = True\nstep = price\nentry = step', name='Prices')
+    >>> info = curry.info(M)
+    >>> entry = info.definitions['Prices.entry']
+    >>> entry == M.entry.symbol
+    True
+    >>> info.compilation.scheme
+    'sprite-definitions-sha256-draft1'
+    >>> key = (entry.fullname, entry.closure_digest)
+    >>> len(key[1])
+    64
+    >>> 'Prices.step' in entry.references
+    True
+
+The digest is a lowercase SHA-256 hex string. Sprite groups mutually
+recursive definitions and hashes the sorted own digests of the group and
+the sorted roll-ups of the other groups it refers to. **Members of one
+group share a roll-up**, so keep the entry name. The walk follows imports
+in the loaded program. It does not use paths, load order, search strategy,
+answer order, backend inlining or machine code generated for the module.
+The first read can parse the companion files of the modules it reaches.
+Sprite keeps the records and roll-ups until reset. Old metadata then raises
+``StaleError``. If Sprite cannot verify the required text, for example
+for a saved object without its ICurry, it raises ``DefinitionUnavailableError``.
+
+For a client that selects dependencies itself, ``definition_digest`` covers
+the function's own ICurry after translation and before backend optimization.
+It retains the qualified name, arity, visibility, needed arguments, literals,
+assignments, calls and branches. Local variables are numbered by first use
+in the record. Comments and local spellings do not enter it. A lifted local
+function, lambda, set capsule or case helper belongs to its enclosing
+definition when the generated name, visibility and reference agree.
+Sprite numbers those helpers in order of first reference and includes their
+bodies in the owner's digest. For example, inserting a lambda elsewhere
+can rename ``f._#lambda1`` to ``f._#lambda2`` without changing ``f``.
+An original function named ``f_CASE0`` has an interface entry and stays
+separate. Undecidable names keep their spelling and can cause extra misses.
+These are identities of compiled definitions, not a test of equivalence.
+
+``references`` gives sorted, distinct, qualified names, with the actual
+helper spellings for lookup. It includes calls, partial applications,
+constructors in patterns and named types in the interface signature.
+``info.definitions`` is a read-only mapping of all ICurry functions,
+including private helpers. Unlike ``info.symbols`` it also lists instance
+dictionaries and method implementations. A constructor leads to its data
+type. For example,
+``info.types['Token']`` in a module defining ``Token`` has the same three
+properties. Its own digest covers the ordered constructors and field types,
+type parameters and kinds, visibility, data versus newtype, and local
+instance schemes and implementations. Its references include field types
+and those instance functions. This covers explicit and derived instances
+without distinguishing how they were written. A change can invalidate
+clients of the type even if they never call the changed method.
+
+``info.compilation`` is an immutable ``CompilationInfo``. Its ``scheme``
+names this experimental format; there is no promise across releases.
+Externals contribute their name and ``build_digest``, which fingerprints
+the installed runtime library, native and Python bindings (including
+shipped primitives) and the C++ generator's source fingerprint.
+``route``, ``route_version`` and ``frontend_version`` describe the current
+configuration. ``frontend_digest`` identifies the configured translation
+route when available, otherwise it is the empty string. These fields are
+not a receipt for the tools that produced the loaded module. The original
+options are unknown (``options`` is ``()``).
+
+For persistent results include the scheme, build, typed argument and
+result schema, arguments and any additional producer identity you need.
+``uses f x = f x`` names ``Prelude.apply`` but cannot name the callback
+you supply. Include its identity too, and account for replacement
+primitives and external state yourself. Cache multiple answers only when
+complete, in an order-independent set or map. Neither the first answer
+nor a prefix of a search is identified by the definitions.
+
 
 .. _io-streams:
 

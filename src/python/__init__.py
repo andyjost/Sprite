@@ -42,7 +42,7 @@ program_arguments = _sys.argv[1:]
 program_name = _sys.argv[0] if _sys.argv else ""
 
 from .exceptions import (
-    CurryError, CompileError, NotConstructorError, ModuleLookupError
+    CurryError, CompileError, NotConstructorError, ModuleLookupError, DefinitionUnavailableError
   , SymbolLookupError, TypeLookupError, CurryIndexError, CurryTypeError
   , TypeSyntaxError, InterfaceError, ModuleExistsError, LoadError
   , FlagError, CurryWarning, IntOverflowError, NoValueError
@@ -164,6 +164,7 @@ def wait(module=None):
 def stats():
   return _interpreter_.stats()
 from .objects import CurryModule as Module
+from .objects.definitions import CompilationInfo
 from .objects.terms import (
     Term, Data, DataClass, ConstructorClass, Function, Values, Symbol, DataType, Char
   , Var, Anonymous, anonymous, Reference
@@ -296,6 +297,7 @@ __all__ = [
   , 'Module'
   , 'Symbol'
   , 'DataType'
+  , 'CompilationInfo'
   , 'Term'
   , 'Data'
   , 'DataClass'
@@ -337,6 +339,7 @@ __all__ = [
   , 'ModuleExistsError'
   , 'SymbolLookupError'
   , 'TypeLookupError'
+  , 'DefinitionUnavailableError'
   , 'StaleError'
   , 'ForkError'
   , 'LoadError'
