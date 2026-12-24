@@ -9,6 +9,7 @@
 #include "curryrt/state/rts.hpp"
 #include <cstring>
 #include <iostream>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -316,28 +317,44 @@ namespace curryrt
     // Address-keyed facts live only for this invocation, including across
     // nested reductions. MPS must not move their nodes during that time.
     GcClamp gc_clamp;
-    // Only transparent forward links are shortened. Stop at the first
-    // non-forward node, even if it is mutable or fingerprint-dependent.
-    // The links themselves memoize the endpoint; no address table is needed.
+    // Cache transparent chain ends without changing the graph: capsule
+    // private-state budgeting observes even intermediate forward nodes.
+    // A remembered end can itself become a forward during a reduction.
+    // Follow it again, compressing only the memo's paths. Each physical
+    // target is read at most twice per invocation, on its first miss.
+    std::unordered_map<Node *, Node *> forward_ends;
     auto forward_end = [&](Node * node)
     {
       if(node->info->tag != T_FWD) return node;
       Node * end = node;
-      do
+      while(end->info->tag == T_FWD)
       {
-        ++this->istate.normalization_forward_reads;
-        end = NodeU{end}.fwd->target;
-      } while(end->info->tag == T_FWD);
+        auto found = forward_ends.find(end);
+        if(found != forward_ends.end())
+          end = found->second;
+        else
+        {
+          ++this->istate.normalization_forward_reads;
+          end = NodeU{end}.fwd->target;
+        }
+      }
+      // A second pass needs no growing scratch stack. A forward-only
+      // cycle therefore keeps the original nonallocating first walk.
       while(node != end)
       {
-        ++this->istate.normalization_forward_reads;
-        Node * next = NodeU{node}.fwd->target;
-        if(next != end)
+        auto found = forward_ends.find(node);
+        if(found != forward_ends.end())
         {
-          gc_count_write(node);
-          NodeU{node}.fwd->target = end;
+          node = found->second;
+          found->second = end;
         }
-        node = next;
+        else
+        {
+          ++this->istate.normalization_forward_reads;
+          Node * next = NodeU{node}.fwd->target;
+          forward_ends.emplace(node, end);
+          node = next;
+        }
       }
       return end;
     };
@@ -413,8 +430,14 @@ namespace curryrt
                          if(tag <= E_RESTART) goto redoN; else continue;
         case T_FWD     : {
                            Cursor cur = scan->cursor();
-                           Node * end = forward_end(*cur);
                            gc_count_slot_write(cur.arg);
+                           Node * head = *cur;
+                           Node * end = forward_end(head);
+                           // Exactly compress_fwd_chain's writes: its
+                           // next slot already holds end, so only the
+                           // head target and the cursor are replaced.
+                           gc_count_write(head);
+                           NodeU{head}.fwd->target = end;
                            *cur = end;
                          }
                          tag = inspect::tag_of(scan->cursor());

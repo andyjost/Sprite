@@ -188,6 +188,96 @@ class TestNormalizeShared(cytest.TestCase):
       self.assertEqual([str(v) for v in cytest.raw.values(goal)], answers)
       self.assertEqual(curry.stats()['steps'] - before, steps)
 
+  def test_capsule_forward_budget(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    p = curry.import_('Prelude')
+    sf = curry.import_('Control.SetFunctions')
+    xs = [curry.term(1)]
+    for _ in range(66):
+      xs.append(p.id(xs[-1]))
+    cap = sf.evalS(sf.exprS(xs[-3]))
+    answer = p['(,)'](p['?'](0, 1), cap)
+    force = p['$!!'](p.const(answer), p['(,)'](0, xs[-2]))
+    goal = p['$!'](p.const(force), xs[-1])
+    before = curry.stats()['steps']
+    values = [str(v) for v in curry.eval(goal)]
+    steps = curry.stats()['steps'] - before
+    # Measured on master: shortening intermediate forwards changes the
+    # capsule's private-state budget and reduces this to 77 steps.
+    self.assertEqual(values, ['(0, Values [1])', '(1, Values [1])'])
+    self.assertEqual(steps, 80)
+    print('CAPSULE', values, steps, flush=True)
+
+  def test_forward_suffix_reads(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    p = curry.import_('Prelude')
+    for size in (2000, 4000):
+      leaf = cytest.raw.expr(p['()'])
+      chain = leaf
+      spine = leaf
+      for _ in range(size):
+        chain = cytest.raw.expr(cytest.raw.fwd(chain))
+        spine = cytest.raw.expr(p['(,)'], spine, chain)
+      goal = cytest.raw.expr(p['$!!'], cytest.raw.expr(p.const, 1), spine)
+      state = cytest.raw.interp()._its
+      before = state.normalization_forward_reads
+      steps = curry.stats()['steps']
+      result, = cytest.raw.values(goal)
+      reads = state.normalization_forward_reads - before
+      self.assertEqual(str(result), '1')
+      self.assertEqual(curry.stats()['steps'] - steps, 3)
+      # The first whole-cell read sees the entire chain. Every subsequent
+      # field enters a different suffix. The two memo passes read each
+      # physical link twice, with no further target loads on cache hits.
+      self.assertEqual(reads, 2 * size)
+      print('SUFFIX', size, reads, flush=True)
+
+  def test_rewritten_forward_endpoint(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    p = curry.import_('Prelude')
+    for size in (128, 256):
+      leaf = cytest.raw.expr(p['()'])
+      endpoint = leaf
+      for _ in range(size):
+        endpoint = cytest.raw.expr(p.id, endpoint)
+      chain = endpoint
+      for _ in range(size):
+        chain = cytest.raw.expr(cytest.raw.fwd(chain))
+      force = cytest.raw.expr(p['$!'], cytest.raw.expr(p.const, leaf), endpoint)
+      value = cytest.raw.expr(p['(,)'], force, chain)
+      goal = cytest.raw.expr(p['$!!'], cytest.raw.expr(p.const, 1), value)
+      state = cytest.raw.interp()._its
+      before = state.normalization_forward_reads
+      steps = curry.stats()['steps']
+      result, = cytest.raw.values(goal)
+      reads = state.normalization_forward_reads - before
+      self.assertEqual(str(result), '1')
+      self.assertEqual(curry.stats()['steps'] - steps, size + 6)
+      # The pair's whole-cell check remembers endpoint before force
+      # rewrites it. The later chain read must follow that new forward.
+      self.assertGreater(reads, 2 * size)
+      self.assertLessEqual(reads, 4 * size + 16)
+      print('REWRITTEN', size, reads, flush=True)
+
+  def test_forward_graph_writes(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    p = curry.import_('Prelude')
+    for size in (32, 64):
+      leaf = cytest.raw.expr(p['()'])
+      nodes = [leaf]
+      for _ in range(size):
+        nodes.append(cytest.raw.expr(cytest.raw.fwd(nodes[-1])))
+      value = cytest.raw.expr(p['(,)'], leaf, nodes[-1])
+      goal = cytest.raw.expr(p['$!!'], cytest.raw.expr(p.const, 1), value)
+      result, = cytest.raw.values(goal)
+      self.assertEqual(str(result), '1')
+      self.assertIs(value.successor(1), leaf)
+      self.assertIs(nodes[-1].successor(0), leaf)
+      # Master compresses only the head and the cursor, even though its
+      # helper has a loop. Intermediate target fields retain their edges.
+      for i in range(1, size):
+        self.assertIs(nodes[i].successor(0), nodes[i - 1])
+
   def test_terminating_cycles(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')
     m = curry.compile(SOURCE, name='NormalizeShared')
