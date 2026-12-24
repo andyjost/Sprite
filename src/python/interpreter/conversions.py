@@ -103,11 +103,45 @@ class _Memo(dict):
     self.arguments = {}
     self.sources = {}
     self.metadata = {}
+    self.dependencies = {}
+
+
+def _check_value_source(value, state):
+  """Discover immutable result dependencies once; check their owners each use."""
+  from ..objects.terms import Data, check_term
+  from ..utility.procfork import check
+  check()
+  memo = state[0].dependencies
+  dependencies = memo.get(id(value))
+  if dependencies is None:
+    found, seen = {}, set()
+    stack = [value]
+    while stack:
+      item = stack.pop()
+      if id(item) in seen:
+        continue
+      seen.add(id(item))
+      if isinstance(item, Data):
+        # Only conversion-owned immutable results reach this walk. Their
+        # forms contain their constructor and the same children as these
+        # value arguments; literal wrappers add no dependencies. Keep the
+        # first term for each owner/session, preserving stale diagnostics.
+        symbol = getattr(item, '.symbol')
+        key = id(item._interp), id(item._session), id(symbol._module)
+        found.setdefault(key, item)
+        stack.extend(reversed(item._value_args))
+      elif isinstance(item, tuple):
+        stack.extend(reversed(item))
+    dependencies = memo[id(value)] = tuple(found.values())
+  modules = set()
+  for item in dependencies:
+    check_term(item, modules)
 
 
 def _value_source(interp, value, memo):
   """Rebuild a converted value's source form, retaining immutable tuples."""
   from ..objects.terms import Term, ValueList, _ScalarValues, _convert
+  state = _conversion.get()
   root = [None]
   stack = [(value, root, 0, False)]
   while stack:
@@ -138,6 +172,9 @@ def _value_source(interp, value, memo):
         stack.append((value, target, index, True))
       stack.extend((value[i], children, i, False)
           for i in reversed(range(len(value))))
+    elif isinstance(value, Term) and state is not None and id(value) in state[1]:
+      _check_value_source(value, state)
+      target[index] = value
     else:
       target[index] = _convert(interp, value)
   return root[0]

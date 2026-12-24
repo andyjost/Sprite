@@ -300,15 +300,22 @@ class _Names:
   '''Names the type variables in the order of their first use.'''
   def __init__(self, names=None):
     self.names = {} if names is None else dict(names)
+    self.used = None
+    self.next = 0
 
   def __call__(self, index):
     name = self.names.get(index)
     if name is None:
-      used = set(self.names.values())
-      i = 0
-      while typevar_name(i) in used:
-        i += 1
-      name = self.names[index] = typevar_name(i)
+      # Delay hashing supplied names until an allocation needs it, as before.
+      if self.used is None:
+        self.used = set(self.names.values())
+      while True:
+        name = typevar_name(self.next)
+        self.next += 1
+        if name not in self.used:
+          break
+      self.used.add(name)
+      self.names[index] = name
     return name
 
 def _collect_typevars(typeexpr, names):

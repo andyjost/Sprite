@@ -10,6 +10,160 @@ from curry.backends.cxx.curryrtbindings import _curryrtbindings as native
 
 
 class TestFixConv(cytest.TestCase):
+  def test_partial_list_type_names(self):
+    from curry.typecheck import sigtable
+    prelude = curry.import_('Prelude')
+    counts = []
+    for n in (128, 256):
+      head = curry.free('x0')
+      for i in range(1, n):
+        head = (curry.free('x%d' % i), head)
+      goal = prelude['++']([curry.term(head)], curry.free('tail'))
+      work = [0]
+      def profile(frame, event, arg):
+        if event == 'call' and frame.f_code is sigtable.typevar_name.__code__:
+          work[0] += 1
+      sys.setprofile(profile)
+      try:
+        value = curry.eval(goal).one()
+      finally:
+        sys.setprofile(None)
+      print('partial-list-type-names', n, work[0], flush=True)
+      counts.append(work[0])
+      expected = sigtable.typevar_name(n - 1)
+      for i in reversed(range(n - 1)):
+        expected = '(%s, %s)' % (sigtable.typevar_name(i), expected)
+      self.assertEqual(value._signature, '[%s]' % expected)
+      self.assertEqual(list(value.free_vars),
+          ['x%d' % i for i in reversed(range(n))] + ['tail'])
+    self.assertLessEqual(counts[0], 3 * 128)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_partial_list_shared_term_validation(self):
+    from curry.objects import terms
+    prelude = curry.import_('Prelude')
+    module = curry.import_('CxxVariable')
+    counts = []
+    for n in (64, 128):
+      shared = module.Leaf(1)
+      for _ in range(n):
+        shared = module.Wrap(shared)
+      goal = prelude['++']([(shared, i) for i in range(n)], curry.free('tail'))
+      work = [0, 0, 0]
+      def profile(frame, event, arg):
+        code = frame.f_code
+        structural = (event == 'c_call' and getattr(arg, '__name__', '') == 'pop'
+            and (code is terms.walk_forms.__code__ or code.co_name == '_check_value_source'))
+        checking = event == 'call' and code is terms.check_term.__code__
+        if structural or checking:
+          parent = frame.f_back
+          while parent is not None:
+            if parent.f_code is ToPython._value.__code__:
+              work[2 if checking else 0 if code is terms.walk_forms.__code__ else 1] += 1
+              break
+            parent = parent.f_back
+      sys.setprofile(profile)
+      try:
+        value = curry.eval(goal).one()
+      finally:
+        sys.setprofile(None)
+      print('partial-list-shared-validation', n, *work, flush=True)
+      counts.append(sum(work))
+      first = value._value_args[0][0]
+      suffix = value
+      for i in range(n):
+        head, suffix = suffix._value_args
+        self.assertIs(head[0], first)
+        self.assertEqual(head[1], i)
+      self.assertIs(suffix, value.free_vars['tail'])
+      for _ in range(n):
+        first, = first._value_args
+      self.assertEqual(first._value_args, (1,))
+    self.assertLessEqual(counts[0], 16 * 64)
+    self.assertLessEqual(counts[1], 2 * counts[0] + 16)
+
+  def test_supplied_type_names(self):
+    from curry.typecheck import sigtable
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    supplied = {90: 'a', 91: 'c', 92: 'z1', 93: None}
+    names = sigtable._Names(supplied)
+    self.assertEqual([names(i) for i in (0, 1, 0, 90, 93, 91)],
+        ['b', 'd', 'b', 'a', 'e', 'c'])
+    self.assertEqual(supplied, {90: 'a', 91: 'c', 92: 'z1', 93: None})
+    for n in (128, 256):
+      supplied = {i: sigtable.typevar_name(i) for i in range(n)}
+      work = [0]
+      def profile(frame, event, arg):
+        if event == 'call' and frame.f_code is sigtable.typevar_name.__code__:
+          work[0] += 1
+      sys.setprofile(profile)
+      try:
+        names = sigtable._Names(supplied)
+        actual = [names(i) for i in range(n, 2 * n)]
+      finally:
+        sys.setprofile(None)
+      print('supplied-type-names', n, work[0], flush=True)
+      self.assertEqual(actual, [sigtable.typevar_name(i) for i in range(n, 2 * n)])
+      self.assertLessEqual(work[0], 2 * n)
+    # An unused unhashable supplied value must not fail before allocation.
+    self.assertEqual(sigtable.show_type(fc.TCons(('Prelude', 'Int'), []),
+        names={0: []}), 'Int')
+    with self.assertRaises(TypeError):
+      sigtable.show_type(fc.TVar(1), names={0: []})
+
+  def test_source_dependency_rechecks(self):
+    from curry.interpreter import conversions
+    from curry.objects.terms import _convert
+    from unittest.mock import patch
+    prelude = curry.import_('Prelude')
+    module = curry.import_('CxxVariable')
+    shared = prelude.Just(module.Wrap(module.Leaf(1)))
+    goal = prelude['++']([(shared, 0), (shared, 1)], curry.free('tail'))
+    states = []
+    original = conversions._check_value_source
+    def capture(value, state):
+      states.append(state)
+      return original(value, state)
+    with patch.object(conversions, '_check_value_source', capture):
+      value = curry.eval(goal).one()
+    state = states[0]
+    self.assertTrue(all(s is state for s in states))
+    shared = value._value_args[0][0]
+    interp = cytest.raw.interp()
+    def cached():
+      token = conversions._conversion.set(state)
+      try:
+        return conversions._value_source(interp, (shared, 2), {})[0]
+      finally:
+        conversions._conversion.reset(token)
+    self.assertIs(cached(), shared)
+    self.assertIsNone(conversions._conversion.get())
+    # The original converter decides the diagnostic, including which owner
+    # fails first when several modules are stale. A cached frontier must read
+    # current state on every use, and must not cache a failed check either.
+    for owner in (module, prelude):
+      with patch.object(owner, '.retired', True, create=True):
+        with self.assertRaises(curry.StaleError) as before:
+          _convert(interp, shared)
+        with self.assertRaises(curry.StaleError) as after:
+          cached()
+        self.assertEqual(str(after.exception), str(before.exception))
+      self.assertIs(cached(), shared)
+    with patch.object(module, '.retired', True, create=True), \
+        patch.object(prelude, '.retired', True, create=True):
+      with self.assertRaises(curry.StaleError) as before:
+        _convert(interp, shared)
+      with self.assertRaises(curry.StaleError) as after:
+        cached()
+      self.assertEqual(str(after.exception), str(before.exception))
+    with patch.object(interp, '_session', object()):
+      with self.assertRaises(curry.StaleError) as before:
+        _convert(interp, shared)
+      with self.assertRaises(curry.StaleError) as after:
+        cached()
+      self.assertEqual(str(after.exception), str(before.exception))
+    self.assertIs(cached(), shared)
+
   def test_shared_partial_list_head(self):
     from curry.objects.terms import _convert
     prelude = curry.import_('Prelude')
