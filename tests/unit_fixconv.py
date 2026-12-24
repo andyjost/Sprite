@@ -111,6 +111,53 @@ class TestFixConv(cytest.TestCase):
     with self.assertRaises(TypeError):
       sigtable.show_type(fc.TVar(1), names={0: []})
 
+  def test_supplied_name_hashing(self):
+    from curry.typecheck import sigtable
+    from curry.toolchain.flat2icurry import flatcurry as fc
+
+    class Name(str):
+      calls = 0
+      fail_at = None
+      def __hash__(self):
+        self.calls += 1
+        if self.calls == self.fail_at:
+          raise RuntimeError('name hashing failed')
+        return str.__hash__(self)
+
+    # The review's reproducer: hashing must still fail at the second new
+    # variable, even though the supplied name is not itself rendered.
+    supplied = Name('z')
+    supplied.fail_at = 2
+    with self.subTest(case='review reproducer'):
+      with self.assertRaisesRegex(RuntimeError, '^name hashing failed$'):
+        sigtable.show_type(fc.FuncType(fc.TVar(0), fc.TVar(1)),
+            names={2: supplied})
+      self.assertEqual(supplied.calls, 2)
+
+    for n in (128, 256):
+      with self.subTest(n=n):
+        supplied = Name('reserved')
+        names = sigtable._Names({-1: supplied})
+        self.assertIs(names(-1), supplied)
+        self.assertEqual(supplied.calls, 0)
+        work = [0]
+        def profile(frame, event, arg):
+          if event == 'call' and frame.f_code is sigtable.typevar_name.__code__:
+            work[0] += 1
+        sys.setprofile(profile)
+        try:
+          actual = [names(i) for i in range(n)]
+          repeated = [names(i) for i in range(n)]
+        finally:
+          sys.setprofile(None)
+        print('supplied-name-hooks', n, supplied.calls, work[0], flush=True)
+        self.assertEqual(actual, [sigtable.typevar_name(i) for i in range(n)])
+        self.assertEqual(repeated, actual)
+        # Custom hashing and candidate comparisons retain the old work and
+        # order. Existing-name lookups perform neither operation.
+        self.assertEqual(supplied.calls, n)
+        self.assertEqual(work[0], n * (n + 3) // 2)
+
   def test_source_dependency_rechecks(self):
     from curry.interpreter import conversions
     from curry.objects.terms import _convert

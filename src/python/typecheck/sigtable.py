@@ -300,12 +300,23 @@ class _Names:
   '''Names the type variables in the order of their first use.'''
   def __init__(self, names=None):
     self.names = {} if names is None else dict(names)
+    self.cacheable = all(type(name) is str or name is None
+        for name in self.names.values())
     self.used = None
     self.next = 0
 
   def __call__(self, index):
     name = self.names.get(index)
     if name is None:
+      if not self.cacheable:
+        # Supplied objects may have observable hash/equality hooks. Preserve
+        # their calls and errors by rebuilding and searching from zero.
+        used = set(self.names.values())
+        i = 0
+        while typevar_name(i) in used:
+          i += 1
+        name = self.names[index] = typevar_name(i)
+        return name
       # Delay hashing supplied names until an allocation needs it, as before.
       if self.used is None:
         self.used = set(self.names.values())
