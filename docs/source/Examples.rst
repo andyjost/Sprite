@@ -102,7 +102,7 @@ totals from Curry I/O actions.
 
 
 Applications: 10 to 19, 25 and 27
-================================
+=================================
 
 .. _example-10:
 
