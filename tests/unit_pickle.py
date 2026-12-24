@@ -3,6 +3,8 @@ import cytest # from ./lib; must be first
 import copy
 import os
 import pickle
+import statistics
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -24,7 +26,8 @@ class TestPickle(cytest.TestCase):
       self.assertIsInstance(result, self.p.Just)
       a, b, c, d, text, number = result.args[0]
       self.assertIs(a, b)
-      self.assertIs(c, d)
+      self.assertEqual(c, d)
+      self.assertIsNot(c, d)
       self.assertIsInstance(c, curry.Char)
       self.assertEqual((text, number), ('text', 1.5))
     child = self.p.Just(91827)
@@ -42,6 +45,7 @@ class TestPickle(cytest.TestCase):
     self.assertIs(first.args[0], second)
 
   def test_copy(self):
+    from curry.objects.terms import ConstructorClass
     value = self.p.Just([91827])
     shallow = copy.copy(value)
     self.assertIsNot(shallow, value)
@@ -49,11 +53,30 @@ class TestPickle(cytest.TestCase):
     deep = copy.deepcopy(value)
     self.assertIsNot(deep.args[0], value.args[0])
     self.assertEqual(deep.args, value.args)
+    for size in (20, 40):
+      value = self.p.Just(list(range(size)))
+      with patch.object(ConstructorClass, '__reduce_ex__', autospec=True,
+                        side_effect=ConstructorClass.__reduce_ex__) as reductions:
+        shallow = copy.copy(value)
+      self.assertEqual(reductions.call_count, 0)
+      self.assertIs(shallow._node, value._node)
+      self.assertIs(shallow.args[0], value.args[0])
+      print('shallow copy size=%d reductions=%d' % (size, reductions.call_count))
 
   def test_flat_100000_nodes(self):
     value = self.p.Just(list(range(100000)))
-    result = pickle.loads(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+    dumps, loads = [], []
+    for _ in range(7):
+      start = time.perf_counter()
+      payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+      dumps.append(time.perf_counter() - start)
+      start = time.perf_counter()
+      result = pickle.loads(payload)
+      loads.append(time.perf_counter() - start)
     self.assertEqual(result.args[0], list(range(100000)))
+    print('Just n=100000 runs=7 pickle_bytes=%d dump_ms=%.3f load_ms=%.3f'
+          % (len(payload), 1000 * statistics.median(dumps),
+             1000 * statistics.median(loads)))
 
   def test_pickle_work_counts(self):
     from curry.objects.terms import ConstructorClass
@@ -151,6 +174,118 @@ class TestPickle(cytest.TestCase):
       result = pickle.loads(payload)
       self.assertEqual(result.args, (91827,))
       self.assertIs(type(result), curry.import_('PickleFile').Value)
+
+
+  def test_review_curry_graph_and_load_work(self):
+    from curry.objects.terms import _ScalarValues
+    original = _ScalarValues.of
+    for size in (20, 40):
+      shared = list(range(size))
+      value = curry.eval(self.p.map(self.p.Just, [shared] * size)).one()
+      payload = pickle.dumps(value)
+      visits = [0]
+      def counted(value):
+        if isinstance(value, list):
+          visits[0] += len(value)
+        return original(value)
+      from curry.objects.terms import _RestoreFields
+      from curry.interpreter import conversions
+      with patch.object(conversions, '_argument_types', wraps=conversions._argument_types) as schemas, \
+          patch.object(_ScalarValues, 'of', staticmethod(counted)), \
+          patch.object(_RestoreFields, '_node', autospec=True,
+                       side_effect=_RestoreFields._node) as nodes:
+        restored = pickle.loads(payload)
+      self.assertEqual(nodes.call_count, size + 1)
+      self.assertLessEqual(schemas.call_count, 1)
+      result = curry.eval(restored).one()
+      print('pickle size=%d scalar_slots=%d field_nodes=%d'
+            % (size, visits[0], nodes.call_count))
+      self.assertIs(restored[0].args[0], restored[-1].args[0])
+      self.assertIs(result[0].args[0], result[-1].args[0])
+      self.assertLessEqual(visits[0], 4 * size)
+
+  def test_restore_graph_lifetime_and_mutation(self):
+    import gc
+    import weakref
+    value = curry.eval(self.p.map(self.p.Just, [[1, 2]] * 2)).one()
+    payload = pickle.dumps(value)
+    first = pickle.loads(payload)
+    second = pickle.loads(payload)
+    self.assertIsNot(first[0].args[0], second[0].args[0])
+    record = weakref.ref(first[0]._pickle_fields[0])
+    del first
+    gc.collect()
+    self.assertIsNone(record())
+    second[0].args[0].append(3)
+    third = pickle.loads(pickle.dumps(second))
+    self.assertEqual(curry.eval(third).one()[0].args[0], [1, 2, 3])
+    self.assertIs(third[0].args[0], third[1].args[0])
+    second[0].args[0].append('wrong type')
+    with self.assertRaisesRegex(pickle.UnpicklingError, 'saved type'):
+      pickle.loads(pickle.dumps(second))
+
+  def test_mutated_field_cycle_is_rejected(self):
+    value = self.p.Just([1])
+    value.args[0].append(value.args[0])
+    with self.assertRaisesRegex(pickle.UnpicklingError, 'cyclic Python container'):
+      pickle.loads(pickle.dumps(value))
+
+  def test_pickle_type_graph_work(self):
+    from curry.objects import terms
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for size in (20, 40):
+      ty = fc.TCons(('Prelude', 'Int'), [])
+      for _ in range(size):
+        ty = fc.TCons(('Prelude', '(,)'), [ty, ty])
+      with patch.object(terms, 'id', wraps=id, create=True) as visits:
+        state = terms._pickle_type(ty)
+      self.assertEqual(len(state[1]), size + 1)
+      self.assertLessEqual(visits.call_count, 8 * size + 10)
+      restored = terms._unpickle_type(state)
+      for _ in range(size):
+        self.assertIs(restored.args[0], restored.args[1])
+        restored = restored.args[0]
+      print('pickle type depth=%d records=%d visits=%d'
+            % (size, len(state[1]), visits.call_count))
+
+  def test_pickle_load_does_not_evaluate(self):
+    value = self.p.Just([1, 2])
+    payload = pickle.dumps(value)
+    with patch.object(curry._interpreter_, '_eval', side_effect=AssertionError('eval')):
+      result = pickle.loads(payload)
+    self.assertEqual(result.args, ([1, 2],))
+
+  def test_fixed_nested_field_load_work(self):
+    from curry.objects.terms import _RestoreFields
+    from curry.interpreter import conversions
+    for size in (20, 40):
+      value, typename = True, 'Bool'
+      for _ in range(size):
+        value, typename = [value], '[' + typename + ']'
+      module = curry.compile('data Box = Box ' + typename +
+                             '\nwrap x = Box x', name='PickleNested%d' % size)
+      values = curry.eval(self.p.map(module.wrap, [value] * size)).one()
+      payload = pickle.dumps(values)
+      with patch.object(conversions, '_argument_types', wraps=conversions._argument_types) as schemas, \
+          patch.object(_RestoreFields, '_node', autospec=True,
+                       side_effect=_RestoreFields._node) as nodes:
+        restored = pickle.loads(payload)
+      self.assertIs(restored[0].args[0], restored[-1].args[0])
+      self.assertLessEqual(schemas.call_count, 1)
+      self.assertEqual(nodes.call_count, size + 1)
+      print('fixed pickle depth=%d schemas=%d fields=%d'
+            % (size, schemas.call_count, nodes.call_count))
+
+  def test_saved_type_and_version(self):
+    from curry.objects.terms import _unpickle_type
+    with self.assertRaisesRegex(pickle.UnpicklingError, 'version'):
+      _unpickle_type((99, (), 0))
+    with self.assertRaisesRegex(pickle.UnpicklingError, 'no saved type'):
+      _restore_constructor('Prelude', 'Just', (1,))
+    value = curry.eval(curry.term(self.p.Just([]), type='Maybe [Int]')).one()
+    restored = pickle.loads(pickle.dumps(value))
+    self.assertEqual(curry.typeof(restored), curry.typeof(value))
+    self.assertEqual(curry.eval(restored).one().args, ([],))
 
 
 if __name__ == '__main__':

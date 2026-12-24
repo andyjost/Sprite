@@ -106,19 +106,33 @@ optional value.  Built-in values become Python scalars, lists and tuples;
 a returned Char is a ``Char`` equal to the same one-character string.
 ``curry.show`` prints Curry syntax, including nested values.
 
-Conversion preserves sharing in both directions within one value: repeated
-Python objects become shared Curry nodes, and shared Curry nodes become shared
-Python objects with the same type interpretation. Sharing is preserved inside
+Within one construction, a repeated Python container or API term is one Curry
+node whose type is inferred from all its uses: for ``xs = [1]``,
+``curry.term(([xs, [1]], [xs, [1.0]]))`` makes both uses of ``xs`` equal to
+``[1.0]``. Uses that demand incompatible types, such as ``[Int]`` and
+``[Float]``, raise ``CurryTypeError``; pass two distinct container objects
+when you want two types.
+
+Python may merge equal constant tuples into one object, so two tuple literals
+can share a Curry node and must then agree on its type. Numbers, strings,
+bytes, booleans and ``None`` never acquire a shared type from their Python
+identity; the conversion rules above still apply, including the rejection of
+bytes, ``None``, dictionaries and sets. Shared Curry nodes convert back to
+shared Python objects with the same type interpretation. Sharing is preserved inside
 one result, and identity across results is not promised. An Answer's value and
 bindings belong to one result. A shared list is one Python
-list, so mutation through one reference is visible through the others. Two lists
-that share a tail are two Python lists with the same elements. Input
+list, so mutation through one reference is visible through the others. Two complete lists
+that share a tail are two Python lists with the same elements; partial lists
+keep their shared cons constructors. Input
 lists are snapshots at construction; later Python mutations do not change the
 term. A bare iterator is a stream rather than a value: each occurrence reads
 what remains, while a held lazy iterator is still consumed on demand by its
 goal. Constructor values support ``pickle``, ``copy.copy`` and
 ``copy.deepcopy``; loading resolves their Curry modules on the current
-``curry.path``, including after ``curry.reset``. A module compiled only from
+``curry.path``, including after ``curry.reset``, and rebuilds one Curry graph with the
+serialized container aliases. Pickle records the defaulted value type; loading rejects
+fields mutated to an incompatible type. Loading constructs value nodes without
+running the evaluator. A module compiled only from
 text must be made available again before loading its values. Unevaluated terms,
 functions, choices and free variables cannot be pickled. Python's pickle depth
 limit still applies to deeply nested values.

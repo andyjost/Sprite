@@ -112,6 +112,7 @@ class CallPlan:
     if len(args) != len(self.params):
       return None
     converters = []
+    shared_types = {}
     for arg, ty in zip(args, self.params):
       if isinstance(arg, surface._ScalarValues):
         if not isinstance(ty, fc.TCons) or ty.name != LIST or len(ty.args) != 1:
@@ -121,6 +122,9 @@ class CallPlan:
           return None
         accepted = {INT: (int,), FLOAT: (int, float), BOOL: (bool,), CHAR: (surface.Char,)}
         if arg.kind not in accepted.get(elem.name, ()):
+          return None
+        previous = shared_types.setdefault(id(arg), elem.name)
+        if previous != elem.name:
           return None
         converters.append((elem.name, arg.values))
         continue
@@ -156,24 +160,32 @@ class CallPlan:
     memo = {}
     for original, (name, value) in zip(args, converters):
       key = id(value) if isinstance(name, str) else id(original), name
-      if key in memo:
+      if not isinstance(name, str) and key in memo:
         nodes.append(memo[key])
         continue
       if name is None:
         nodes.append(getattr(value, '_typed_node', value._node))
       elif isinstance(name, tuple):
-        nodes.append(scalar_list_node(interp, value, name, memo=memo))
+        nodes.append(scalar_list_node(interp, value, name))
       else:
         info = _raw_symbol(interp._prelude, name)
         if name == 'Float':
           value = float(value)
         nodes.append(make(info) if value is None else make(info, value))
-      memo[key] = nodes[-1]
+      if not isinstance(name, str):
+        memo[key] = nodes[-1]
     return make(symbol._info, *nodes)
 
-def scalar_list_node(interp, values, kind, target=None, memo=None):
+def scalar_list_node(interp, values, kind, target=None):
   '''Build already checked builtin scalars without per-element inference.'''
   from ..backends.cxx import curryrtbindings as native
+  if kind == CHAR:
+    try:
+      text = values if isinstance(values, str) else ''.join(values)
+      return native.Node.create_string(text, getattr(target, 'target', target))
+    except UnicodeEncodeError:
+      # Python Char permits isolated surrogates; the UTF-8 bulk route does not.
+      pass
   make = interp.backend.make_node
   prelude = interp._prelude
   node = make(_raw_symbol(prelude, 'Nil'))
@@ -188,12 +200,8 @@ def scalar_list_node(interp, values, kind, target=None, memo=None):
     info = _raw_symbol(prelude, 'Char' if kind == CHAR else
                        'Float' if kind == FLOAT else 'Int')
     table = info.info
-    memo = {} if memo is None else memo
     for value in reversed(values):
-      key = id(value), kind[1]
-      if key in memo:
-        head = memo[key]
-      elif kind == CHAR:
+      if kind == CHAR:
         head = make(info, value)
       elif kind == FLOAT:
         head = create(table, [arg(float(value))], None, False)
@@ -202,7 +210,6 @@ def scalar_list_node(interp, values, kind, target=None, memo=None):
       else:
         # Keep the arbitrary-precision route of the ordinary node builder.
         head = make(info, value)
-      memo[key] = head
       node = create(cons, [arg(head), arg(node)], None, False)
   if target is not None:
     target = getattr(target, 'target', target)
@@ -527,7 +534,6 @@ class TypedBuilder:
     self._term_counts = {}
     self._form_counts = {}
     self._form_specs = {}
-    self._literal_nodes = {}
     self._function_nodes = {}
     self._specialized = False
     self.reuse_terms = reuse_terms
@@ -628,10 +634,6 @@ class TypedBuilder:
       value, container, index = stack.pop()
       shared = isinstance(value, (surface.ValueList, tuple, X.typed)) \
           and self._form_counts.get(id(value), 0) > 1
-      # Nil is already one runtime node at every element type. An anchor
-      # would incorrectly unify separate uses of a polymorphic empty list.
-      if isinstance(value, surface.ValueList) and not value:
-        shared = False
       key = self._form_specs.get(id(value)) if shared else None
       if key is not None:
         spec, children = Ref(key), ()
@@ -737,7 +739,17 @@ class TypedBuilder:
         return spec, ()
       if self.reuse_terms and getattr(arg, '_typeexpr', None) is not None:
         self._held = True
-        return Known(arg._typeexpr, arg._node), ()
+        spec = Known(arg._typeexpr, arg._node)
+        if self._term_counts.get(id(arg), 0) < 2:
+          return spec, ()
+        key = self._term_specs.get(id(arg))
+        if key is not None:
+          return Ref(key), ()
+        key = self._term_specs[id(arg)] = Var()
+        self.anchors[key] = None
+        wrapper = Wrap('anchor', key)
+        wrapper.items[0] = spec
+        return wrapper, ()
       form = arg._form if arg._annotation is None else X.typed(arg._form, arg._annotation)
       if self._term_counts.get(id(arg), 0) < 2:
         return self.spec_of(form)
@@ -1022,26 +1034,17 @@ class TypedBuilder:
       node = make(_raw_symbol(prelude, 'Nil'))
       primitive = {INT: 'Int', FLOAT: 'Float', CHAR: 'Char'}.get(name)
       info = _raw_symbol(prelude, primitive) if primitive else None
-      memo = self._literal_nodes if name in (BOOL, INT, FLOAT, CHAR) else {}
-      first = spec.items[0]
-      first = first.spec.value if isinstance(first, Typed) else first.value
-      memo.setdefault((id(first), name), (first, args[0]))
       for item in reversed(spec.items[1:]):
         value = item.spec.value if isinstance(item, Typed) else item.value
-        key = id(value), name
-        if key in memo:
-          head = memo[key][1]
-        elif name == BOOL:
+        if name == BOOL:
           head = make(_raw_symbol(prelude, 'True_' if value else 'False_'))
         elif info is not None:
           head = make(info, float(value) if name == FLOAT else value)
         else:
           # An enclosing polymorphic context may choose a user Num instance.
-          # Use the same resolved dictionary for each literal in that case.
           other = Lit(value)
           other.type, other.pred = literal.type, literal.pred
           head = self._literal_node(problem, other, None)
-        memo[key] = value, head
         node = make(cons, head, node)
       return make(cons, args[0], node, target=target)
     if isinstance(spec, List):
@@ -1191,16 +1194,7 @@ class TypedBuilder:
     return node
 
   def _literal_node(self, problem, lit, target):
-    t = whnf(lit.type, problem.arity)
-    name = t.name if isinstance(t, fc.TCons) else None
-    if name in (BOOL, INT, FLOAT, CHAR, LIST):
-      key = id(lit.value), name
-      saved = self._literal_nodes.get(key)
-      if saved is not None:
-        return self._forward(saved[1], target)
-      node = self._literal_value_node(problem, lit, target)
-      self._literal_nodes[key] = lit.value, node
-      return node
+    # Python may intern literals. Their identities do not denote sharing.
     return self._literal_value_node(problem, lit, target)
 
   def _literal_value_node(self, problem, lit, target):
@@ -1576,6 +1570,7 @@ class TypedProblem(Problem):
   def __init__(self, builder, root, exprtype=None):
     self.builder = builder
     self._anchor_types = {}
+    self._anchor_sites = {}
     Problem.__init__(self, builder.interp, root, exprtype=exprtype)
 
   def anchor_type(self, key):
@@ -1630,6 +1625,8 @@ class TypedProblem(Problem):
       self._expect(spec, expected)
       return ()
     if isinstance(spec, Wrap):
+      if spec.kind == 'anchor':
+        self._anchor_sites.setdefault(spec.extra, spec)
       spec.type = self.anchor_type(spec.extra) if spec.kind == 'anchor' else Var()
       self._expect(spec, expected)
       return [(spec.items[0], spec.type)]
@@ -1656,6 +1653,33 @@ class TypedProblem(Problem):
         , where=where, value=spec.payload
         )
     return Problem._enter(self, spec, expected)
+
+  def _mismatch(self, spec, actual, expected, err):
+    first = self._anchor_sites.get(spec.payload) if isinstance(spec, Ref) else None
+    if first is not None:
+      return errors.MismatchError([
+          'type mismatch: a shared object requires incompatible types'
+        , '  %s requires %s' % (self.location(first), self.show(actual))
+        , '  %s requires %s' % (self.location(spec), self.show(expected))
+        ], where=self.location(spec), symbol=self._symbol_of(spec),
+        expected=self.type_of_term(expected), actual=self.type_of_term(actual))
+    return Problem._mismatch(self, spec, actual, expected, err)
+
+  def _no_instance(self, err):
+    error = Problem._no_instance(self, err)
+    current = self._current
+    first = self._anchor_sites.get(current.payload) if isinstance(current, Ref) else None
+    if first is not None and isinstance(error, errors.MismatchError):
+      # A shared numeric container can fail in the predicate callback rather
+      # than structural unification (for example Num meeting a list type).
+      return errors.MismatchError([
+          'type mismatch: a shared object requires incompatible types'
+        , '  first use: %s' % self.location(first)
+        , '  conflicting use: %s' % self.location(current)
+        , *error.lines[1:]
+        ], where=error.where, symbol=error.symbol, expected=error.expected,
+        actual=error.actual)
+    return error
 
   def _resolve(self, pred):
     # A free variable under a rigid type variable of exprtype stays

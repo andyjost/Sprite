@@ -134,27 +134,57 @@ def prune(term):
     term = root.binding
   return term
 
-def whnf(term, arity=None):
-  '''
-  The head of a term: a pruned term whose ``Apply`` is folded when its head
-  is a constructor with room for one more argument, and whose saturated
-  ``(->)`` is a ``FuncType``.  ``arity`` maps a qualified type name to its
-  declared arity, or None; without it every such ``Apply`` is folded.
-  '''
+def whnf(term, arity=None, memo=None):
+  '''Prune and fold an application spine without recursion or prefix copies.'''
   term = prune(term)
-  if isinstance(term, fc.TCons):
-    name, args = term.name, term.args
-    if name == APPLY and len(args) == 2:
-      head = whnf(args[0], arity)
-      if isinstance(head, fc.TCons) and head.name != APPLY:
-        n = None if arity is None else arity('%s.%s' % head.name)
-        if n is None or len(head.args) < n:
-          return whnf(fc.TCons(head.name, list(head.args) + [args[1]]), arity)
-      if head is not args[0]:
-        return fc.TCons(APPLY, [head, args[1]])
-    elif name == ARROW and len(args) == 2:
-      return fc.FuncType(args[0], args[1])
-  return term
+  if not isinstance(term, fc.TCons):
+    return term
+  if term.name == ARROW and len(term.args) == 2:
+    return fc.FuncType(*term.args)
+  if term.name != APPLY or len(term.args) != 2:
+    return term
+  memo = {} if memo is None else memo
+  root = term
+  cached = memo.get(('head', id(root)))
+  if cached is not None:
+    return cached[1]
+  spine = []
+  uses = memo.get('uses', {})
+  while isinstance(term, fc.TCons) and term.name == APPLY and len(term.args) == 2:
+    cached = memo.get(('head', id(term)))
+    if cached is not None:
+      term = cached[1]
+      break
+    spine.append((term, term.args[1]))
+    term = prune(term.args[0])
+  if isinstance(term, fc.TCons) and term.name == ARROW and len(term.args) == 2:
+    term = fc.FuncType(*term.args)
+  args = None
+  if isinstance(term, fc.TCons) and term.name != APPLY:
+    limit = None if arity is None else arity('%s.%s' % term.name)
+  for original, arg in reversed(spine):
+    if args is None and isinstance(term, fc.TCons) and term.name != APPLY \
+        and (limit is None or len(term.args) < limit):
+      args = list(term.args)
+    if args is not None and (limit is None or len(args) < limit):
+      args.append(arg)
+      if term.name == ARROW and len(args) == 2:
+        term = fc.FuncType(*args)
+        args = None
+      if uses.get(id(original), 0) > 1:
+        term = fc.TCons(term.name, args) if args is not None else term
+        args = None
+        memo['head', id(original)] = original, term
+    else:
+      if args is not None:
+        term = fc.TCons(term.name, args)
+        args = None
+      term = original if term is original.args[0] else fc.TCons(APPLY, [term, arg])
+      memo['head', id(original)] = original, term
+      memo['head', id(term)] = term, term
+  result = fc.TCons(term.name, args) if args is not None else term
+  memo['head', id(root)] = root, result
+  return result
 
 def _parts(t):
   '''The subterms of a structural node, or None for a leaf.'''
@@ -339,14 +369,19 @@ def zonk(term, naming=None, arity=None):
   '''
   if naming is None:
     naming = Naming()
-  return trampoline(_zonk(term, naming, arity, {}))
+  from .defaulting import _type_uses
+  return trampoline(_zonk(term, naming, arity, {'uses': _type_uses(term, prune)}))
 
 def _zonk(term, naming, arity, memo):
-  t = whnf(term, arity)
-  key = id(t)
+  term = prune(term)
+  key = id(term)
   if key not in memo:
-    result = yield _zonk_steps(t, naming, arity, memo)
-    memo[key] = t, result
+    t = whnf(term, arity, memo)
+    cached = memo.get(id(t))
+    result = cached[1] if cached is not None else (yield _zonk_steps(t, naming, arity, memo))
+    memo[key] = term, result
+    if t is not term:
+      memo[id(t)] = t, result
   return memo[key][1]
 
 def _zonk_steps(t, naming, arity, memo):

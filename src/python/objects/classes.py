@@ -146,6 +146,7 @@ class _LiteralFields:
   def __init__(self, interp):
     self.interp = interp
     self.memo = {}
+    self.builtin_types = {}
 
   def immutable(self, value):
     pending, seen = [value], set()
@@ -209,26 +210,33 @@ class _LiteralFields:
         return False
     return True
 
-  @staticmethod
-  def builtin_type(ty):
-    pending, seen = [ty], set()
+  def builtin_type(self, ty):
+    # Cache every descendant, not just the root: safe() asks about each
+    # nested list's element type in the same normalization operation.
+    memo = self.builtin_types
+    pending = [(ty, False)]
     while pending:
-      ty = pending.pop()
-      if id(ty) in seen:
+      item, finish = pending.pop()
+      key = id(item)
+      if key in memo:
         continue
-      seen.add(id(ty))
-      if not isinstance(ty, fc.TCons) or ty.name[0] != 'Prelude':
-        return False
-      name = ty.name[1]
-      if name in ('Int', 'Float', 'Char', 'Bool') and not ty.args:
-        continue
-      if (name == '[]' and len(ty.args) == 1) or (
-          name == '(' + ',' * (len(ty.args) - 1) + ')'
-          and len(ty.args) != 1):
-        pending.extend(ty.args)
+      children = None
+      if isinstance(item, fc.TCons) and item.name[0] == 'Prelude':
+        name = item.name[1]
+        if name in ('Int', 'Float', 'Char', 'Bool') and not item.args:
+          children = ()
+        elif (name == '[]' and len(item.args) == 1) or (
+            name == '(' + ',' * (len(item.args) - 1) + ')'
+            and len(item.args) != 1):
+          children = item.args
+      if children is None:
+        memo[key] = item, False
+      elif not finish:
+        pending.append((item, True))
+        pending.extend((child, False) for child in children)
       else:
-        return False
-    return True
+        memo[key] = item, all(memo[id(child)][1] for child in children)
+    return memo[id(ty)][1]
 
   def __call__(self, arg, typeexpr):
     from ..interpreter.conversions import _TypeKeys

@@ -799,13 +799,16 @@ class ConstructorClass(DataClass):
   def __reduce_ex__(self, protocol):
     check_term(self)
     symbol = getattr(self, '.symbol')
-    return _restore_constructor, (symbol._module.__name__, symbol.name, self._value_args)
+    return _restore_constructor, (symbol._module.__name__, symbol.name,
+        self._value_args, _pickle_type(self._typeexpr))
 
   def __copy__(self):
-    return _restore_constructor(*self.__reduce_ex__(4)[1])
+    check_term(self)
+    return Term.__copy__(self)
 
 
-def _restore_constructor(module_name, constructor_name, args):
+@entry
+def _restore_constructor(module_name, constructor_name, args, type_state=None):
   '''Resolve pickle's Curry names in the current session, never an old owner.'''
   import curry
   import pickle
@@ -824,13 +827,219 @@ def _restore_constructor(module_name, constructor_name, args):
   if arity != len(args):
     raise pickle.UnpicklingError('Curry constructor %s.%s has arity %d; pickle has %d arguments'
         % (module_name, constructor_name, arity, len(args)))
-  result = cls(*args)
-  # Constructor calls snapshot input lists. Pickle has already restored the
-  # Python graph; retain its argument objects, including aliases crossing
-  # distinct constructor reductions.
+  if type_state is None:
+    raise pickle.UnpicklingError('Curry constructor pickle has no saved type')
+  interp = getattr(module, '.interp')
+  fields = _RestoreFields(interp)
+  signature = fields.signature(cls, type_state)
+  typeexpr = signature.type
+  records = tuple(fields(value, ty) for value, ty in zip(args, signature.fields))
+  from .classes import _newtype
+  node = records[0].node if _newtype(cls) else interp.backend.make_node(
+      cls.symbol._info, *(r.node for r in records))
+  result = object.__new__(cls)
+  _write_term(result, '_interp', interp)
+  _write_term(result, '_session', getattr(module, '.session'))
+  _write_term(result, '.symbol', cls.symbol)
+  _write_term(result, '_node', node)
+  _write_term(result, '_args', tuple(record.form for record in records))
+  _write_term(result, '_form', [cls.symbol._info, *result._args])
   _write_term(result, '_value_args', args)
+  _write_term(result, '_pickle_fields', records)
+  _write_term(result, '_pickle_signature', signature)
   _write_term(result, '_value_immutable', False)
+  _write_term(result, '.value_normalized', True)
+  _write_term(result, '_free_vars', {})
+  _write_term(result, '_typeexpr', typeexpr)
+  _write_term(result, '_annotation', typeexpr)
+  _write_term(result, '_signature', lambda: unqualify(builder.show_type(typeexpr)))
+  _write_term(result, '_defaulted', lambda: unqualify(builder.show_type(typeexpr)))
+  check_module(module)
   return result
+
+
+def _pickle_type(root):
+  '''A flat, address-free type graph; indices are local to this reduction.'''
+  memo, records = {}, []
+  stack = [(root, False)]
+  while stack:
+    ty, ready = stack.pop()
+    if id(ty) in memo:
+      continue
+    if isinstance(ty, fc.TCons):
+      tag, payload, children = 'cons', ty.name, ty.args
+    elif isinstance(ty, fc.FuncType):
+      tag, payload, children = 'arrow', None, (ty.domain, ty.range)
+    elif isinstance(ty, fc.TVar):
+      tag, payload, children = 'var', ty.index, ()
+    else:
+      import pickle
+      raise pickle.PicklingError('cannot pickle a constructor with an unknown value type')
+    if not ready:
+      stack.append((ty, True))
+      stack.extend((child, False) for child in reversed(children))
+    else:
+      memo[id(ty)] = len(records)
+      records.append((tag, payload, tuple(memo[id(child)] for child in children)))
+  return 1, tuple(records), memo[id(root)]
+
+
+def _unpickle_type(state):
+  import pickle
+  version, records, root = state
+  if version != 1:
+    raise pickle.UnpicklingError('unsupported Curry constructor pickle version %r' % version)
+  types_ = []
+  for tag, payload, indices in records:
+    args = [types_[index] for index in indices]
+    if tag == 'cons':
+      ty = fc.TCons(payload, args)
+    elif tag == 'arrow':
+      ty = fc.FuncType(*args)
+    elif tag == 'var':
+      ty = fc.TVar(payload)
+    else:
+      raise pickle.UnpicklingError('unknown Curry pickle type tag %r' % tag)
+    types_.append(ty)
+  return types_[root]
+
+
+class _RestoredField:
+  '''Keep a container, its native node and its immediate dependencies alive.'''
+  def __init__(self, value, node, children, form, ty):
+    self.value, self.node, self.children, self.form = value, node, children, form
+    self.type = ty
+
+
+class _RestoredSignature:
+  def __init__(self, cls, state):
+    from ..interpreter.conversions import _argument_types
+    self.cls = cls
+    self.type = _unpickle_type(state)
+    self.fields = _argument_types(cls.symbol._info._get_scheme(), self.type, cls.symbol.arity)
+
+
+class _RestoreFields:
+  '''Rebuild value containers once across pickle's constructor reductions.
+
+  The interpreter's index is weak. Each restored constructor owns only its
+  immediate field records, which own their children. Thus unrelated loads
+  do not retain each other, and a live record pins its identity key's input.
+  '''
+  def __init__(self, interp):
+    import weakref
+    from ..interpreter.conversions import _TypeKeys
+    self.interp = interp
+    self.types = _TypeKeys()
+    with interp._state_lock:
+      cached = getattr(interp, '_pickle_field_cache', None)
+      if cached is None or cached[0] is not interp._session:
+        cached = interp._pickle_field_cache = (interp._session,
+            weakref.WeakValueDictionary(), weakref.WeakValueDictionary())
+      self.memo, self.signatures = cached[1:]
+
+  def signature(self, cls, state):
+    key = id(cls), state
+    with self.interp._state_lock:
+      found = self.signatures.get(key)
+    if found is None:
+      found = _RestoredSignature(cls, state)
+      with self.interp._state_lock:
+        self.signatures[key] = found
+    return found
+
+  def __call__(self, value, ty):
+    import pickle
+    def lookup(item, ty):
+      if not isinstance(item, (list, tuple, str, Data)):
+        return None
+      with self.interp._state_lock:
+        found = self.memo.get(id(item))
+      if found is not None and found.type is not ty \
+          and self.types(found.type) != self.types(ty):
+        raise pickle.UnpicklingError('a shared Curry pickle field has incompatible types')
+      return found
+    found = lookup(value, ty)
+    if found is not None:
+      return found
+    active = {id(value)}
+    stack = [(value, self._steps(value, ty))]
+    result, ready = None, False
+    while stack:
+      try:
+        steps = stack[-1][1]
+        item, ty = steps.send(result) if ready else next(steps)
+      except StopIteration as done:
+        result, ready = done.value, True
+        item, _ = stack.pop()
+        active.remove(id(item))
+        if isinstance(item, (list, tuple, str, Data)):
+          with self.interp._state_lock:
+            self.memo[id(item)] = result
+      else:
+        result = lookup(item, ty)
+        if result is not None:
+          ready = True
+        else:
+          if id(item) in active:
+            raise pickle.UnpicklingError('cannot restore a cyclic Python container as a Curry value')
+          active.add(id(item))
+          stack.append((item, self._steps(item, ty)))
+          ready = False
+    return result
+
+  def _steps(self, value, ty):
+    from ..interpreter.conversions import _element_type, _component_types
+    children = []
+    if isinstance(value, list):
+      element = _element_type(ty)
+      for item in value:
+        children.append((yield item, element))
+      form = ValueList(child.form for child in children)
+    elif isinstance(value, tuple):
+      for item, component in zip(value, _component_types(ty, len(value))):
+        children.append((yield item, component))
+      form = tuple(child.form for child in children)
+    elif isinstance(value, (bool, float, str)):
+      form = _TypedForm(value, ty)
+    else:
+      form = value
+    children = tuple(children)
+    return _RestoredField(value, self._node(value, ty, children), children, form, ty)
+
+  def _node(self, value, ty, children):
+    import pickle
+    interp = self.interp
+    make = interp.backend.make_node
+    prelude = interp._prelude
+    name = ty.name if isinstance(ty, fc.TCons) else None
+    if isinstance(value, Data):
+      check_term(value)
+      if self.types(value._typeexpr) == self.types(ty):
+        return value._node
+    elif isinstance(value, list) and name == ('Prelude', '[]'):
+      node = make(_raw_symbol(prelude, 'Nil'))
+      cons = _raw_symbol(prelude, 'Cons')
+      for child in reversed(children):
+        node = make(cons, child.node, node)
+      return node
+    elif isinstance(value, tuple):
+      tuple_name = '()' if not value else '(' + ',' * (len(value) - 1) + ')'
+      if name == ('Prelude', tuple_name) and len(ty.args) == len(children):
+        return make(_raw_symbol(prelude, tuple_name), *(child.node for child in children))
+    elif isinstance(value, bool) and name == ('Prelude', 'Bool'):
+      return make(_raw_symbol(prelude, 'True_' if value else 'False_'))
+    elif isinstance(value, Char) and name == ('Prelude', 'Char'):
+      return make(_raw_symbol(prelude, 'Char'), value)
+    elif isinstance(value, str) and name == ('Prelude', '[]') and ty.args \
+        and isinstance(ty.args[0], fc.TCons) and ty.args[0].name == ('Prelude', 'Char'):
+      return builder.scalar_list_node(interp, value, builder.CHAR)
+    elif type(value) is int and name == ('Prelude', 'Int'):
+      return make(_raw_symbol(prelude, 'Int'), value)
+    elif type(value) in (int, float) and name == ('Prelude', 'Float'):
+      return make(_raw_symbol(prelude, 'Float'), float(value))
+    raise pickle.UnpicklingError('Curry pickle field %s does not match its saved type'
+        % type(value).__name__)
 
 
 class Values(Term, Collection):
@@ -1020,14 +1229,11 @@ def _call_symbol(interp, symbol, args, previous=(), plan=None):
     # These conversions cannot call user code or fail. Compose and validate
     # their dependencies together in Term, before the plan builds any node.
     # Containers and borrowed forms keep the ordered conversion checks below.
-    memo = {}
     for arg in args:
       kind = type(arg)
       if kind in (float, bool, Char):
-        if id(arg) not in memo:
-          annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
-          memo[id(arg)] = _TypedForm(arg, annotation)
-        values.append(memo[id(arg)])
+        annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
+        values.append(_TypedForm(arg, annotation))
       else:
         values.append(arg)
   else:
@@ -1123,7 +1329,8 @@ def _convert(interp, value, memo=None):
       target[index] = _convert_leaf(interp, value)
       # Bare iterators are streams: each occurrence consumes what remains.
       # A held IteratorSource, like a held term, still shares its source.
-      if value is not anonymous and not isinstance(value, Iterator):
+      if not isinstance(value, (bool, int, float, str, bytes, type(None), Iterator)) \
+          and value is not anonymous:
         memo[identity] = value, target[index]
   return root[0]
 

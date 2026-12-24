@@ -255,17 +255,31 @@ class ToPython(object):
       elemtype = _element_type(typeexpr)
       elems, cells, tail = [], [], value
       from ..typecheck.builder import _follow
+      from ..objects.terms import Data
+      memo, _, pins = _conversion.get()
+      # frame() already interned this root type for the conversion memo.
+      typekey = memo.type_keys.seen[id(typeexpr)][1]
+      shared_tail = None
       while inspect.isa_cons(tail):
+        identity = tail.id()
+        cached = memo.get((identity, typekey))
+        if isinstance(cached, Data):
+          shared_tail = cached
+          break
         cells.append(tail)
         elems.append(_follow(tail.successor(0)))
         tail = _follow(tail.successor(1))
-      if not inspect.isa_nil(tail):
+      if shared_tail is not None or not inspect.isa_nil(tail):
         if self.interp is None:
           raise exceptions.NotConstructorError(tail)
-        result = yield tail, typeexpr
+        result = shared_tail if shared_tail is not None else (yield tail, typeexpr)
         for cell, elem in zip(reversed(cells), reversed(elems)):
           converted = yield elem, elemtype
           result = self._value(cell, [converted, result], typeexpr)
+          _write_term(result, '_value_immutable', False)
+          identity = cell.id()
+          pins[identity] = cell
+          memo[identity, typekey] = result
         return result
       l = []
       for elem in elems:

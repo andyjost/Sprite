@@ -123,8 +123,7 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
 
   def test_kinds_nested_in_each_container(self):
     M = self.module
-    for payload in ([91827], (91827, 91828), M.Box([91827]),
-                    'a string with several characters', curry.Char('x')):
+    for payload in ([91827], (91827, 91828), M.Box([91827])):
       for wrap in (lambda x: [x, x], lambda x: (x, x),
                    lambda x: M.Box((x, x))):
         with self.subTest(payload=type(payload), wrap=wrap):
@@ -139,25 +138,24 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
 
   def test_symbol_arguments_share_one_construction(self):
     p = curry.import_('Prelude')
-    for payload in ([91827], (91827, 91828), 'a repeated string',
-                    curry.Char('x'), self.module.Box(91827), curry.term(91827)):
+    for payload in ([91827], (91827, 91828), self.module.Box(91827), curry.term(91827)):
       term = p['(,)'](payload, payload)
       left, right = _follow(term._node).successors
       self.assertEqual(_follow(left).id(), _follow(right).id())
       result = curry.eval(term).one()
       self.assertIs(result[0], result[1])
 
-  def test_scalar_identity_across_containers(self):
+  def test_scalar_occurrences_are_independent(self):
     for payload in (int('91827'), float('12.75'), curry.Char('x')):
       for size in (20, 40):
-        # Distinct lists must still share their common scalar child.
+        # Interned scalar identities do not denote shared Curry values.
         term = curry.term([[payload] for _ in range(size)])
         heads, node = [], _follow(term._node)
         for _ in range(size):
           inner, node = node.successors
           heads.append(_follow(_follow(inner).successor(0)).id())
           node = _follow(node)
-        self.assertEqual(len(set(heads)), 1)
+        self.assertEqual(len(set(heads)), size)
         print('scalar kind=%s containers=%d distinct_heads=%d'
               % (type(payload).__name__, size, len(set(heads))))
 
@@ -170,21 +168,17 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
     value.append(91828)
     self.assertEqual(curry.eval(result).one().args[0], ([91827], [91827]))
 
-  def test_shared_nil_at_distinct_element_types(self):
+  def test_shared_nil_has_one_type(self):
     from curry.typecheck import builder
     for size in (20, 40):
       nil = []
       value = ([[91827]] + [nil] * size, [['a']] + [nil] * size)
       with patch.object(builder.TypedBuilder, 'spec_of',
                         autospec=True, side_effect=builder.TypedBuilder.spec_of) as specs:
-        term = curry.term(value)
-      result = ToPython(interp=cytest.raw.interp())(
-          term._node, typeexpr=term._typeexpr)
-      self.assertEqual(result, value)
-      for group in result:
-        self.assertTrue(all(item is group[1] for item in group[1:]))
+        with self.assertRaises(curry.CurryTypeError):
+          curry.term(value)
       self.assertLessEqual(specs.call_count, 4 * size + 10)
-      print('polymorphic nil references=%d specs=%d' % (2 * size, specs.call_count))
+      print('shared nil references=%d specs=%d' % (2 * size, specs.call_count))
 
   def test_input_snapshot_and_output_mutation(self):
     source = [91827]
@@ -278,9 +272,10 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
         with patch.object(converter, '_steps', counted_steps):
           result = converter(term._node, typeexpr=term._typeexpr)
         self.assertLessEqual(len(visits), depth + 12)
-        for _ in range(depth):
+        for _ in range(depth - 1):
           self.assertIs(result[0], result[1])
           result = result[0]
+        self.assertEqual(result, ('shared text', 'shared text'))
         print('boundary depth=%d native=%s leaves=%d specs=%d out_visits=%d'
               % (depth, native, leaves.call_count, len(specs), len(visits)))
       normalizer = classes._LiteralFields(cytest.raw.interp())
@@ -466,6 +461,214 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
     shared = _follow(nodes[0].successor(0)).id() == _follow(nodes[1].successor(0)).id()
     self.assertEqual(answer.value[0] is answer.bindings['x'][0], shared)
     print('answer list_roots_shared=False heads_shared=%s' % shared)
+
+
+  def test_review_shared_inference_and_diagnostics(self):
+    xs = [1]
+    value = curry.term(([xs, [1]], [xs, [1.0]]))
+    result = curry.eval(value).one()
+    self.assertEqual(result, ([[1.0], [1.0]], [[1.0], [1.0]]))
+    self.assertTrue(all(type(number) is float
+                        for group in result for row in group for number in row))
+    self.assertIs(result[0][0], result[1][0])
+    for shared, annotation in ((xs, '([Int], [Float])'),
+                               ((1, 2), '((Int, Int), (Float, Float))')):
+      with self.assertRaises(curry.CurryTypeError) as caught:
+        curry.term((shared, shared), type=annotation)
+      message = str(caught.exception)
+      print('shared diagnostic:', message)
+      for text in ('shared', 'Int', 'Float', 'component 1', 'component 2'):
+        self.assertIn(text, message)
+
+  def test_shared_empty_list_in_identity_call(self):
+    p = curry.import_('Prelude')
+    nil = curry.eval([]).one()
+    with self.assertRaises(curry.CurryTypeError) as caught:
+      curry.eval(p.id(([[1], nil], [['a'], nil]))).one()
+    self.assertIn('shared', str(caught.exception))
+    print('shared nil corpus: %s: %s' % (type(caught.exception).__name__,
+                                       str(caught.exception).splitlines()[0]))
+
+  def test_shared_fixed_list_arguments(self):
+    module = curry.compile('''
+data Both = Both [Int] [Float]
+pair :: [Int] -> [Float] -> ([Int], [Float])
+pair x y = (x, y)
+''', name='SharedFixedLists')
+    shared = [1]
+    for call in (module.pair, module.Both):
+      with self.assertRaises(curry.CurryTypeError) as caught:
+        call(shared, shared)
+      for text in ('shared', '[Int]', '[Float]', 'argument 1', 'argument 2'):
+        self.assertIn(text, str(caught.exception))
+
+  def test_runtime_scalar_aliases_survive_outbound(self):
+    for value in ('a long shared string', curry.Char('x'), int('91827')):
+      pair = curry.eval(self.module.dup(value)).one()
+      self.assertIs(pair[0], pair[1])
+
+  def test_review_literal_and_singleton_contract(self):
+    from curry.objects.terms import _convert
+    number = int('1234567')
+    converted_number = curry.eval(curry.term((number, number), type='(Int, Float)')).one()
+    self.assertEqual(converted_number, (1234567, 1234567.0))
+    self.assertIs(type(converted_number[0]), int)
+    self.assertIs(type(converted_number[1]), float)
+    text = 'a'
+    # Plain str is [Char] even with an explicit annotation. Both uses are
+    # independently converted; neither inherits its sibling's annotation.
+    for size in (20, 40):
+      converted = _convert(curry._interpreter_, [text] * size)
+      self.assertEqual(len({id(item) for item in converted}), size)
+    with self.assertRaisesRegex(curry.CurryTypeError, 'does not match') as caught:
+      curry.term((text, text), type='(Char, [Char])')
+    self.assertNotIn('shared', str(caught.exception))
+    print('string at two types:', str(caught.exception))
+    t = (1,)
+    with self.assertRaisesRegex(curry.CurryTypeError, 'zero or 2 to 15') as caught:
+      curry.term((t, t), type='((Int,), (Float,))')
+    print('singleton tuple:', str(caught.exception))
+
+  def test_review_application_spine_work(self):
+    from curry.typecheck import terms, defaulting
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for size in (20, 40):
+      ty = fc.TCons(('Test', 'F'), [])
+      for index in range(size):
+        ty = fc.TCons(defaulting.APPLY, [ty, fc.TVar(index)])
+      shared = fc.TCons(('Prelude', '(,)'), [ty, ty])
+      with patch.object(terms, 'prune', wraps=terms.prune) as visits:
+        result = terms.zonk(shared)
+      self.assertIs(result.args[0], result.args[1])
+      self.assertEqual(len(result.args[0].args), size)
+      self.assertLessEqual(visits.call_count, 6 * size + 10)
+      print('zonk depth=%d prune_calls=%d' % (size, visits.call_count))
+    # A saturated constructor and a variable head must retain Apply nodes.
+    arg = fc.TCons(('Prelude', 'Int'), [])
+    f = fc.TCons(('Test', 'F'), [])
+    applied = fc.TCons(defaulting.APPLY, [fc.TCons(defaulting.APPLY, [f, arg]), arg])
+    limit = lambda name: 1
+    self.assertEqual(terms.whnf(applied, limit),
+                     fc.TCons(defaulting.APPLY, [fc.TCons(f.name, [arg]), arg]))
+    self.assertEqual(defaulting.normalize(applied, limit), terms.whnf(applied, limit))
+    variable = fc.TCons(defaulting.APPLY, [fc.TVar(0), arg])
+    self.assertEqual(defaulting.normalize(variable), variable)
+    self.assertEqual(terms.zonk(variable), variable)
+    arrow = fc.TCons(defaulting.APPLY, [
+        fc.TCons(defaulting.APPLY, [fc.TCons(terms.ARROW, []), arg]), arg])
+    self.assertEqual(terms.whnf(arrow), fc.FuncType(arg, arg))
+
+  def test_shared_saturated_application_heads(self):
+    from curry.typecheck import terms, defaulting
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for size in (20, 40):
+      head = fc.TCons(('Test', 'F'), [])
+      for index in range(size):
+        head = fc.TCons(defaulting.APPLY, [head, fc.TVar(index)])
+      root = fc.TCons(('Test', 'Many'), [
+          fc.TCons(defaulting.APPLY, [head, fc.TVar(size + i)]) for i in range(size)])
+      arity = lambda name: size if name == 'Test.F' else None
+      for walk in (defaulting.normalize, terms.zonk):
+        result = walk(root, type_arity=arity) if walk is defaulting.normalize else walk(root, arity=arity)
+        first = result.args[0].args[0]
+        self.assertTrue(all(item.args[0] is first for item in result.args))
+        pending, seen, slots = [result], set(), 0
+        while pending:
+          item = pending.pop()
+          if id(item) in seen:
+            continue
+          seen.add(id(item))
+          if isinstance(item, fc.TCons):
+            slots += len(item.args)
+            pending.extend(item.args)
+        self.assertEqual(slots, 4 * size)
+        print('shared type heads=%d walk=%s output_slots=%d' % (size, walk.__name__, slots))
+
+  def test_review_scalar_speed(self):
+    from curry.typecheck import builder
+    interp = curry._interpreter_
+    for kind, values in ((builder.INT, list(range(100000))),
+                         (builder.CHAR, [curry.Char('x') for _ in range(100000)])):
+      samples = []
+      for _ in range(7):
+        start = time.perf_counter()
+        node = builder.scalar_list_node(interp, values, kind)
+        samples.append(time.perf_counter() - start)
+      self.assertIsNotNone(node)
+      print('scalar list kind=%s n=100000 median_ms=%.3f'
+            % (kind[1], 1000 * statistics.median(samples)))
+
+  def test_review_partial_suffixes(self):
+    p = curry.import_('Prelude')
+    for size in (20, 40):
+      tail = curry.free('xs', type='[Int]')
+      suffixes = []
+      for index in range(size):
+        tail = p[':'](index, tail)
+        suffixes.append(tail)
+      goal = curry.term(list(reversed(suffixes)))
+      with patch.object(ToPython, '_value', autospec=True,
+                        side_effect=ToPython._value) as builds:
+        result = curry.eval(goal).one()
+      print('partial suffixes=%d constructors=%d' % (size, builds.call_count))
+      for whole, tail in zip(result, result[1:]):
+        self.assertIs(whole.args[1], tail)
+      self.assertLessEqual(builds.call_count, size + 1)
+
+  def test_review_nested_builtin_classification(self):
+    from curry.objects.classes import _LiteralFields
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for size in (20, 40):
+      visits = [0]
+      class Args(list):
+        def __iter__(self):
+          visits[0] += len(self)
+          return super().__iter__()
+      value, ty = True, fc.TCons(('Prelude', 'Bool'), [])
+      for _ in range(size):
+        value, ty = [value], fc.TCons(('Prelude', '[]'), Args([ty]))
+      self.assertTrue(_LiteralFields(curry._interpreter_).safe(value, ty))
+      print('builtin depth=%d type_edges=%d' % (size, visits[0]))
+      self.assertLessEqual(visits[0], 2 * size)
+
+  def test_review_quantifier_mapping(self):
+    from curry.typecheck.defaulting import substitute
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for size in (20, 40):
+      visits = [0]
+      class Variables(list):
+        def __iter__(self):
+          visits[0] += len(self)
+          return super().__iter__()
+      ty = fc.ForallType(Variables((i, None) for i in range(size)), fc.TVar(0))
+      result = substitute(ty, {i: fc.TVar(i + size) for i in range(size)})
+      self.assertEqual(result.typeexpr.index, 0)
+      print('quantifiers=%d copied=%d' % (size, visits[0]))
+      self.assertLessEqual(visits[0], size)
+
+  def test_review_application_normalization(self):
+    from curry.typecheck import defaulting, terms
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    from curry.utility.trampoline import trampoline
+    for size in (20, 40):
+      ty = fc.TCons(('Test', 'F'), [])
+      for index in range(size):
+        ty = fc.TCons(defaulting.APPLY, [ty, fc.TVar(index)])
+      memo = {}
+      result = trampoline(defaulting._normalize(ty, None, memo))
+      slots = sum(len(entry[2].args) for entry in memo.values()
+                  if isinstance(entry[2], fc.TCons))
+      print('apply depth=%d retained_slots=%d' % (size, slots))
+      self.assertEqual(len(result.args), size)
+      self.assertLessEqual(slots, 2 * size)
+
+  def test_review_zonk_depth(self):
+    from curry.typecheck import defaulting, terms
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    ty = fc.TCons(('Test', 'F'), [])
+    for index in range(100000):
+      ty = fc.TCons(defaulting.APPLY, [ty, fc.TVar(index)])
+    self.assertEqual(len(terms.zonk(ty).args), 100000)
 
 
 if __name__ == '__main__':
