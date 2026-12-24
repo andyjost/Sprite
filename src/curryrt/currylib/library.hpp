@@ -6,6 +6,16 @@
 
 namespace curryrt
 {
+  // Private work counters for the term-inspection regression tests. Access
+  // under the heap lock, just like the primitive itself. Reading resets them.
+  struct InspectWork
+  {
+    size_t nodes = 0, edges = 0, path_items = 0, guard_items = 0;
+    size_t frame_items = 0, path_peak = 0, frames_peak = 0, seen_peak = 0;
+  };
+  InspectWork inspect_work(bool enable);
+  bool test_inspection_guards(size_t depth);
+
   bool is_handle(InfoTable const * info);
   bool is_socket(InfoTable const * info);
   Node * make_host_handle(int token, bool socket);

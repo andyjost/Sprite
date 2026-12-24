@@ -980,6 +980,14 @@
         "tests": 33
       }
     },
+    "unit_fixnul.py": {
+      "cxx": {
+        "duration_s": 77.0,
+        "failures": 0,
+        "peak_rss_mb": 632,
+        "tests": 10
+      }
+    },
     "unit_flat2icurry.py": {
       "cxx": {
         "duration_s": 9.5,

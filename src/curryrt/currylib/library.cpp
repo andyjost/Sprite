@@ -21,6 +21,8 @@ using namespace curryrt;
 
 namespace
 {
+  bool count_inspection = false;
+  InspectWork inspection_work;
   std::string install_prefix;
   auto const start = std::chrono::steady_clock::now();
 
@@ -242,41 +244,144 @@ namespace
     return observed(C, result ? True : False);
   }
 
+  // Indexing prepends guards; head normalization appends them. Remember
+  // both operations so returning to a sibling restores the exact sequence,
+  // without keeping a copy of all ancestor guards in every frame.
+  struct InspectionGuards
+  {
+    struct Undo { size_t prefix, size; };
+    std::vector<Undo> undo;
+
+    void suffix(Variable const & var, size_t before)
+    {
+      if(var.guards.size() != before) undo.push_back({0, before});
+    }
+
+    void prepend(Variable & var, GuardList prefix)
+    {
+      if(prefix.empty()) return;
+      undo.push_back({prefix.size(), var.guards.size()});
+      if(count_inspection)
+        inspection_work.guard_items += prefix.size() + var.guards.size();
+      prefix.append(var.guards.begin(), var.guards.end());
+      var.guards = std::move(prefix);
+    }
+
+    void restore(Variable & var, size_t mark)
+    {
+      while(undo.size() > mark)
+      {
+        auto edit = undo.back();
+        undo.pop_back();
+        if(edit.prefix)
+        {
+          if(count_inspection) inspection_work.guard_items += edit.size;
+          std::memmove(var.guards.data(), var.guards.data() + edit.prefix,
+              edit.size * sizeof(Set *));
+        }
+        var.guards.resize(edit.size);
+      }
+    }
+  };
+
+  // Move the shared path to a child of a saved frame. Only the new edge is
+  // indexed: skip still compresses forwards and records crossed set guards.
+  void inspect_child(Variable & var, Node * node, index_type i,
+      size_t path_size, InspectionGuards & guards, size_t guard_mark)
+  {
+    Variable child(node, i);
+    var.realpath.resize(path_size);
+    size_t capacity = var.realpath.capacity();
+    var.realpath.append(child.realpath.begin(), child.realpath.end());
+    if(count_inspection)
+      inspection_work.path_items += child.realpath.size() +
+          (capacity != var.realpath.capacity() ? path_size : 0);
+
+    guards.restore(var, guard_mark);
+    guards.prepend(var, std::move(child.guards));
+    var.target = child.target;
+  }
+
   // Normalize with the configuration's guides, retaining free variables.
   // The non-evaluating variant only resolves bindings in an expression.
+  // One mutable path serves the whole DFS. Frames retain lengths, not
+  // copies of the path from the redex. The caller's seen set memoizes nodes.
   tag_type inspect_term(RuntimeState * rts, Configuration * C, Variable var,
       bool evaluate, bool & ground, std::unordered_set<Node *> & seen)
   {
-    if(var.target.kind != 'p') return T_CTOR;
-    tag_type tag = var.target->info->tag;
-    if(evaluate || tag == T_FREE)
+    struct Frame
     {
-      tag = rts->hnf_or_free(C, &var, &free_in_configuration);
-      if(tag != T_FREE && tag < T_CTOR) return tag;
-    }
-    if(tag == T_FREE)
+      Node * node;
+      index_type next;
+      size_t path_size, guard_mark;
+    };
+    std::vector<Frame> stack;
+    InspectionGuards guards;
+    while(true)
     {
-      ground = false;
-      auto vid = obj_id(var.target);
-      auto gid = C->grp_id(vid);
-      if(vid != gid)
+      if(count_inspection)
+        ++inspection_work.nodes;
+      if(var.target.kind == 'p')
       {
-        C->scan.push(&var);
-        *C->root = C->scan.copy_spine(C->root, rts->get_freevar(gid));
-        C->scan.pop();
-        return E_RESTART;
+        tag_type tag = var.target->info->tag;
+        if(evaluate || tag == T_FREE)
+        {
+          size_t before = var.guards.size();
+          tag = rts->hnf_or_free(C, &var, &free_in_configuration);
+          if(tag != T_FREE && tag < T_CTOR) return tag;
+          guards.suffix(var, before);
+        }
+        if(tag == T_FREE)
+        {
+          ground = false;
+          auto vid = obj_id(var.target);
+          auto gid = C->grp_id(vid);
+          if(vid != gid)
+          {
+            C->scan.push(&var);
+            *C->root = C->scan.copy_spine(C->root, rts->get_freevar(gid));
+            C->scan.pop();
+            return E_RESTART;
+          }
+        }
+        else
+        {
+          Node * node = var.target;
+          if(seen.insert(node).second && !is_bigint(node))
+          {
+            if(count_inspection)
+              inspection_work.frame_items += 1 +
+                  (stack.size() == stack.capacity() ? stack.size() : 0);
+            stack.push_back({node, 0, var.realpath.size(), guards.undo.size()});
+          }
+        }
       }
-      return T_CTOR;
+      if(count_inspection)
+      {
+        inspection_work.path_peak = std::max(inspection_work.path_peak,
+            var.realpath.capacity());
+        inspection_work.frames_peak = std::max(inspection_work.frames_peak,
+            stack.capacity());
+        inspection_work.seen_peak = std::max(inspection_work.seen_peak, seen.size());
+      }
+      // Resume the next pointer successor in the same left-to-right order.
+      while(true)
+      {
+        if(stack.empty()) return T_CTOR;
+        Frame & frame = stack.back();
+        if(frame.next >= frame.node->info->arity)
+        {
+          stack.pop_back();
+          continue;
+        }
+        index_type i = frame.next++;
+        if(count_inspection) ++inspection_work.edges;
+        if(frame.node->info->format[i] != 'p') continue;
+
+        inspect_child(var, frame.node, i, frame.path_size, guards, frame.guard_mark);
+        break;
+      }
     }
-    Node * node = var.target;
-    if(!seen.insert(node).second || is_bigint(node)) return T_CTOR;
-    for(index_type i=0; i<node->info->arity; ++i)
-      if(node->info->format[i] == 'p')
-      {
-        auto status = inspect_term(rts, C, var[i], evaluate, ground, seen);
-        if(status < T_CTOR) return status;
-      }
-    return T_CTOR;
   }
 
   // Decimal character escapes need a separator before a following digit.
@@ -325,9 +430,10 @@ namespace
   template<class T> int order(T const & a, T const & b)
     { return a < b ? -1 : b < a ? 1 : 0; }
 
-  tag_type compare_terms(RuntimeState * rts, Configuration * C,
-      Variable lhs, Variable rhs, int & result)
+  tag_type compare_term_heads(RuntimeState * rts, Configuration * C,
+      Variable & lhs, Variable & rhs, int & result, bool & descend)
   {
+    descend = false;
     auto ltag = rts->hnf_or_free(C, &lhs, &free_in_configuration);
     if(ltag != T_FREE && ltag != T_UNBOXED && ltag < T_CTOR) return ltag;
     auto rtag = rts->hnf_or_free(C, &rhs, &free_in_configuration);
@@ -382,12 +488,79 @@ namespace
       if(!result) result = order(a->missing, b->missing);
       if(result) return T_CTOR;
     }
-    for(index_type i=lp ? 2 : 0; i<l->info->arity; ++i)
-    {
-      auto tag = compare_terms(rts, C, lhs[i], rhs[i], result);
-      if(tag < T_CTOR || result) return tag;
-    }
+    descend = true;
     return T_CTOR;
+  }
+
+  tag_type compare_terms(RuntimeState * rts, Configuration * C,
+      Variable lhs, Variable rhs, int & result)
+  {
+    struct Frame
+    {
+      Node * lhs;
+      Node * rhs;
+      index_type next;
+      size_t lpath, rpath, lguards, rguards;
+    };
+    using Pair = std::pair<Node *, Node *>;
+    struct Hash
+    {
+      size_t operator()(Pair const & p) const
+      {
+        return std::hash<Node *>{}(p.first) ^ (std::hash<Node *>{}(p.second) << 1);
+      }
+    };
+    // Memoize completed equal pairs, never pending pairs: this does not
+    // assign an equality to cyclic terms that the old comparison unfolded.
+    std::unordered_set<Pair, Hash> seen;
+    std::vector<Frame> stack;
+    InspectionGuards lguards, rguards;
+    GcClamp clamp;
+    while(true)
+    {
+      if(count_inspection) ++inspection_work.nodes;
+      bool descend;
+      size_t lsize = lhs.guards.size(), rsize = rhs.guards.size();
+      auto tag = compare_term_heads(rts, C, lhs, rhs, result, descend);
+      if(tag < T_CTOR || result) return tag;
+      lguards.suffix(lhs, lsize);
+      rguards.suffix(rhs, rsize);
+      if(descend && !seen.count({lhs.target, rhs.target}))
+      {
+        if(count_inspection)
+          inspection_work.frame_items += 1 +
+              (stack.size() == stack.capacity() ? stack.size() : 0);
+        stack.push_back({lhs.target, rhs.target,
+            index_type(is_partial(*lhs.target->info) ? 2 : 0),
+            lhs.realpath.size(), rhs.realpath.size(),
+            lguards.undo.size(), rguards.undo.size()});
+      }
+      if(count_inspection)
+      {
+        inspection_work.path_peak = std::max(inspection_work.path_peak,
+            lhs.realpath.capacity() + rhs.realpath.capacity());
+        inspection_work.frames_peak = std::max(inspection_work.frames_peak,
+            stack.capacity());
+      }
+      while(true)
+      {
+        if(stack.empty()) return T_CTOR;
+        Frame & frame = stack.back();
+        if(frame.next >= frame.lhs->info->arity)
+        {
+          seen.insert({frame.lhs, frame.rhs});
+          if(count_inspection)
+            inspection_work.seen_peak = std::max(inspection_work.seen_peak, seen.size());
+          stack.pop_back();
+          continue;
+        }
+        index_type i = frame.next++;
+        if(count_inspection) ++inspection_work.edges;
+        inspect_child(lhs, frame.lhs, i, frame.lpath, lguards, frame.lguards);
+        inspect_child(rhs, frame.rhs, i, frame.rpath, rguards, frame.rguards);
+        break;
+      }
+    }
   }
 
   tag_type compare_any(RuntimeState * rts, Configuration * C)
@@ -689,6 +862,47 @@ namespace
 
 namespace curryrt
 {
+  InspectWork inspect_work(bool enable)
+  {
+    auto result = inspection_work;
+    inspection_work = {};
+    count_inspection = enable;
+    return result;
+  }
+
+  bool test_inspection_guards(size_t depth)
+  {
+    // Opaque identities only: the guard bookkeeping must never dereference
+    // them. Exercise an indexer's prefix followed by an evaluator's suffix
+    // at every level, then return through each saved parent mark.
+    alignas(void *) char tokens[3][sizeof(void *)];
+    auto root = reinterpret_cast<Set *>(&tokens[0]);
+    auto prefix = reinterpret_cast<Set *>(&tokens[1]);
+    auto suffix = reinterpret_cast<Set *>(&tokens[2]);
+    Variable var;
+    var.guards.push_back(root);
+    InspectionGuards guards;
+    for(size_t i = 0; i < depth; ++i)
+    {
+      GuardList edge;
+      edge.push_back(prefix);
+      guards.prepend(var, std::move(edge));
+      size_t before = var.guards.size();
+      var.guards.push_back(suffix); // as hnf appends a guard returned by a step
+      guards.suffix(var, before);
+    }
+    if(guards.undo.size() != 2 * depth || guards.undo.capacity() > 4 * depth + 2
+        || var.guards.capacity() > 4 * depth + 2) return false;
+    for(size_t i = depth;; --i)
+    {
+      guards.restore(var, 2 * i);
+      if(var.guards.size() != 2 * i + 1 || var.guards[i] != root) return false;
+      for(size_t j = 0; j < i; ++j)
+        if(var.guards[j] != prefix || var.guards[i + 1 + j] != suffix) return false;
+      if(i == 0) return true;
+    }
+  }
+
   bool is_io_ref(InfoTable const * info) { return info == &ref_info; }
 
   void set_install_prefix(std::string const & prefix) { install_prefix = prefix; }
