@@ -1280,6 +1280,14 @@
         "tests": 41
       }
     },
+    "unit_hash_primitives.py": {
+      "cxx": {
+        "duration_s": 9.5,
+        "failures": 0,
+        "peak_rss_mb": 237,
+        "tests": 4
+      }
+    },
     "unit_heap_edges.py": {
       "cxx": {
         "duration_s": 5.5,

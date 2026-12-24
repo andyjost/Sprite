@@ -172,7 +172,8 @@ goal = ( getSum mempty, getProduct mempty, getAll mempty, getAny mempty
     self.assertEqual(config.supported_syslibs(), syslibs)
     self.assertEqual(syslibs[0], 'Prelude')
     self.assertEqual(syslibs[1:], sorted(syslibs[1:]))
-    for name in ['Prelude', 'Control.SetFunctions', 'Numeric', 'System.IO', 'Text.Show']:
+    for name in ['Prelude', 'Control.SetFunctions', 'Data.Hash', 'Data.FloatBits',
+                 'Numeric', 'System.IO', 'Text.Show']:
       self.assertIn(name, syslibs)
     for name in syslibs:
       self.assertTrue(os.path.isfile(sourcefile(name)), name)

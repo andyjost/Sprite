@@ -216,7 +216,7 @@ target_compile_definitions(curryrt PRIVATE
   SPRITE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
   SPRITE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
   SPRITE_BASE_VERSION="${sprite_base_version}")
-target_include_directories(curryrt PRIVATE extern/libtommath)
+target_include_directories(curryrt PRIVATE extern/libtommath extern/xxhash)
 target_link_libraries(curryrt PRIVATE sprite_tommath)
 target_include_directories(curryrt PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(curryrt PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -433,8 +433,10 @@ add_custom_target(currylib ALL
     --ccache "${WITH_CCACHE}" ${wheel_args} --jobs "${JOBS}" --rebuild-icy "${SPRITE_REBUILD_ICY}"
   DEPENDS _curryrtbindings USES_TERMINAL VERBATIM)
 install(FILES extern/libtommath/LICENSE DESTINATION licenses RENAME libtommath-LICENSE)
+install(FILES extern/xxhash/LICENSE DESTINATION licenses RENAME xxhash-LICENSE)
 if(SKBUILD)
   install(FILES extern/libtommath/LICENSE DESTINATION curry/_sprite/licenses RENAME libtommath-LICENSE)
+  install(FILES extern/xxhash/LICENSE DESTINATION curry/_sprite/licenses RENAME xxhash-LICENSE)
   install(FILES LICENSE DESTINATION curry/_sprite/licenses)
   install(FILES extern/pybind11/LICENSE DESTINATION curry/_sprite/licenses RENAME pybind11-LICENSE)
   install(DIRECTORY "${image}/python/curry/" DESTINATION curry
