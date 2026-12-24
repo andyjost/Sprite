@@ -173,5 +173,155 @@ class TestPublicReproducers(cytest.TestCase):
     self.assertLessEqual(work[1], 2.2 * work[0])
 
 
+class TestStatementDepth(cytest.TestCase):
+  @staticmethod
+  def emitter(events=None):
+    emit = object.__new__(cxx.CxxCompiler)
+    def symbol(name):
+      if events is not None:
+        events.append(name)
+      return SimpleNamespace(typename='M.T', info=SimpleNamespace(tag=0))
+    emit.interp = SimpleNamespace(_symbol=symbol)
+    emit.importDataType = lambda name: 'CyD1M1T'
+    emit.importSymbol = lambda name: 'CyI7Prelude3Int'
+    emit.internValueSetLiteral = lambda values: 'values'
+    emit.internBigInt = lambda value: 'big_integer'
+    return emit
+
+  @staticmethod
+  def nested(depth, kind):
+    block = icurry.IBlock([], [], icurry.IExempt())
+    for _ in range(depth):
+      if kind == 'cons':
+        case = icurry.ICaseCons(1, [icurry.IConsBranch('M.C', 0, block)])
+      else:
+        lit = {'int': icurry.IInt(1), 'char': icurry.IChar('x'),
+               'float': icurry.IFloat(1.5), 'bigint': icurry.IInt(2**80),
+               'fallback': icurry.IFloat(1.5), 'probe': icurry.IInt(1)}[kind]
+        leaf = icurry.IBlock([], [], icurry.IExempt())
+        branches = [icurry.ILitBranch(lit, leaf if kind == 'fallback' else block)]
+        if kind in ('fallback', 'probe'):
+          branches.append(icurry.ILitBranch(None, block if kind == 'fallback' else leaf))
+        case = icurry.ICaseLit(1, branches, rigid=2 if kind == 'probe' else False)
+      block = icurry.IBlock([], [], case)
+    return block
+
+  def test_case_depth_and_work(self):
+    # Count Python line events in the emitter, including coroutine driving
+    # and list traversal, rather than just successful symbol lookups.
+    for kind in ('cons', 'int', 'char', 'float', 'bigint', 'fallback', 'probe'):
+      counts = []
+      for depth in (1000, 2000):
+        block = self.nested(depth, kind)
+        emit = self.emitter()
+        work = [0]
+        def trace(frame, event, arg):
+          if frame.f_code.co_filename == cxx.__file__:
+            if event == 'line':
+              work[0] += 1
+            return trace
+          return None
+        sys.settrace(trace)
+        try:
+          lines = list(emit.compileS(block))
+        finally:
+          sys.settrace(None)
+        self.assertTrue(lines)
+        counts.append(work[0])
+      self.assertLessEqual(counts[1], 2 * counts[0] + 100)
+      print(kind, 'statement work, depths 1000/2000:', counts, flush=True)
+
+  def test_case_text_and_error_order(self):
+    import hashlib
+    # Complete depth-two output captured from the pre-fix staged emitter.
+    goldens = {
+      'cons': '5d7440a8f49a6332b62556a49dd038a6b52255687dfb1433110832e631762fdc',
+      'int': '91e0ca57357a5204e3e198103146e59c8c01656d283bb92e3c966717fbd08327',
+      'char': 'f454ab978a4d577b66b622d142a717932a1ae614d670f38cb8cbbf54b14dd11f',
+      'float': '74af448de2df06205d142053a29b85b1af837e4ec146874bd287b0c31580cf2f',
+      'bigint': '678ad06386c6f4fd0d581b369c0813227553bb3a5b0322b930f84c1fb7604d08',
+      'fallback': '59545e827684ded1b1a969d9096d5ecc45abe6159d8c186e93e988199caf688e',
+      'probe': '2154208ee7da6bea5a4009705bbf9b3d98200868802baf8af47538bbcb2ee5e5',
+    }
+    for kind, expected in goldens.items():
+      lines = list(self.emitter().compileS(self.nested(2, kind)))
+      text = cxx._CXX_RENDERER.renderLines(lines)
+      self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), expected, kind)
+      self.assertEqual(text, cxx.renderer.CXX_RENDERER.renderLines(lines))
+
+    events = []
+    emit = self.emitter(events)
+    original = emit.interp._symbol
+    def symbol(name):
+      result = original(name)
+      if name == 'M.Bad':
+        raise KeyError(name)
+      return result
+    emit.interp._symbol = symbol
+    bad = icurry.IBlock([], [], icurry.ICaseCons(1, [
+        icurry.IConsBranch('M.Bad', 0, icurry.IBlock([], [], icurry.IExempt()))]))
+    case = icurry.ICaseCons(1, [icurry.IConsBranch('M.First', 0, bad),
+        icurry.IConsBranch('M.Last', 0, bad)])
+    lines = emit.compileS(case)
+    self.assertEqual(next(lines), 'auto tag = rts->hnf(C, &_1, CyY1M1T);')
+    self.assertEqual(next(lines), 'switch(tag)')
+    with self.assertRaises(KeyError) as caught:
+      next(lines)
+    self.assertEqual(str(caught.exception), "'M.Bad'")
+    self.assertEqual(events, ['M.First', 'M.First', 'M.Bad'])
+    # Literal defaults compile before literal arms, including errors.
+    events.clear()
+    case = icurry.ICaseLit(1, [
+        icurry.ILitBranch(icurry.IInt(1), self.nested(1, 'cons')),
+        icurry.ILitBranch(None, bad)])
+    with self.assertRaises(KeyError) as caught:
+      list(emit.compileS(case))
+    self.assertEqual(str(caught.exception), "'M.Bad'")
+    self.assertEqual(events, ['M.Bad'])
+
+  def test_hundred_thousand_cases(self):
+    for kind in ('cons', 'fallback'):
+      lines = list(self.emitter().compileS(self.nested(100000, kind)))
+      # Removing indentation only for this traversal check avoids creating
+      # quadratic output bytes. The normal-indentation test pins those bytes.
+      with mock.patch.object(cxx._CXX_RENDERER, 'INDENT', 0):
+        count = sum(1 for line in cxx._CXX_RENDERER.format(lines))
+      self.assertEqual(count, 800001 if kind == 'cons' else 700001)
+      print(kind, 'depth 100000 rendered lines:', count, flush=True)
+
+  def test_renderer_depth_and_work(self):
+    from curry.backends.generic import compiler as generic
+    import io
+    counts = []
+    for depth in (1000, 2000):
+      # Use write_module itself so this catches downstream renderer recursion.
+      lines = ['leaf;']
+      for _ in range(depth):
+        lines = [lines]
+      target = {name: [] for name in generic.TargetObject.SECTIONS}
+      target['.stepfuncs'] = lines
+      work = [0]
+      def trace(frame, event, arg):
+        if frame.f_code.co_filename in (cxx.__file__, cxx.renderer.__file__):
+          if event == 'line':
+            work[0] += 1
+          return trace
+        return None
+      stream = io.StringIO()
+      sys.settrace(trace)
+      try:
+        cxx.write_module(target, stream, section_headers=False, module_main=False)
+      finally:
+        sys.settrace(None)
+      # Indentation bytes themselves are quadratic; traversal must be linear.
+      expected = '\n'.join(['  ' * i + '{' for i in range(depth)]
+          + ['  ' * depth + 'leaf;']
+          + ['  ' * i + '}' for i in reversed(range(depth))]) + '\n\n'
+      self.assertEqual(stream.getvalue(), expected)
+      counts.append(work[0])
+    self.assertLessEqual(counts[1], 2 * counts[0] + 100)
+    print('renderer work, depths 1000/2000:', counts, flush=True)
+
+
 if __name__ == '__main__':
   cytest.unittest.main()

@@ -6,6 +6,7 @@ from . import curryrtbindings as curryrt
 from . import passthrough
 from ...utility import formatDocstring, strings, visitation
 from ...utility.showflags import showflags
+import collections.abc
 import os
 
 __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
@@ -123,6 +124,67 @@ PINNED = {
   , 'CyI7Prelude4Fail' : 'fail()'
   }
 PINNED_INFOS = frozenset(PINNED)
+
+class _CompileBlock:
+  """A case emitter's request for a completed child block."""
+  __slots__ = ('block',)
+
+  def __init__(self, block):
+    self.block = block
+
+
+class _InlineLines:
+  """A sequence spliced without braces, retained without copying its lines."""
+  __slots__ = ('lines',)
+
+  def __init__(self, lines):
+    self.lines = lines
+
+
+class _BlockLines(list):
+  """A normal brace block when iterated, with inline tails spliced lazily."""
+  def __iter__(self):
+    pending = [list.__iter__(self)]
+    while pending:
+      try:
+        line = next(pending[-1])
+      except StopIteration:
+        pending.pop()
+      else:
+        if isinstance(line, _InlineLines):
+          pending.append(list.__iter__(line.lines))
+        else:
+          yield line
+
+
+class _CxxSourceRenderer(renderer.CxxSourceRenderer):
+  def format(self, arg, level=-1):
+    # Iterator frames keep traversal state proportional to nesting, even
+    # for wide blocks. Indentation still costs its actual emitted bytes.
+    pending = [(iter((arg,)), level, False)]
+    while pending:
+      items, level, close = pending[-1]
+      try:
+        item = next(items)
+      except StopIteration:
+        pending.pop()
+        if close:
+          yield ' ' * (self.INDENT * (level - 1)) + self.BLOCK_CLOSE
+      else:
+        if isinstance(item, str):
+          yield ' ' * (self.INDENT * level) + item
+        elif isinstance(item, tuple):
+          width = self.HCOL - self.INDENT * level
+          fmt = '%%-%ss %s %%s' % (width, self.COMMENT_STR)
+          yield ' ' * (self.INDENT * level) + (fmt % item)
+        else:
+          assert isinstance(item, collections.abc.Iterable)
+          if level >= 0:
+            yield ' ' * (self.INDENT * level) + self.BLOCK_OPEN
+          pending.append((iter(item), level + 1, level >= 0))
+
+
+_CXX_RENDERER = _CxxSourceRenderer()
 
 class _Expression:
   '''C++ fragments whose children are joined only at the expression boundary.'''
@@ -554,6 +616,49 @@ class CxxCompiler(compiler.CompilerBase):
   def vEmitModuleImport(self, imodule, h_module):
     return []
 
+  def compileS(self, stmt):
+    # Drive child requests explicitly. A parent resumes only after the child
+    # finishes, preserving symbol/literal registration and exception order.
+    pending = []
+    lines, output, value = self._statementLines(stmt), None, None
+    while True:
+      try:
+        line = lines.send(value)
+      except StopIteration:
+        if not pending:
+          return
+        value = output
+        lines, output = pending.pop()
+      else:
+        value = None
+        if isinstance(line, _CompileBlock):
+          pending.append((lines, output))
+          lines, output = self._statementLines(line.block), _BlockLines()
+        elif output is not None:
+          output.append(line)
+        elif isinstance(line, _InlineLines):
+          yield from line.lines
+        else:
+          yield line
+
+  def _statementLines(self, stmt):
+    # Blocks and statement sequences do not add an indentation level.
+    pending = [iter((stmt,))]
+    while pending:
+      try:
+        item = next(pending[-1])
+      except StopIteration:
+        pending.pop()
+        continue
+      if isinstance(item, icurry.IBlock):
+        pending.append(iter((item.vardecls, item.assigns, item.stmt)))
+      elif isinstance(item, collections.abc.Sequence) and not isinstance(item, str):
+        pending.append(iter(item))
+      else:
+        # Delegation here has constant Python depth: nested cases yield a
+        # request to compileS instead of calling compileS recursively.
+        yield from super().compileS(item)
+
   def vEmit_compileS_IVarDecl(self, vardecl, varname):
     # A variable that the step only passes on is a plain pointer; the rule
     # is in passthrough.py.  It starts null: a recursive let builds a forward
@@ -676,7 +781,7 @@ class CxxCompiler(compiler.CompilerBase):
     for branch in icase.branches:
       value = self.interp._symbol(branch.symbolname).info.tag
       switchbody.append(('case %s:' % value, branch.symbolname))
-      switchbody.append(list(self.compileS(branch.block)))
+      switchbody.append((yield _CompileBlock(branch.block)))
     switchbody.append('default: return tag;')
     yield switchbody
 
@@ -687,12 +792,12 @@ class CxxCompiler(compiler.CompilerBase):
     if probe:
       yield 'if(tag <= E_RESTART) return tag;'
       yield 'if(tag < T_CTOR)'
-      yield list(self.compileS(icase.branches[-1].block))
+      yield (yield _CompileBlock(icase.branches[-1].block))
     else:
       yield 'if(tag < T_CTOR) return tag;'
     branches = [b for b in icase.branches if b.lit is not None]
     defaults = [b for b in icase.branches if b.lit is None]
-    fallback = (list(self.compileS(defaults[0].block)) if defaults
+    fallback = ((yield _CompileBlock(defaults[0].block)) if defaults
                 else ['return _0->make_failure();'])
     assert branches
     br = branches[0]
@@ -701,14 +806,14 @@ class CxxCompiler(compiler.CompilerBase):
       for branch in branches:
         literal = self.compileE(branch.lit, primary=True)
         yield 'if(integer_compare(%s.target, %s) == 0)' % (h_sel, literal)
-        yield list(self.compileS(branch.block))
-      yield from fallback
+        yield (yield _CompileBlock(branch.block))
+      yield _InlineLines(fallback)
     elif isinstance(br.lit, icurry.IFloat):
       yield 'auto switch_value = NodeU{%s.target}.float_->value;' % h_sel
       for branch in branches:
         yield 'if(switch_value == %r)' % branch.lit.value
-        yield list(self.compileS(branch.block))
-      yield from fallback
+        yield (yield _CompileBlock(branch.block))
+      yield _InlineLines(fallback)
     else:
       if isinstance(br.lit, icurry.IChar):
         yield 'switch(NodeU{%s.target}.char_->value)' % h_sel
@@ -721,7 +826,7 @@ class CxxCompiler(compiler.CompilerBase):
       switchbody = []
       for branch in branches:
         switchbody.append('case %s:' % _cxxshow(branch.lit.value, use_char=True))
-        switchbody.append(list(self.compileS(branch.block)))
+        switchbody.append((yield _CompileBlock(branch.block)))
       switchbody.append('default:')
       switchbody.append(fallback)
       yield switchbody
@@ -996,7 +1101,7 @@ def write_module(
   ):
   # goalscheme, the type of the goal, serves the footer of the Python
   # backend; the entry point written here runs no goal.
-  render = renderer.CXX_RENDERER.renderLines
+  render = _CXX_RENDERER.renderLines
   for section_name in compiler.TargetObject.SECTIONS:
     if section_headers:
       stream.write('/* SECTION: %s */\n' % section_name)
