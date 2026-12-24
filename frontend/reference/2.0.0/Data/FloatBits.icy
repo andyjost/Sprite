@@ -1,0 +1,1 @@
+(IProg "Data.FloatBits" ["Prelude"] [] [(IFunction ("Data.FloatBits","floatToBits",0) 1 Public [] (IExternal "Data.FloatBits.floatToBits")),(IFunction ("Data.FloatBits","bitsToFloat",1) 1 Public [] (IExternal "Data.FloatBits.bitsToFloat"))])
