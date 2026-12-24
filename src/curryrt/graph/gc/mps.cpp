@@ -386,12 +386,12 @@ namespace curryrt
     {
       for(Queue * Q: g_queues)
       {
-        for(auto & pair: Q->absorbed)
+        for(auto & pair: Q->absorbed.gc_entries())
           CURRYRT_FIX_EXACT(pair.second);
         for(Configuration * C: *Q)
         {
           CURRYRT_FIX_EXACT(C->root_storage);
-          for(auto & pair: *C->bindings)
+          for(auto & pair: C->bindings->gc_entries())
             CURRYRT_FIX_EXACT(pair.second);
           CURRYRT_FIX_EXACT(C->error.first);
         }

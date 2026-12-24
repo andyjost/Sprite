@@ -102,8 +102,7 @@ namespace curryrt
 
   bool Queue::decided(xid_type cid) const
   {
-    return std::find(this->decisions.begin(), this->decisions.end(), cid)
-        != this->decisions.end();
+    return this->decisions.count(cid) != 0;
   }
 
   void Queue::split(xid_type cid, Queue & rhs)
@@ -125,9 +124,9 @@ namespace curryrt
                            break;
       }
     }
-    std::vector<xid_type> decisions = this->decisions;
-    decisions.push_back(cid);
-    std::vector<xid_type> rhs_decisions = decisions;
+    auto decisions = this->decisions;
+    decisions[cid] = cid;
+    auto rhs_decisions = decisions;
     BindingMap rhs_absorbed = this->absorbed;
     std::vector<FailureRecord> rhs_failures = this->outside_failures;
     // Nothing below throws.
@@ -149,7 +148,7 @@ namespace curryrt
   {
     assert(copy.empty());
     queue_type items = this->items;
-    std::vector<xid_type> decisions = this->decisions;
+    auto decisions = this->decisions;
     BindingMap absorbed = this->absorbed;
     absorbed[vid] = binding;
     std::vector<FailureRecord> failures = this->outside_failures;
