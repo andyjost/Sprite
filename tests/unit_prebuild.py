@@ -55,6 +55,8 @@ class TestStagedLibrary(cytest.TestCase):
     if config.frontend_version() != '3.1.0' or config.curry_frontend() is None:
       self.skipTest('regeneration needs current-pair FlatCurry')
     from curry.toolchain import flat2icurry as f2i
+    from frontend_compat import frontend_pi_literal, library_icy_for_frontend
+    pi_literal = frontend_pi_literal()
     root = Path(SOURCE_ROOT) / 'curry/lib'
     finder = f2i.InterfaceFinder([config.system_curry_path()],
         [config.frontend_subdir(), config.intermediate_subdir()])
@@ -71,7 +73,10 @@ class TestStagedLibrary(cytest.TestCase):
                 config.analysis_subdir() / rel.with_suffix('.fcy'))
       expected = source.parent / '.curry/sprite-pakcs-3.10.0' / (source.stem + '.icy')
       result = f2i.showterm(f2i.translate_file(str(flat), finder, icurry_compat=False))
-      self.assertEqual(result.encode(), expected.read_bytes(), str(rel))
+      # cau-placc/curry-frontend#154: only unpatched Prelude.pi differs.
+      name = '.'.join(rel.with_suffix('').parts)
+      pinned = library_icy_for_frontend(name, expected.read_bytes(), pi_literal)
+      self.assertEqual(result.encode(), pinned, str(rel))
 
   def test_pinned_image_is_derived_from_icurry(self):
     from curry.backends.cxx import image

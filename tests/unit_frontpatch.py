@@ -126,6 +126,59 @@ class TestFrontpatch(cytest.TestCase):
             with mock.patch.object(cache, 'compiler_identity', return_value='post3'):
               self.assertNotEqual(before, cache.frontend_digest(route))
 
+  def test_pi_pin_exception_is_exact(self):
+    import frontend_compat as compat
+    function = compat.PI_FUNCTION
+    old_function = function.replace(compat.CORRECT_PI.encode(), compat.UPSTREAM_PI.encode())
+    # An identical literal in another function must not change.
+    other = function.replace(b'_impl#pi#', b'_impl#other#')
+    pin = function + b',' + other
+    self.assertEqual(compat.library_icy_for_frontend('Prelude', pin, compat.UPSTREAM_PI),
+        old_function + b',' + other)
+    self.assertIs(compat.library_icy_for_frontend('Prelude', pin, compat.CORRECT_PI), pin)
+    self.assertIs(compat.library_icy_for_frontend('Other', pin, compat.UPSTREAM_PI), pin)
+    for invalid in (other, function + function, old_function,
+                    function.replace(b'416', b'417')):
+      with self.subTest(pin=invalid), self.assertRaisesRegex(AssertionError, 'exactly one'):
+        compat.library_icy_for_frontend('Prelude', invalid, compat.UPSTREAM_PI)
+    with self.assertRaisesRegex(AssertionError, 'unexpected'):
+      compat.library_icy_for_frontend('Prelude', pin, '3.14')
+
+  def test_pi_pin_work_counts(self):
+    import frontend_compat as compat
+    for size in (256, 512):
+      visited = []
+      class Counted(bytes):
+        def count(self, *args):
+          visited.append(len(self))
+          return super().count(*args)
+        def replace(self, *args):
+          visited.append(len(self))
+          return super().replace(*args)
+      pin = Counted(compat.PI_FUNCTION + b' ' * size)
+      expected = compat.PI_FUNCTION.replace(
+          compat.CORRECT_PI.encode(), compat.UPSTREAM_PI.encode()) + b' ' * size
+      self.assertEqual(compat.library_icy_for_frontend('Prelude', pin, compat.UPSTREAM_PI), expected)
+      self.assertEqual(visited, [len(pin), len(pin)])
+      visited.clear()
+      self.assertIs(compat.library_icy_for_frontend('Prelude', pin, compat.CORRECT_PI), pin)
+      self.assertIs(compat.library_icy_for_frontend('Other', pin, compat.UPSTREAM_PI), pin)
+      self.assertEqual(visited, [])
+
+  def test_pi_probe_requires_one_known_literal(self):
+    import frontend_compat as compat
+    def emit(*args, **kwds):
+      output = Path(kwds['cwd']) / 'products'
+      output.mkdir()
+      (output / 'FrontendPi.fcy').write_text(text, encoding='ascii')
+    with mock.patch.object(compat.subprocess, 'run', side_effect=emit):
+      for value in (compat.CORRECT_PI, compat.UPSTREAM_PI):
+        text = '(Floatc %s)' % value
+        self.assertEqual(compat.frontend_pi_literal(), value)
+      for text in ('', '(Floatc 3.14)', '(Floatc %s)' % compat.CORRECT_PI * 2):
+        with self.subTest(output=text), self.assertRaisesRegex(AssertionError, 'unexpected'):
+          compat.frontend_pi_literal()
+
 
 if __name__ == '__main__':
   unittest.main()

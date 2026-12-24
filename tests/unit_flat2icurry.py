@@ -1153,10 +1153,22 @@ class TestEndToEnd(cytest.TestCase):
   def test_library_module(self):
     # Staged library products use the runtime route; the archive's library
     # oracles are checked in compatibility mode by func_flat2icurry.py.
+    from frontend_compat import frontend_pi_literal, library_icy_for_frontend
     for name in config.syslibs():
       with self.subTest(module=name):
         fcyfile = corpus_fcy(name.replace('.', '/'), config.system_curry_path())
-        self.check(fcyfile, icurry_compat=False)
+        if name == 'Prelude' and config.frontend_version() == '3.1.0' and fcyfile:
+          # cau-placc/curry-frontend#154: keep all other bytes exact, even
+          # another occurrence of the same literal outside Prelude.pi.
+          prog = f2i.load_interface(fcyfile)
+          finder = oracle.make_finder(fcyfile, prog, LIBRARY_DIRS)
+          interfaces = [finder.find(module) for module in prog.imports]
+          actual = f2i.showterm(f2i.translate(prog, interfaces, icurry_compat=False))
+          with open(oracle.expected_icy(fcyfile), 'rb') as stream:
+            expected = library_icy_for_frontend(name, stream.read(), frontend_pi_literal())
+          self.assertEqual(actual.encode(), expected, name)
+        else:
+          self.check(fcyfile, icurry_compat=False)
 
   def test_cli(self):
     fcyfile = corpus_fcy('Peano')
