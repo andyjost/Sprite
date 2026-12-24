@@ -318,6 +318,9 @@ class _MetadataField(property):
 def build_classes(interp, module):
   '''Build once per module, before the import returns.'''
   metadata = getattr(module, '.info')
+  # A deliberate rebuild must not serve classes or values from the old table.
+  # Invalidate before any class is replaced, including a partial rebuild.
+  getattr(module, '.public_symbols').clear()
   if not getattr(module, '.types'):
     return
   metadata._fields = _record_fields(module)
@@ -353,10 +356,15 @@ def build_classes(interp, module):
 def module_symbol(info, module):
   '''Return the constructor class, nullary value, or ordinary term.'''
   locking.check_entry()
+  from . import _copy_module_value
+  cache = getattr(module, '.public_symbols')
   cls = getattr(module, '.info')._classes.get(info.name)
   if cls is None:
-    return Term.from_symbol(info, module)
+    result = Term.from_symbol(info, module)
+    cache[info] = (result, getattr(result, '.symbol'), None)
+    return _copy_module_value(result)
   if cls.symbol.arity:
+    cache[info] = (cls, cls.symbol, cls)
     return cls
   # A nullary constructor is already in normal form. No evaluation runs.
   from ..interpreter.conversions import ToPython
@@ -364,4 +372,5 @@ def module_symbol(info, module):
   result = ToPython(interp=term._interp)(term._node)
   _write_term(result, '__dict__', {**result.__dict__, **term.__dict__})
   _write_term(result, '.value_normalized', True)
-  return result
+  cache[info] = (result, getattr(result, '.symbol'), cls)
+  return _copy_module_value(result)
