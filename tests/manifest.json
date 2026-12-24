@@ -520,6 +520,14 @@
         "tests": 14
       }
     },
+    "unit_containers.py": {
+      "cxx": {
+        "duration_s": 15.0,
+        "failures": 0,
+        "peak_rss_mb": 300,
+        "tests": 6
+      }
+    },
     "unit_cpm_index.py": {
       "cxx": {
         "duration_s": 5.5,

@@ -246,7 +246,7 @@ print('missing preprocessor detected and skipped')
     dirs = cmd[start + len(flags):-1]
     self.assertEqual(dirs[::2], ['-i'] * (len(dirs) // 2))
     self.assertEqual(
-        dirs[1::2], [moduledir, os.path.abspath('/x'), self.tmpdir, config.system_curry_path()]
+        dirs[1::2], [moduledir, os.path.abspath('/x'), self.tmpdir] + config.installed_curry_paths()
       )
     self.assertEqual(cmd[-1], 'Deep')
     # Quiet mode adds the options icurry uses, after the output directory.
@@ -265,10 +265,10 @@ print('missing preprocessor detected and skipped')
         _frontend.flatcurryfile(curryfile)
       , os.path.join(moduledir, FE_SUBDIR, 'Deep.fcy')
       )
-    # The system library is on the path when the Curry path is empty.
+    # Both bundled source roots follow the source when the Curry path is empty.
     self.assertEqual(
         _frontend.searchdirs(curryfile, [])
-      , [moduledir, config.system_curry_path()]
+      , [moduledir] + config.installed_curry_paths()
       )
 
   def test_convert(self):

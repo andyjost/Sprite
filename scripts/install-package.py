@@ -43,12 +43,13 @@ if len(sys.argv) > 2:
       if entry.name not in present and (entry.is_symlink() or entry.is_file()):
         entry.unlink()
 object_suffix = '.dll' if sys.platform == 'win32' else '.so'
-for stamp in (prefix / 'curry/lib').rglob('*' + object_suffix + '.abi'):
-  lines = stamp.read_text().splitlines()
-  lines[1] = str(prefix)
-  text = '\n'.join(lines) + '\n'
-  if stamp.read_text() != text:
-    stamp.write_text(text)
+for library in (prefix / 'curry/lib', prefix / 'curry/containers/src'):
+  for stamp in library.rglob('*' + object_suffix + '.abi'):
+    lines = stamp.read_text().splitlines()
+    lines[1] = str(prefix)
+    text = '\n'.join(lines) + '\n'
+    if stamp.read_text() != text:
+      stamp.write_text(text)
 
 env = os.environ.copy()
 for name in list(env):

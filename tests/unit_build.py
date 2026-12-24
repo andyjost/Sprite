@@ -174,7 +174,7 @@ class TestDistribution(cytest.TestCase):
           '-DWITH_CURRY_FRONTEND=', '-DWITH_ICURRY=', '-DJOBS=1')
       built = run(cmake, '--build', build, '--parallel', '1')
       if sys.platform != 'win32':
-        self.assertEqual(built.stdout.count('library JIT cache fill skipped:'), 1)
+        self.assertEqual(built.stdout.count('library JIT cache fill skipped:'), 2)
       run(cmake, '--install', build, '--prefix', prefix)
       self.assertFalse([p for p in prefix.rglob('*')
                         if '.tiered' in p.name or '.old-' in p.name])
@@ -185,6 +185,10 @@ from curry import config
 assert config.curry_frontend() is None
 module = curry.import_('Data.List')
 assert list(curry.eval(module.intersperse(0, [1, 2, 3]))) == [[1, 0, 2, 0, 3]]
+M = curry.import_('Data.Map')
+S = curry.import_('Data.Set')
+assert curry.eval(M.toList(M.insert(1, 10, M.empty))).one() == [(1, 10)]
+assert curry.eval(S.member(2, S.union(S.singleton(1), S.singleton(2)))).one() is True
 try:
   curry.compile('main = 42')
 except Exception as error:
@@ -226,6 +230,8 @@ else:
           archive.writestr('curry-0.9.0a4.dist-info/METADATA', metadata)
           archive.writestr('curry/_sprite/lib/curryrt-helpers.bc', b'BC')
           archive.writestr('curry/_sprite/sysconfig/jit_bitcode', 'lib/curryrt-helpers.bc\n')
+          for required in gate.containers_wheel_files(tag, '0.9.0a4'):
+            archive.writestr(required, b'fixture')
         path.with_suffix(suffix).write_text('Report fixture\n')
     with tarfile.open(Path(directory) / 'curry-0.9.0a4.tar.gz', 'w:gz') as archive:
       for name in gate.SDIST_FILES:
@@ -269,6 +275,20 @@ else:
           if name != 'curry/_sprite/lib/curryrt-helpers.bc':
             archive.writestr(name, data)
       with self.assertRaisesRegex(AssertionError, 'no bitcode of the JIT helpers'):
+        gate.check(directory, '0.9.0a4')
+
+  def test_missing_containers_object(self):
+    with tempfile.TemporaryDirectory() as directory:
+      gate = self.distributions(directory)
+      path = next(Path(directory).glob('*-cp312-cp312-manylinux_2_28_aarch64.whl'))
+      missing = 'curry/_sprite/curry/containers/src/Data/.curry/sprite-pakcs-3.10.0/Map.so'
+      with zipfile.ZipFile(path) as archive:
+        entries = [(name, archive.read(name)) for name in archive.namelist()]
+      with zipfile.ZipFile(path, 'w') as archive:
+        for name, data in entries:
+          if name != missing:
+            archive.writestr(name, data)
+      with self.assertRaisesRegex(AssertionError, 'missing bundled containers product .*Map.so'):
         gate.check(directory, '0.9.0a4')
 
   def test_runtime_dependencies(self):
