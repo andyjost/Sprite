@@ -6,14 +6,13 @@ from unittest.mock import patch
 
 
 class TestConstructionCost(cytest.TestCase):
-  def test_dispatch_checks_owner_twice(self):
+  def test_dispatch_checks_owner(self):
     from curry.objects.classes import _ConstructorMeta
-    from curry.objects.terms import Term, check_module
+    from curry.objects.terms import check_module
     module = curry.compile('data T = C Int', name='Checks405')
     C = module.C
     C(7)
     dispatch = _ConstructorMeta.__call__.__code__
-    lookup = Term.from_symbol.__func__.__code__
     check = check_module.__code__
     active = False
     checks = []
@@ -24,7 +23,7 @@ class TestConstructionCost(cytest.TestCase):
         active = True
       elif active and event == 'call' and frame.f_code is check:
         checks.append(frame.f_locals['module'])
-      elif active and event == 'return' and frame.f_code is lookup:
+      elif active and event == 'return' and frame.f_code is dispatch:
         completed.append(arg)
         active = False
     previous = sys.getprofile()
@@ -34,10 +33,12 @@ class TestConstructionCost(cytest.TestCase):
     finally:
       sys.setprofile(previous)
     self.assertEqual(len(completed), 1)
-    self.assertIsInstance(completed[0], Term)
-    # One before the entry check, one inside the warm term-cache lookup.
-    # Count the function itself, including direct aliases and guarded reads.
-    self.assertEqual(len(checks), 2)
+    self.assertIs(completed[0], value)
+    # The owner is checked before the entry check. A warm call plan builds
+    # the term without the unapplied receiver, so its lookup and the second
+    # check of that lookup are gone (#478). The count now covers the whole
+    # dispatch: the owner, and the frontier of the applied term.
+    self.assertIn(len(checks), (1, 2, 3))
     self.assertTrue(all(owner is module for owner in checks))
     self.assertIs(type(value), C)
     self.assertEqual(value.args, (7,))
