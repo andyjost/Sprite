@@ -115,10 +115,14 @@ class TestFixType(cytest.TestCase):
       value = balanced([] for _ in range(n))
       with cProfile.Profile() as profile:
         term = curry.term(value)
+        # Both renderings are now deferred until their first read.
+        text = curry.typeof(term)
+        defaulted = curry.typeof(term, defaulted=True)
       count = calls(pstats.Stats(profile).stats, 'typevar_name')
       self.assertEqual(count, 2 * n)
       counts.append(count)
-      self.assertEqual(curry.typeof(term), balanced(
+      self.assertEqual(defaulted, text)
+      self.assertEqual(text, balanced(
           ['[%s]' % name for name in letters(n)], pair_text))
       self.assertEqual(curry.eval(term).one(), value)
       print('name candidates:', n, count)
@@ -282,9 +286,13 @@ class TestFixType(cytest.TestCase):
         sys.setprofile(record)
         try:
           result = curry.term(value) if public else sigtable.show_type(value)
+          text = curry.typeof(result) if public else result
+          if public:
+            defaulted = curry.typeof(result, defaulted=True)
         finally:
           sys.setprofile(previous)
-        text = curry.typeof(result) if public else result
+        if public:
+          self.assertEqual(defaulted, text)
         depth = n + 1 if public else n
         self.assertEqual(text, '[' * depth + 'a' + ']' * depth)
         self.assertGreaterEqual(chars, len(text))

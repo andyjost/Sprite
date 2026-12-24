@@ -28,10 +28,10 @@ class TestIssue468(cytest.TestCase):
       for i, row in enumerate(result):
         self.assertEqual(row, (i, text, ints))
         self.assertIs(row[1], text)
-      # #464 shares immutable values, but list mutations must remain local.
-      self.assertEqual(len({id(row[2]) for row in result}), size)
+      # Ordinary conversion preserves the shared list, including mutations.
+      self.assertEqual(len({id(row[2]) for row in result}), 1)
       ints.append(0)
-      self.assertEqual(result[-1][2], [91827, 91828, 91829])
+      self.assertEqual(result[-1][2], [91827, 91828, 91829, 0])
       again = converter(node, typeexpr=ty)
       self.assertIsNot(again[0][1], text)
       self.assertEqual(again[0][2], [91827, 91828, 91829])
@@ -46,7 +46,7 @@ class TestIssue468(cytest.TestCase):
     self.assertEqual(len(result), 400)
     self.assertEqual(printer.call_count, 0)
     self.assertIs(result[0][1], result[-1][1])
-    self.assertIsNot(result[0][2], result[-1][2])
+    self.assertIs(result[0][2], result[-1][2])
 
   def test_shared_scalar_tuple_stays_native(self):
     pair = cytest.raw.expr((91827, 91828))
@@ -69,18 +69,18 @@ class TestIssue468(cytest.TestCase):
       a, b, c = ToPython(interp=interp, native=native)(node, typeexpr=ty)
       self.assertEqual((a, b, c), (('', ''), ([], []), ('', '')))
       self.assertIs(a, c)
-      self.assertIsNot(b[0], b[1])
+      self.assertIs(b[0], b[1])
 
-  def test_shared_char_list_still_copies_chars(self):
+  def test_shared_char_list_keeps_chars(self):
     node = cytest.raw.expr([curry.Char('x'), curry.Char('y')])
     node = cytest.raw.expr([node, node])
     for native in (False, True):
       left, right = ToPython(interp=cytest.raw.interp(), native=native)(
           node, convert_strings=False)
-      self.assertIsNot(left, right)
-      self.assertIsNot(left[0], right[0])
+      self.assertIs(left, right)
+      self.assertIs(left[0], right[0])
       left[0].note = 'changed'
-      self.assertFalse(hasattr(right[0], 'note'))
+      self.assertEqual(right[0].note, 'changed')
 
 
 if __name__ == '__main__':

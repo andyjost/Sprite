@@ -350,6 +350,12 @@
         "tests": 19
       }
     },
+    "unit_boundary_sharing.py": {
+      "cxx": {
+        "duration_s": null,
+        "peak_rss_mb": null
+      }
+    },
     "unit_boundmerge.py": {
       "cxx": {
         "duration_s": 1.0,
@@ -1334,6 +1340,14 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 182,
         "tests": 41
+      }
+    },
+    "unit_hash_primitives.py": {
+      "cxx": {
+        "duration_s": 9.5,
+        "failures": 0,
+        "peak_rss_mb": 237,
+        "tests": 4
       }
     },
     "unit_heap_edges.py": {
@@ -3000,6 +3014,12 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 81,
         "tests": 11
+      }
+    },
+    "unit_pickle.py": {
+      "cxx": {
+        "duration_s": null,
+        "peak_rss_mb": null
       }
     },
     "unit_plan.py": {

@@ -185,10 +185,11 @@ class TestRecordMetadata(cytest.TestCase):
         self.assertIs(type(copied), type(value))
         self.assertIs(copied.symbol, value.symbol)
         self.assertEqual(curry.show(copied), curry.show(value))
-        with self.assertRaises(TypeError):
-          copy.deepcopy(value)
-        with self.assertRaises(pickle.PicklingError):
-          pickle.dumps(value)
+        for restored in (copy.deepcopy(value), pickle.loads(pickle.dumps(value))):
+          self.assertIsNot(restored, value)
+          self.assertIs(type(restored), type(value))
+          self.assertIs(restored.symbol, value.symbol)
+          self.assertEqual(curry.show(restored), curry.show(value))
 
   def test_reference_metadata(self):
     value = curry.ref('x')

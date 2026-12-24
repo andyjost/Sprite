@@ -26,6 +26,7 @@ class TestFixConv(cytest.TestCase):
       sys.setprofile(profile)
       try:
         value = curry.eval(goal).one()
+        signature = value._signature  # Include the deferred rendering.
       finally:
         sys.setprofile(None)
       print('partial-list-type-names', n, work[0], flush=True)
@@ -33,7 +34,7 @@ class TestFixConv(cytest.TestCase):
       expected = sigtable.typevar_name(n - 1)
       for i in reversed(range(n - 1)):
         expected = '(%s, %s)' % (sigtable.typevar_name(i), expected)
-      self.assertEqual(value._signature, '[%s]' % expected)
+      self.assertEqual(signature, '[%s]' % expected)
       self.assertEqual(list(value.free_vars),
           ['x%d' % i for i in reversed(range(n))] + ['tail'])
     self.assertLessEqual(counts[0], 3 * 128)

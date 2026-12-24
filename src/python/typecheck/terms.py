@@ -134,27 +134,57 @@ def prune(term):
     term = root.binding
   return term
 
-def whnf(term, arity=None):
-  '''
-  The head of a term: a pruned term whose ``Apply`` is folded when its head
-  is a constructor with room for one more argument, and whose saturated
-  ``(->)`` is a ``FuncType``.  ``arity`` maps a qualified type name to its
-  declared arity, or None; without it every such ``Apply`` is folded.
-  '''
+def whnf(term, arity=None, memo=None):
+  '''Prune and fold an application spine without recursion or prefix copies.'''
   term = prune(term)
-  if isinstance(term, fc.TCons):
-    name, args = term.name, term.args
-    if name == APPLY and len(args) == 2:
-      head = whnf(args[0], arity)
-      if isinstance(head, fc.TCons) and head.name != APPLY:
-        n = None if arity is None else arity('%s.%s' % head.name)
-        if n is None or len(head.args) < n:
-          return whnf(fc.TCons(head.name, list(head.args) + [args[1]]), arity)
-      if head is not args[0]:
-        return fc.TCons(APPLY, [head, args[1]])
-    elif name == ARROW and len(args) == 2:
-      return fc.FuncType(args[0], args[1])
-  return term
+  if not isinstance(term, fc.TCons):
+    return term
+  if term.name == ARROW and len(term.args) == 2:
+    return fc.FuncType(*term.args)
+  if term.name != APPLY or len(term.args) != 2:
+    return term
+  memo = {} if memo is None else memo
+  root = term
+  cached = memo.get(('head', id(root)))
+  if cached is not None:
+    return cached[1]
+  spine = []
+  uses = memo.get('uses', {})
+  while isinstance(term, fc.TCons) and term.name == APPLY and len(term.args) == 2:
+    cached = memo.get(('head', id(term)))
+    if cached is not None:
+      term = cached[1]
+      break
+    spine.append((term, term.args[1]))
+    term = prune(term.args[0])
+  if isinstance(term, fc.TCons) and term.name == ARROW and len(term.args) == 2:
+    term = fc.FuncType(*term.args)
+  args = None
+  if isinstance(term, fc.TCons) and term.name != APPLY:
+    limit = None if arity is None else arity('%s.%s' % term.name)
+  for original, arg in reversed(spine):
+    if args is None and isinstance(term, fc.TCons) and term.name != APPLY \
+        and (limit is None or len(term.args) < limit):
+      args = list(term.args)
+    if args is not None and (limit is None or len(args) < limit):
+      args.append(arg)
+      if term.name == ARROW and len(args) == 2:
+        term = fc.FuncType(*args)
+        args = None
+      if uses.get(id(original), 0) > 1:
+        term = fc.TCons(term.name, args) if args is not None else term
+        args = None
+        memo['head', id(original)] = original, term
+    else:
+      if args is not None:
+        term = fc.TCons(term.name, args)
+        args = None
+      term = original if term is original.args[0] else fc.TCons(APPLY, [term, arg])
+      memo['head', id(original)] = original, term
+      memo['head', id(term)] = term, term
+  result = fc.TCons(term.name, args) if args is not None else term
+  memo['head', id(root)] = root, result
+  return result
 
 def _parts(t):
   '''The subterms of a structural node, or None for a leaf.'''
@@ -166,26 +196,36 @@ def _parts(t):
     return (t.typeexpr,)
   return None
 
-def occurs(var, term):
+def occurs(var, term, ground=None):
   '''
-  Whether the unbound variable ``var`` occurs in ``term``.  A structural
-  node is visited once, so a term whose tree is exponential in the size of
-  its graph (the type of a value that shares a node between two components
-  of a pair, at every level) costs the size of the graph.
+  Whether the unbound variable occurs in the type graph. Retain only proven
+  ground subgraphs between checks: bindings cannot introduce a variable into
+  them. Unresolved subgraphs are visited once per call and never cached.
+  The caller owns the identity memo and its retained type objects.
   '''
   var = var.find()
+  ground = {} if ground is None else ground
   seen = set()
-  stack = [term]
+  stack = [(term, False)]
   while stack:
-    t = prune(stack.pop())
+    t, ready = stack.pop()
+    t = prune(t)
+    if id(t) in ground:
+      continue
     if isinstance(t, Var):
       if t is var:
         return True
       continue
     parts = _parts(t)
-    if parts is not None and id(t) not in seen:
+    if parts is None:
+      ground[id(t)] = t
+    elif ready:
+      if all(id(prune(child)) in ground for child in parts):
+        ground[id(t)] = t
+    elif id(t) not in seen:
       seen.add(id(t))
-      stack.extend(parts)
+      stack.append((t, True))
+      stack.extend((child, False) for child in parts)
   return False
 
 def free_vars(term):
@@ -243,9 +283,12 @@ def tree_size(term, cap=None):
 
 def is_ground(term):
   '''Whether a term holds no unbound variable and no rigid variable.'''
-  stack = [term]
+  stack, seen = [term], set()
   while stack:
     t = prune(stack.pop())
+    if id(t) in seen:
+      continue
+    seen.add(id(t))
     if isinstance(t, (Var, Rigid)):
       return False
     elif isinstance(t, fc.FuncType):
@@ -264,9 +307,16 @@ def instantiate(typeexpr, mapping, kinds=None):
   with the kind ``kinds`` gives for the index.  A nested ``ForallType``
   quantifies fresh variables for its own indices.
   '''
-  return trampoline(_instantiate(typeexpr, mapping, kinds))
+  return trampoline(_instantiate(typeexpr, mapping, kinds, {}))
 
-def _instantiate(typeexpr, mapping, kinds):
+def _instantiate(typeexpr, mapping, kinds, memo):
+  key = id(typeexpr), id(mapping)
+  if key not in memo:
+    result = yield _instantiate_steps(typeexpr, mapping, kinds, memo)
+    memo[key] = typeexpr, mapping, result
+  return memo[key][2]
+
+def _instantiate_steps(typeexpr, mapping, kinds, memo):
   if isinstance(typeexpr, fc.TVar):
     var = mapping.get(typeexpr.index)
     if var is None:
@@ -275,19 +325,19 @@ def _instantiate(typeexpr, mapping, kinds):
     return var
   if isinstance(typeexpr, fc.FuncType):
     return fc.FuncType(
-        (yield _instantiate(typeexpr.domain, mapping, kinds))
-      , (yield _instantiate(typeexpr.range, mapping, kinds))
+        (yield _instantiate(typeexpr.domain, mapping, kinds, memo))
+      , (yield _instantiate(typeexpr.range, mapping, kinds, memo))
       )
   if isinstance(typeexpr, fc.TCons):
     args = []
     for arg in typeexpr.args:
-      args.append((yield _instantiate(arg, mapping, kinds)))
+      args.append((yield _instantiate(arg, mapping, kinds, memo)))
     return fc.TCons(typeexpr.name, args)
   if isinstance(typeexpr, fc.ForallType):
     inner = dict(mapping)
     for index, kind in typeexpr.typevars:
       inner[index] = Var(kind)
-    return (yield _instantiate(typeexpr.typeexpr, inner, kinds))
+    return (yield _instantiate(typeexpr.typeexpr, inner, kinds, memo))
   if isinstance(typeexpr, (Var, Rigid)):
     return typeexpr
   raise TypeError('not a type expression: %r' % (typeexpr,))
@@ -329,23 +379,35 @@ def zonk(term, naming=None, arity=None):
   '''
   if naming is None:
     naming = Naming()
-  return trampoline(_zonk(term, naming, arity))
+  from .defaulting import _type_uses
+  return trampoline(_zonk(term, naming, arity, {'uses': _type_uses(term, prune)}))
 
-def _zonk(term, naming, arity):
-  t = whnf(term, arity)
+def _zonk(term, naming, arity, memo):
+  term = prune(term)
+  key = id(term)
+  if key not in memo:
+    t = whnf(term, arity, memo)
+    cached = memo.get(id(t))
+    result = cached[1] if cached is not None else (yield _zonk_steps(t, naming, arity, memo))
+    memo[key] = term, result
+    if t is not term:
+      memo[id(t)] = t, result
+  return memo[key][1]
+
+def _zonk_steps(t, naming, arity, memo):
   if isinstance(t, (Var, Rigid)):
     return fc.TVar(naming.index(t))
   if isinstance(t, fc.FuncType):
-    domain = yield _zonk(t.domain, naming, arity)
-    range_ = yield _zonk(t.range, naming, arity)
+    domain = yield _zonk(t.domain, naming, arity, memo)
+    range_ = yield _zonk(t.range, naming, arity, memo)
     return fc.FuncType(domain, range_)
   if isinstance(t, fc.TCons):
     args = []
     for arg in t.args:
-      args.append((yield _zonk(arg, naming, arity)))
+      args.append((yield _zonk(arg, naming, arity, memo)))
     return fc.TCons(t.name, args)
   if isinstance(t, fc.ForallType):
-    return fc.ForallType(t.typevars, (yield _zonk(t.typeexpr, naming, arity)))
+    return fc.ForallType(t.typevars, (yield _zonk(t.typeexpr, naming, arity, memo)))
   if isinstance(t, fc.TVar):
     return t
   raise TypeError('not a type term: %r' % (t,))

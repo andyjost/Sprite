@@ -13,7 +13,8 @@ Sprite translates Curry to FlatCurry with the Curry front end of PAKCS
 to the FlatCurry file as PAKCS applies it.  Sprite's own port of
 ``icurry`` 3.3.0 writes the ICurry. The Curry library under ``curry/lib`` is
 base 3.4.0 from PAKCS 3.10.0, with Sprite's own ``Control.SetFunctions``,
-``Control.Search.SetFunctions`` and ``Sprite.Stream``.
+``Control.Search.SetFunctions``, ``Sprite.Stream``, ``Data.Hash`` and
+``Data.FloatBits``.
 ``Control.Search.SetFunctions``, ``Control.Search.Unsafe`` and
 ``Control.Search.AllValues`` run on Sprite's set functions. Choices in
 the body are captured, choices in arguments stay outside and duplicates
@@ -46,6 +47,41 @@ and lexicographic fields (numeric values compare numerically).
 The library README describes the read/show syntax and ordering details.
 Registered primitives use the same qualified names in native code and module images,
 whether implemented in C++ or Python.
+
+Data.Hash
+---------
+
+``xxh3_128Words :: [Int] -> Int`` accepts elements in ``[-2^63, 2^64-1]``
+and writes each one's low 64 bits as eight bytes, least significant first.
+It concatenates these bytes in list order with no prefix or padding.
+Unseeded ``XXH3_128bits`` hashes the concatenation, including the empty byte
+string for an empty list.
+The result is the nonnegative integer ``high64 * 2^64 + low64``; its 16-byte
+big endian representation matches Python xxhash's ``digest()``.
+
+Two accepted integers congruent modulo ``2^64``, such as ``-1`` and
+``2^64-1``, give the same bytes. A caller mixing signed labels and unsigned
+words must keep them apart by position or tag. An out-of-range element raises
+``EvaluationError`` naming the primitive and its zero-based index.
+The primitive demands the list spine and every element through ordinary
+evaluation: choices give correlated alternatives, failure gives no result,
+and a free element or tail suspends. An infinite list does not yield a hash.
+
+``wordHashScheme :: String`` is ``"sprite-words-xxh3-128-draft1"``.
+The scheme is experimental: results are reproducible under one
+``wordHashScheme``, and its name changes when results change. There is no
+promise across releases yet.
+
+Data.FloatBits
+--------------
+
+``floatToBits :: Float -> Int`` copies the IEEE binary64 bits to a word in
+``[0, 2^64-1]``; negative zero gives ``2^63``. Its inverse,
+``bitsToFloat :: Int -> Float``, accepts exactly that range and otherwise
+raises ``EvaluationError`` naming the primitive. The bit-copy pair preserves
+infinities and NaN sign and payload, including signaling encodings.
+Arithmetic or foreign float conversions between the calls need not preserve
+NaN payloads.
 
 How code runs
 =============
