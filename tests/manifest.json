@@ -988,6 +988,14 @@
         "tests": 33
       }
     },
+    "unit_fixcopy.py": {
+      "cxx": {
+        "duration_s": 1.5,
+        "failures": 0,
+        "peak_rss_mb": 82,
+        "tests": 3
+      }
+    },
     "unit_flat2icurry.py": {
       "cxx": {
         "duration_s": 9.5,

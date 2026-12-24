@@ -57,6 +57,8 @@ namespace curryrt
     size_t normalization_visits = 0;
     // Forward-target loads by procN, including its compression pass.
     size_t normalization_forward_reads = 0;
+    // Forward-target loads while copying results in make_value.
+    size_t copy_forward_reads = 0;
     uint32_t hot_threshold = 0;
     bool llvm_hot = true;
     xid_type    xidfactory = 0;
