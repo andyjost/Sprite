@@ -18,18 +18,19 @@ IO = fc.prelude('IO')
 
 
 def _legacy_description(value, legacy):
-  stack = [value]
+  stack, seen = [value], set()
   while stack:
     value = stack.pop()
     if isinstance(value, legacy):
       return True
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, (list, tuple)) and id(value) not in seen:
+      seen.add(id(value))
       stack.extend(value)
   return False
 
 
 def _arguments(interp, args, kwds):
-  check_live(args)
+  check_live(args[0] if len(args) == 1 else args)
   if len(args) == 1:
     value = args[0]
     if isinstance(value, str) and not isinstance(value, Char):
@@ -209,7 +210,7 @@ def eval_nodes(interp, *args, **kwds):
 def _evaluate(interp, args, kwds, raw, search=None):
   session = interp._session
   args = _arguments(interp, args, kwds)
-  variables = [v for v in walk_forms(args) if isinstance(v, Var)]
+  variables = [v for v in walk_forms(args, construction=True) if isinstance(v, Var)]
   goal = goals.make_goal(interp, args, exprtype=kwds.pop('exprtype', None), anchors=kwds)
   text = goal.text or _lazy_text(args[0])
   convert = None if raw else _converter(interp, expressions.result_type(interp, goal.expr), variables)
@@ -225,7 +226,8 @@ def solve(interp, goal, *, search=None):
   args = _arguments(interp, (goal,), {})
   value = args[0]
   named_vars(value)  # Retain the duplicate-name check.
-  all_vars = tuple(dict.fromkeys(v for v in walk_forms(value) if isinstance(v, Var)))
+  all_vars = tuple(dict.fromkeys(v for v in walk_forms(value, construction=True)
+                                if isinstance(v, Var)))
   variables = tuple(v for v in all_vars if not getattr(v, '_anonymous', False))
   if variables:
     bindings = ()
@@ -278,7 +280,7 @@ def stream(interp, action):
   '''The output events of an IO goal, with its final value as the result.'''
   session = interp._session
   args = _arguments(interp, (action,), {})
-  variables = [v for v in walk_forms(args) if isinstance(v, Var)]
+  variables = [v for v in walk_forms(args, construction=True) if isinstance(v, Var)]
   goal = goals.make_goal(interp, args)
   typeexpr = expressions.result_type(interp, goal.expr)
   if isinstance(typeexpr, fc.TVar):

@@ -21,6 +21,7 @@ accepts and connections through Python sockets and duplex ``System.IO`` handles.
   Constructor values support pickle and copying, resolving Curry module and
   constructor names in the current session when loaded and preserving
   serialized container aliases in the rebuilt Curry graph.
+- Report the path to a cycle in a Python container with ``CurryTypeError`` (#511).
 
 0.9.0a4 (2026-12-20)
 ====================

@@ -994,6 +994,12 @@
         "tests": 33
       }
     },
+    "unit_fixbound.py": {
+      "cxx": {
+        "duration_s": null,
+        "peak_rss_mb": null
+      }
+    },
     "unit_flat2icurry.py": {
       "cxx": {
         "duration_s": 9.5,
