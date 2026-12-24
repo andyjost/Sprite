@@ -1650,3 +1650,26 @@ Python finalizers. If a future runtime frees the heap explicitly, it must
 retire its generation under the gate before freeing it. Pending actions
 never dereference an old heap address after retirement. No image or
 persistent-cache format is changed by this lifetime protocol.
+
+Carried front-end patches
+-------------------------
+
+``frontend/build.sh`` builds the pinned upstream 3.1.0 source with the two
+patches under ``frontend/patches/3.1.0``. The post3 recipe corrects decimal
+rounding (#475, upstream curry-frontend#154) and repeated list-predicate
+collection (#477); it retains infinity on overflow. The fork stays minimal,
+and each patch is to be offered upstream separately. Patch hashes accompany
+the wheel in ``build-info.json``. See ``frontend/README.md`` for the local
+regression command and CI controls. The published revision is still post2
+until the owner dispatches the release workflow.
+
+Source completion receipts now include ``cache.compiler_identity()``. It
+hashes the configured executable and, when installed, the front-end wheel's
+revision and native payload, once per process (or cache reset). Both the
+Python translator and external icurry cache routes include this identity.
+The first import after an upgrade rejects old user receipts, removes stale
+FlatCurry before recompilation, and writes a new receipt. Pinned library
+receipts keep their source-only check: CI checks the regenerated pins, with
+only the documented Prelude.pi correction against the unpatched front end.
+The route version need not change because the compiler identity handles both
+routes and source receipts; the translator sources already enter cache keys.

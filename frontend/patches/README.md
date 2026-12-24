@@ -51,3 +51,28 @@ supports mtl ^>=2.3 and base ^>=4.19; no bounds are relaxed. Audited outcomes:
 The namespace of checks and generators is now `Curry.Frontend`. The base
 and syntax modules above retain their paths. These are source audit
 results; both native source builds and parity still require CI dispatch.
+
+## Carried fixes for 3.1.0.post3
+
+The minimal fork carries these patches in 3.1.0/, applied in name order with
+zero fuzz. The checksum-pinned upstream archive is unchanged.
+
+- 0001-round-float-literals-once.patch fixes #475 (upstream
+  https://github.com/cau-placc/curry-frontend/issues/154). It accumulates and
+  scales in Rational before rounding to Double. Decimal range guards avoid
+  enormous powers for short literals with extreme exponents. Overflow keeps
+  infinity, matching the unpatched front end. The Show Double writer stays.
+- 0002-collect-list-predicates-once.patch fixes #477. It preserves inference
+  order, collects each element's predicates once, then substitutes and
+  deduplicates once. Substitution chains and final nub can still cost
+  quadratically; the patch removes the repeated cubic union path.
+
+Each change is to be offered upstream separately with built regression
+results. The float report exists above; an upstream report for the list fix
+is still pending. No submission or publication occurs in this task. Remove
+carried patches when their fixes are present in a newly pinned upstream.
+The let-pattern sharing candidate is deliberately excluded because it changes
+interfaces of otherwise correct programs. check-patches.py gates library
+byte identity for the list patch, the sole Prelude.pi correction for the
+float patch (curry-frontend#154), independent constraint order, rounding and
+list scaling in CI.

@@ -49,13 +49,22 @@ else
   ldd --version
 fi
 cd "$source_dir"
-# All five 2.0.0 fixes are already resolved upstream in 3.1.0; see patches/README.md.
+# The two versions carry separate minimal patches; see patches/README.md.
 patch_dir="$scripts_dir/patches/$version"
 if [ "$version" = 2.0.0 ]; then patch_dir="$scripts_dir/patches"; fi
+: > "$output_dir/applied-patches.txt"
 for patchfile in "$patch_dir"/*.patch; do
   [ -f "$patchfile" ] || continue
+  case "${FRONTEND_PATCH_SET:-all}" in
+    none) continue ;;
+    list) [[ $(basename "$patchfile") = 0002-* ]] || continue ;;
+    float) [[ $(basename "$patchfile") = 0001-* ]] || continue ;;
+    all) ;;
+    *) echo "invalid FRONTEND_PATCH_SET" >&2; exit 2 ;;
+  esac
   sha256 "$patchfile"
   patch --batch --forward --fuzz=0 -p1 < "$patchfile"
+  basename "$patchfile" >> "$output_dir/applied-patches.txt"
 done
 cat ./*.cabal
 [ ! -f stack.yaml ] || cat stack.yaml
@@ -135,3 +144,14 @@ fi
 cat "$output_dir/elf.txt"
 ghc-pkg list > "$output_dir/ghc-packages.txt"
 find . -name plan.json -exec cp '{}' "$output_dir/plan.json" \;
+
+# Bind the patch provenance to this binary before packaging changes linkage.
+python3 - "$patch_dir" "$output_dir" "curry-frontend$exe" <<'PYINFO'
+import hashlib, json, sys
+from pathlib import Path
+patches, output = map(Path, sys.argv[1:3])
+names = (output / 'applied-patches.txt').read_text().splitlines()
+info = dict(binary_sha256=hashlib.sha256((output / sys.argv[3]).read_bytes()).hexdigest(),
+    patches={name: hashlib.sha256((patches / name).read_bytes()).hexdigest() for name in names})
+(output / 'patches.json').write_text(json.dumps(info, indent=2) + '\n')
+PYINFO

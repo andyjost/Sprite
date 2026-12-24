@@ -2,7 +2,7 @@ name: Curry front end from source
 
 'on':
   push:
-    branches: [master]
+    branches: [master, wt/frontend-patches]
     paths:
       - frontend/**
       - conda/curry-frontend/**
@@ -151,6 +151,15 @@ jobs:
           done
           test "$(ghc --numeric-version)" = "$EXPECTED_GHC"
           test "$(cabal --numeric-version)" = 3.10.3.0
+      - name: Build unpatched and separate-patch regression controls
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          FRONTEND_PATCH_SET=none bash frontend/build.sh frontend-work/fetch/source frontend-work/baseline 3.1.0 2>&1 | tee frontend-work/logs/baseline.log
+          FRONTEND_PATCH_SET=list bash frontend/build.sh frontend-work/fetch/source frontend-work/list-only 3.1.0 2>&1 | tee frontend-work/logs/list-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0002-collect-list-predicates-once.patch)
+          FRONTEND_PATCH_SET=float bash frontend/build.sh frontend-work/fetch/source frontend-work/float-only 3.1.0 2>&1 | tee frontend-work/logs/float-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0001-round-float-literals-once.patch)
       - name: Build the selected version with dynamic system libraries in manylinux 2.28
         id: compile
         run: |
@@ -159,6 +168,19 @@ jobs:
             2>&1 | tee frontend-work/logs/build.log
       # Keep packaging evidence even if a later parity gate fails.
       # Release wheels require a successful run, including parity.
+      - name: Check carried patches against unpatched controls and library pins
+        id: patches
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          python frontend/check-work.py --source frontend-work/fetch/source --output frontend-work/WorkCounts.hs 2>&1 | tee frontend-work/logs/work-counts.log
+          exe=''
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          python frontend/check-patches.py --binary "frontend-work/build/curry-frontend$exe" \
+            --baseline-binary "frontend-work/baseline/curry-frontend$exe" \
+            --list-binary "frontend-work/list-only/curry-frontend$exe" \
+            --float-binary "frontend-work/float-only/curry-frontend$exe" \
+            --output frontend-work/patch-checks 2>&1 | tee frontend-work/logs/patch-checks.log
       - name: Bundle the executable and build a platform wheel
         id: wheel
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -208,7 +230,7 @@ jobs:
           make stage 2>&1 | tee frontend-work/logs/stage.log
       - name: Byte parity with the versioned PAKCS references
         id: parity
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && (env.FRONTEND_VERSION != '3.1.0' || steps.patches.outcome == 'success') }}
         run: |
           set -euxo pipefail
           install/bin/python frontend/parity.py \
@@ -260,6 +282,11 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
           path: |
+            frontend-work/WorkCounts.hs
+            frontend-work/baseline/patches.json
+            frontend-work/list-only/patches.json
+            frontend-work/float-only/patches.json
+            frontend-work/patch-checks/
             frontend-work/logs/
             frontend-work/outcome.txt
             frontend-work/fetch/
@@ -269,6 +296,11 @@ jobs:
             frontend-work/wheels/
             frontend-work/dist/
             frontend-work/parity/
+            frontend-work/WorkCounts.hs
+            frontend-work/baseline/patches.json
+            frontend-work/list-only/patches.json
+            frontend-work/float-only/patches.json
+            frontend-work/patch-checks/
             frontend-work/logs/cmake.log
             !frontend-work/fetch/source/.stack-work/**
             !frontend-work/fetch/source/dist-newstyle/**
@@ -421,12 +453,34 @@ jobs:
           done
           test "$(ghc --numeric-version)" = "$GHC_VERSION"
           test "$(cabal --numeric-version)" = "$CABAL_VERSION"
+      - name: Build unpatched and separate-patch regression controls
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          FRONTEND_PATCH_SET=none bash frontend/build.sh frontend-work/fetch/source frontend-work/baseline 3.1.0 2>&1 | tee frontend-work/logs/baseline.log
+          FRONTEND_PATCH_SET=list bash frontend/build.sh frontend-work/fetch/source frontend-work/list-only 3.1.0 2>&1 | tee frontend-work/logs/list-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0002-collect-list-predicates-once.patch)
+          FRONTEND_PATCH_SET=float bash frontend/build.sh frontend-work/fetch/source frontend-work/float-only 3.1.0 2>&1 | tee frontend-work/logs/float-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0001-round-float-literals-once.patch)
       - name: Build the selected version with the system libraries of macOS and the GMP of Homebrew
         id: compile
         run: |
           set -euxo pipefail
           bash frontend/build.sh frontend-work/fetch/source frontend-work/build "$FRONTEND_VERSION" \
             2>&1 | tee frontend-work/logs/build.log
+      - name: Check carried patches against unpatched controls and library pins
+        id: patches
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          python frontend/check-work.py --source frontend-work/fetch/source --output frontend-work/WorkCounts.hs 2>&1 | tee frontend-work/logs/work-counts.log
+          exe=''
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          python frontend/check-patches.py --binary "frontend-work/build/curry-frontend$exe" \
+            --baseline-binary "frontend-work/baseline/curry-frontend$exe" \
+            --list-binary "frontend-work/list-only/curry-frontend$exe" \
+            --float-binary "frontend-work/float-only/curry-frontend$exe" \
+            --output frontend-work/patch-checks 2>&1 | tee frontend-work/logs/patch-checks.log
       - name: Bundle the executable and build a platform wheel
         id: wheel
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -478,7 +532,7 @@ jobs:
           make stage 2>&1 | tee frontend-work/logs/stage.log
       - name: Byte parity with the versioned PAKCS references
         id: parity
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && (env.FRONTEND_VERSION != '3.1.0' || steps.patches.outcome == 'success') }}
         run: |
           set -euxo pipefail
           install/bin/python frontend/parity.py \
@@ -517,6 +571,11 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
           path: |
+            frontend-work/WorkCounts.hs
+            frontend-work/baseline/patches.json
+            frontend-work/list-only/patches.json
+            frontend-work/float-only/patches.json
+            frontend-work/patch-checks/
             frontend-work/logs/
             frontend-work/outcome.txt
             frontend-work/fetch/
@@ -617,12 +676,34 @@ jobs:
           done
           test "$(ghc --numeric-version)" = "$GHC_VERSION"
           test "$(cabal --numeric-version)" = "$CABAL_VERSION"
+      - name: Build unpatched and separate-patch regression controls
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          FRONTEND_PATCH_SET=none bash frontend/build.sh frontend-work/fetch/source frontend-work/baseline 3.1.0 2>&1 | tee frontend-work/logs/baseline.log
+          FRONTEND_PATCH_SET=list bash frontend/build.sh frontend-work/fetch/source frontend-work/list-only 3.1.0 2>&1 | tee frontend-work/logs/list-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0002-collect-list-predicates-once.patch)
+          FRONTEND_PATCH_SET=float bash frontend/build.sh frontend-work/fetch/source frontend-work/float-only 3.1.0 2>&1 | tee frontend-work/logs/float-only.log
+          (cd frontend-work/fetch/source && patch --batch --reverse --fuzz=0 -p1 < ../../../frontend/patches/3.1.0/0001-round-float-literals-once.patch)
       - name: Build the selected version with the GHC toolchain of Windows
         id: compile
         run: |
           set -euxo pipefail
           bash frontend/build.sh frontend-work/fetch/source frontend-work/build "$FRONTEND_VERSION" \
             2>&1 | tee frontend-work/logs/build.log
+      - name: Check carried patches against unpatched controls and library pins
+        id: patches
+        if: env.FRONTEND_VERSION == '3.1.0'
+        run: |
+          set -euxo pipefail
+          python frontend/check-work.py --source frontend-work/fetch/source --output frontend-work/WorkCounts.hs 2>&1 | tee frontend-work/logs/work-counts.log
+          exe=''
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          python frontend/check-patches.py --binary "frontend-work/build/curry-frontend$exe" \
+            --baseline-binary "frontend-work/baseline/curry-frontend$exe" \
+            --list-binary "frontend-work/list-only/curry-frontend$exe" \
+            --float-binary "frontend-work/float-only/curry-frontend$exe" \
+            --output frontend-work/patch-checks 2>&1 | tee frontend-work/logs/patch-checks.log
       - name: Bundle the executable and build a platform wheel
         id: wheel
         if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
@@ -676,7 +757,7 @@ jobs:
           dir build\stage
       - name: Byte parity with the versioned PAKCS references
         id: parity
-        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' && (env.FRONTEND_VERSION != '3.1.0' || steps.patches.outcome == 'success') }}
         env:
           SPRITE_HOME: ${{ github.workspace }}\build\stage
           PYTHONPATH: ${{ github.workspace }}\build\stage\python
@@ -718,6 +799,11 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
           path: |
+            frontend-work/WorkCounts.hs
+            frontend-work/baseline/patches.json
+            frontend-work/list-only/patches.json
+            frontend-work/float-only/patches.json
+            frontend-work/patch-checks/
             frontend-work/logs/
             frontend-work/outcome.txt
             frontend-work/fetch/

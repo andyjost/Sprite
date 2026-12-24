@@ -321,8 +321,8 @@ class TestWriter(cytest.TestCase):
       ]
     for value, expected in cases:
       self.assertEqual(terms.showterm(value), expected, value)
-    self.assertRaises(ValueError, terms.showterm, float('inf'))
-    self.assertRaises(ValueError, terms.showterm, float('nan'))
+    self.assertEqual(terms.showterm(float('inf')), 'Infinity')
+    self.assertEqual(terms.showterm(float('nan')), 'NaN')
 
   def test_terms(self):
     self.assertEqual(terms.showterm(ic.Public), 'Public')
@@ -1403,6 +1403,30 @@ class TestFlatCurryWriter(OverlayTestCase):
 
 class TestOracleHarness(cytest.TestCase):
   '''Tests the harness in tests/lib/flat2icurry_oracle.py.'''
+
+  def test_prelude_pi_pin_against_upstream(self):
+    # Q77 / cau-placc/curry-frontend#154: preserve the upstream archive.
+    # Compare identical inputs first; only then correct this one literal
+    # in Prelude's Float instance for comparison with the runtime pin.
+    if oracle.frontend_subdir() != 'pakcs-3.10.0':
+      self.skipTest('the corrected pin belongs to front end 3.1.0')
+    with tempfile.TemporaryDirectory() as directory:
+      overlay = oracle.Overlay.extract(directory)
+      pairs = [(fcy, icy) for fcy, icy in overlay.library_pairs()
+               if os.path.basename(fcy) == 'Prelude.fcy']
+      (fcy, icy), = pairs
+      result = oracle.check_file(fcy, overlay.library_dirs(), icyfile=icy)
+      self.assertEqual(result.status, oracle.EQUAL, result.detail)
+      prog = f2i.load_interface(fcy)
+      finder = oracle.make_finder(fcy, prog, overlay.library_dirs())
+      translated = f2i.showterm(f2i.translate_file(fcy, finder, icurry_compat=False, rewrite=True))
+      old = '(IFloat 3.1415926535897927)'
+      new = '(IFloat 3.141592653589793)'
+      self.assertEqual(translated.count(old), 1)
+      pin = os.path.join(ROOT, 'curry', 'lib', '.curry',
+                         'sprite-pakcs-3.10.0', 'Prelude.icy')
+      with open(pin) as stream:
+        self.assertEqual(translated.replace(old, new), stream.read())
 
   def test_overlay(self):
     subdir = config.intermediate_subdir()

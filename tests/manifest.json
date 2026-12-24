@@ -1000,6 +1000,14 @@
         "tests": 32
       }
     },
+    "unit_float_literals.py": {
+      "cxx": {
+        "duration_s": 34.5,
+        "failures": 0,
+        "peak_rss_mb": 319,
+        "tests": 5
+      }
+    },
     "unit_flow_f01.py": {
       "cxx": {
         "duration_s": 0.5,
@@ -1187,7 +1195,7 @@
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 36,
-        "tests": 10
+        "tests": 11
       }
     },
     "unit_frontend_warnings.py": {
@@ -1198,6 +1206,14 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 121,
         "tests": 5
+      }
+    },
+    "unit_frontpatch.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "peak_rss_mb": 110,
+        "tests": 6
       }
     },
     "unit_func_parts.py": {
