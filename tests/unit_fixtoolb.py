@@ -25,6 +25,141 @@ def chain(n, cycle=False):
 
 
 class TestAliases(cytest.TestCase):
+  def test_inliner_new_alias_edge_work(self):
+    for default in (False, True):
+      counts = []
+      for n in (64, 128):
+        module = chain(n)
+        ident = function('ident', types.IVar(1), arity=1)
+        ident.body.block.vardecls = [types.IVarDecl(1)]
+        ident.body.block.assigns = [types.IVarAssign(1, types.IVarAccess(0, [0]))]
+        module.functions['ident'] = ident
+        for i in range(n):
+          name = 'g%d' % i
+          module.functions[name] = function(name,
+              types.IFCall('M.ident', [types.IFCall('M.f0', [])]))
+        interp = SimpleNamespace(modules={'M': module}, flags={},
+                                 backend=SimpleNamespace(backend_name='cxx'))
+        # Count actual edge inspections, not lookups hidden by the name memo.
+        with patch.object(aliases, 'alias_target', wraps=aliases.alias_target) as edges:
+          if default:
+            optimize.optimize(interp, module)
+          else:
+            optimize.optimize(interp, module,
+                [('%s.opt.inline_calls', optimize.inline_calls)])
+        counts.append(edges.call_count)
+        for i in range(n):
+          self.assertEqual(module.functions['g%d' % i].body.block.stmt.expr.symbolname,
+                           'M.f%d' % (n if default else 2 * inlining.MAX_DEPTH - 1))
+      print('H1 new aliases, default=%s edge inspections:' % default, counts)
+      with self.subTest(default=default):
+        self.assertLessEqual(counts[0], 8 * 64)
+        self.assertLessEqual(counts[1], 2 * counts[0] + 8)
+
+  def test_specialization_keeps_unrelated_alias_memo(self):
+    counts = []
+    for n in (64, 128):
+      module = chain(n)
+      callee = function('_def#helper', types.ILit(types.IInt(1)))
+      shape = SimpleNamespace(body=callee.body)
+      for i in range(n):
+        name = 'g%d' % i
+        module.functions[name] = function(name, types.ICCall('M.Box', []))
+      interp = SimpleNamespace(modules={'M': module}, flags={},
+                               backend=SimpleNamespace(backend_name='cxx'))
+      def rewrite(inliner, f):
+        if f.name.startswith('g'):
+          self.assertEqual(inliner.resolve_alias('M.f0', 0), 'M.f%d' % n)
+          # Distinct keys exercise the production specialization callback.
+          callee.fullname = 'M._def#' + f.name
+          inliner.specialize(callee, shape, types.IFCall(callee.fullname, []), True)
+      with patch.object(inlining.Inliner, 'rewrite', rewrite), \
+           patch.object(aliases, 'alias_target', wraps=aliases.alias_target) as edges:
+        optimize.optimize(interp, module,
+            [('%s.opt.inline_calls', optimize.inline_calls)])
+      counts.append(edges.call_count)
+      self.assertEqual(len(module._dictionary_specializations), n)
+    print('H1 specialization edge inspections:', counts)
+    self.assertLessEqual(counts[0], 2 * 64)
+    self.assertLessEqual(counts[1], 2 * counts[0] + 2)
+
+  def test_alias_invalidation_dependencies_and_work(self):
+    class CountedDict(dict):
+      work = 0
+      def pop(self, *args):
+        self.work += 1
+        return super().pop(*args)
+      def get(self, *args):
+        self.work += 1
+        return super().get(*args)
+
+    counts = []
+    for n in (64, 128):
+      module = chain(n, cycle=True)
+      module.functions['prefix'] = function('prefix', types.IFCall('M.f0', []))
+      module.functions['stable'] = function('stable', types.ILit(types.IInt(9)))
+      resolver = aliases._AliasResolver({'M': module})
+      self.assertEqual(resolver('M.prefix', 0), 'M.prefix')
+      self.assertEqual(resolver('M.stable', 0), 'M.stable')
+      resolver.dependents = CountedDict(resolver.dependents)
+      # Break the cycle: every predecessor changes, the unrelated endpoint
+      # remains cached. The reverse-index walk must be linear, not recursive.
+      module.functions['f%d' % n].body.block.stmt.expr = types.ILit(types.IInt(7))
+      resolver.invalidate('M.f%d' % n)
+      counts.append(resolver.dependents.work)
+      self.assertEqual(resolver.resolved, {('M.stable', 0): 'M.stable'})
+      with patch.object(aliases, 'alias_target', wraps=aliases.alias_target) as edges:
+        for f in module.functions.values():
+          expected = 'M.stable' if f.name == 'stable' else 'M.f%d' % n
+          self.assertEqual(resolver(f.fullname, 0), expected)
+      self.assertEqual(edges.call_count, n + 2)
+      # Repeated retargeting removes old reverse edges instead of accumulating
+      # a history of invalidated generations.
+      for i in range(n):
+        root = module.functions['f%d' % n]
+        root.body.block.stmt.expr = types.IFCall('M.absent%d' % i, [])
+        resolver.invalidate(root.fullname)
+        self.assertEqual(resolver('M.prefix', 0), root.fullname)
+        self.assertEqual(len(resolver.dependencies), n + 3)
+        self.assertEqual(len(resolver.dependents), n + 4)
+    print('H1 dependent invalidation index operations:', counts)
+    self.assertLessEqual(counts[0], 8 * 64)
+    self.assertLessEqual(counts[1], 2 * counts[0] + 2)
+
+    # Stopped edges must be remembered even without a resolved target entry.
+    for missing in (False, True):
+      module = chain(2)
+      module.functions['f2'].body.block.stmt.expr = types.IFCall('M.stop', [])
+      if not missing:
+        module.functions['stop'] = function('stop', types.IVar(1), arity=1)
+      resolver = aliases._AliasResolver({'M': module})
+      self.assertEqual(resolver('M.f0', 0), 'M.f2')
+      module.functions['stop'] = function('stop', types.ILit(types.IInt(8)))
+      resolver.invalidate('M.stop')
+      self.assertEqual(resolver('M.f0', 0), 'M.stop')
+      # Changing an interior edge removes only its upstream answers.
+      module.functions['f1'].body.block.stmt.expr = types.ILit(types.IInt(3))
+      resolver.invalidate('M.f1')
+      self.assertEqual(resolver('M.f0', 0), 'M.f1')
+      self.assertEqual(resolver('M.f2', 0), 'M.stop')
+
+  def test_specialization_invalidates_prior_missing_target(self):
+    module = chain(1)
+    module.functions['f1'].body.block.stmt.expr = types.IFCall('M._dictspec0', [])
+    module.functions['caller'] = function('caller', types.ICCall('M.Box', []))
+    callee = function('_def#helper', types.ILit(types.IInt(7)))
+    interp = SimpleNamespace(modules={'M': module}, flags={},
+                             backend=SimpleNamespace(backend_name='cxx'))
+    def rewrite(inliner, f):
+      if f.name == 'caller':
+        self.assertEqual(inliner.resolve_alias('M.f0', 0), 'M.f1')
+        call = inliner.specialize(callee, SimpleNamespace(body=callee.body),
+                                 types.IFCall(callee.fullname, []), True)
+        self.assertEqual(inliner.resolve_alias('M.f0', 0), call.symbolname)
+    with patch.object(inlining.Inliner, 'rewrite', rewrite):
+      optimize.optimize(interp, module,
+          [('%s.opt.inline_calls', optimize.inline_calls)])
+
   def test_inliner_invalidates_changed_alias_graph(self):
     # The first caller caches an endpoint. A later rewrite turns that
     # endpoint into an alias. The next caller must see the new endpoint.

@@ -399,8 +399,7 @@ def _inline_calls(interp, ifun, imodule, modules, budget, resolve, imports):
       cache[key] = name
       imodule.functions[stem] = clone
       # An earlier lookup may have stopped at this previously absent name.
-      resolve.functions.clear()
-      resolve.resolved.clear()
+      resolve.invalidate(name)
       _join_imports(imodule, referenced_symbols(body), modules, imports)
     return types.IFCall(name, call.exprs)
   inliner = analysis.Inliner(modules, budget, specialize=specialize)
@@ -409,9 +408,9 @@ def _inline_calls(interp, ifun, imodule, modules, budget, resolve, imports):
   if analysis.alias_target_of_body(ifun) is None:
     inliner.rewrite(ifun)
     if analysis.alias_target(ifun) != old_target:
-      # Only a changed alias edge invalidates endpoints. Constant/body
-      # rewrites that keep the alias graph stable reuse the whole pass memo.
-      resolve.resolved.clear()
+      # Keep endpoints of unrelated chains, including when this function
+      # was never queried before it became an alias.
+      resolve.invalidate(ifun.fullname)
     if inliner.symbols:
       _join_imports(imodule, inliner.symbols, modules, imports)
   else:

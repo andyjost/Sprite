@@ -130,10 +130,10 @@ def resolve_alias(symbolname, modules, nargs):
 
 
 class _AliasResolver:
-  '''Resolution memo for one pass over an unchanged module registry.
+  '''Resolution memo for one pass over a module registry.
 
   Alias replacement may shorten a chain during the pass, but cannot change
-  its endpoint. Do not retain this memo across other rewrites or imports.
+  its endpoint. Other rewrites or additions must invalidate the changed name.
   None records a chain reaching a cycle: every caller keeps its own name.
   '''
 
@@ -141,6 +141,31 @@ class _AliasResolver:
     self.modules = modules
     self.functions = {}
     self.resolved = {}
+    self.dependencies = {}
+    self.dependents = {}
+
+  def invalidate(self, name):
+    '''Forget only resolutions that inspected the changed function.
+
+    Reverse edges include stopped lookups (missing or wrong-arity targets).
+    Popping each reverse entry is the visitation memo, including on cycles.
+    Each affected resolution has at most two dependencies: itself and its
+    direct target. Unqueried names therefore take constant expected work.
+    '''
+    self.functions.pop(name, None)
+    pending = [name]
+    while pending:
+      name = pending.pop()
+      for key in self.dependents.pop(name, ()):
+        self.resolved.pop(key, None)
+        target = self.dependencies.pop(key)
+        for dependency in (key[0], target):
+          users = self.dependents.get(dependency)
+          if users is not None:
+            users.discard(key)
+            if not users:
+              del self.dependents[dependency]
+        pending.append(key[0])
 
   def lookup(self, name):
     if name not in self.functions:
@@ -160,6 +185,11 @@ class _AliasResolver:
       seen.add(name)
       path.append(name)
       target = alias_target(ifun)
+      key = (name, nargs)
+      self.dependencies[key] = target
+      self.dependents.setdefault(name, set()).add(key)
+      if target is not None:
+        self.dependents.setdefault(target, set()).add(key)
       if target is None:
         target = name
         break
