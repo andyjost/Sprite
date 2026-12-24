@@ -55,14 +55,15 @@ class _Memo(dict):
   def __init__(self):
     super().__init__()
     self.type_keys = _TypeKeys()
+    self.arguments = {}
 
 
 def _immutable(value, completed):
-  from ..objects.terms import Data
   # Exact builtins cannot carry attributes. Char is a str subclass with
   # user-writable state, so neither it nor a container holding it is safe.
   if type(value) in (bool, int, float, str):
     return True
+  from ..objects.terms import Data
   if isinstance(value, tuple):
     children = value
   elif isinstance(value, Data):
@@ -178,19 +179,23 @@ class ToPython(object):
       state = (_Memo(), {}, {})
       _conversion.set(state)
     memo, immutable, pins = state
+    from ..common import T_FWD
+    from ..objects.terms import Data, _write_term
     def frame(node, ty):
       node = getattr(node, 'target', node)
-      if self.variable is not None:
-        from ..typecheck.builder import _follow
-        node = _follow(node)
       key = None
       if isinstance(node, backends.Node):
+        if self.variable is not None and node.info.tag == T_FWD:
+          from ..typecheck.builder import _follow
+          node = _follow(node)
         # A rooted parent keeps descendants alive, but MPS can still move
         # them. Retain each keyed node's own RootHolder until conversion
         # ends, including scalar/tuple sources no returned Data holds.
         identity = node.id()
         pins[identity] = node
-        key = identity, memo.type_keys(ty)
+        # A scalar's conversion does not depend on its enclosing type.
+        # Keep its identity, without interning an unused field type.
+        key = identity, None if node.info.is_primitive else memo.type_keys(ty)
       return key, self._steps(node, convert_strings, ty)
     first = frame(value, typeexpr)
     if first[0] in memo:
@@ -205,7 +210,6 @@ class ToPython(object):
         result, ready = done.value, True
         key, _ = stack.pop()
         safe = _immutable(result, immutable)
-        from ..objects.terms import Data, _write_term
         if isinstance(result, Data):
           _write_term(result, '_value_immutable', safe)
         if safe:
@@ -224,6 +228,11 @@ class ToPython(object):
   def _steps(self, value, convert_strings=True, typeexpr=None):
     from ..objects.terms import _write_term
     value = getattr(value, 'target', value)
+    # Native conversion stops at a user constructor. Its scalar fields need
+    # neither the general expression inspections nor variable handling.
+    if isinstance(value, backends.Node) and value.info.is_primitive:
+      from ..objects.terms import Char
+      return Char(value.successor(0)) if value.info.is_char else value.successor(0)
     if self.variable is not None:
       from ..typecheck.builder import _follow
       value = _follow(value)
@@ -323,7 +332,17 @@ class ToPython(object):
       stored = list(stored)[skip:]
       if head.tag == T_FUNC:
         stored = [x for x in stored if isinstance(x, backends.Node) and not _is_dictionary(x)]
-      types = _argument_types(scheme, typeexpr, len(stored), value.info.is_partial)
+      memo = _conversion.get()[0]
+      key = id(scheme), memo.type_keys(typeexpr), len(stored), value.info.is_partial
+      cached = memo.arguments.get(key)
+      if cached is None:
+        types = _argument_types(
+            scheme, typeexpr, len(stored), value.info.is_partial)
+        # Retain the scheme as well as the instantiated types: an id in
+        # this per-conversion cache must not be reused by another scheme.
+        memo.arguments[key] = scheme, types
+      else:
+        _, types = cached
       args = []
       for x, t in zip(stored, types):
         args.append((yield x, t))
