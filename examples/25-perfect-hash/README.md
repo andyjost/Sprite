@@ -22,7 +22,4 @@ original 15 + 225 + 3375 programs of lengths one through three is perfect.
 The shift constants are now 2 and 4: nine operations per position, with
 9 programs at length one and 81 at length two.  At 512 slots length one
 has no solution; length two finds [Mul 31, Shr 2].  The Python enumeration
-finds the same program, its fifth candidate at length two.  The median of
-three C++ runs took 0.24 seconds including startup; Python's brute
-force took 0.000096 seconds; Curry's two searches took 0.036179 seconds.
-Times vary.
+finds the same program, its fifth candidate at length two.
