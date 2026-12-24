@@ -158,10 +158,15 @@ class _View:
 def _view_path(path, root):
   # Strip the private root so keys survive relocation. Normalize the '..'
   # components of an output directory against the view's padding.
-  try:
-    path = path.relative_to(root)
-  except ValueError:
-    pass # A path on another drive keeps its absolute spelling.
+  # Check just the one possible ancestor: relative_to can copy every prefix.
+  parts = path.parts
+  depth = len(parts) - len(root.parts)
+  if depth == 0 and path == root:
+    return os.curdir
+  if 0 < depth <= len(path.parents) and path.parents[depth - 1] == root:
+    # Join once, keeping even a drive-like first component relative.
+    path = type(path)('./' + '/'.join(parts[-depth:]))
+  # A path on another drive keeps its absolute spelling.
   return os.path.normpath(path)
 
 

@@ -118,6 +118,33 @@ class TestFixToola(cytest.TestCase):
     self.assertEqual(_interfaceview._path_key(path, PureWindowsPath('C:/view')),
                      (str(path), str(path).casefold()))
 
+  def test_a_deep_view_path_work(self):
+    root = Path('/view')
+    parents = type(root.parents)
+    get_parent = parents.__getitem__
+    normpath = os.path.normpath
+    for depth in (128, 256):
+      with self.subTest(depth=depth):
+        path = root.joinpath(*(['a'] * (depth - 1)), 'M.fint')
+        expected = ('a' + os.sep) * (depth - 1) + 'M.fint'
+        work = 0
+        def parent(paths, index):
+          nonlocal work
+          ancestor = get_parent(paths, index)
+          # Each ancestor copies its entire prefix, not just one component.
+          work += len(ancestor.parts) - bool(ancestor.anchor)
+          return ancestor
+        def normalize(value):
+          nonlocal work
+          work += len(os.fspath(value))
+          return normpath(value)
+        with mock.patch.object(parents, '__getitem__', parent), \
+             mock.patch.object(os.path, 'normpath', normalize):
+          key = _interfaceview._path_key(path, root)
+        self.assertEqual(key, (expected, expected.casefold()))
+        self.assertLessEqual(len(expected), work)
+        self.assertLessEqual(work, 2 * len(expected))
+
   @unittest.expectedFailure # F1: no registry delta or source-validation decision.
   def test_b_interface_metadata_growth(self):
     counts = []
