@@ -25,7 +25,14 @@ SDIST_FILES = ['pyproject.toml', 'VERSION', 'README.pypi.md', 'LICENSE',
                  for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source')],
                'extern/pybind11/include/pybind11/pybind11.h',
                'extern/pybind11/tools/pybind11Common.cmake',
-               'extern/pybind11/CMakeLists.txt', 'extern/pybind11/LICENSE']
+               'extern/pybind11/CMakeLists.txt', 'extern/pybind11/LICENSE',
+               'extern/xxhash/xxhash.h', 'extern/xxhash/LICENSE',
+               *['curry/lib/Data/' + module + '.curry'
+                 for module in ('Hash', 'FloatBits')],
+               *['curry/lib/Data/.curry/sprite-pakcs-3.10.0/' + module + suffix
+                 for module in ('Hash', 'FloatBits')
+                 for suffix in ('.icy', '.fint', '.icurry', '.icy.imports',
+                                '.icy.source', '.fcy', '.acy')]]
 
 
 def check(directory, version, tag=''):
@@ -59,6 +66,15 @@ def check(directory, version, tag=''):
       assert metadata['License-Expression'] == 'BSD-3-Clause'
       # The bitcode of the JIT helpers: the LLVM backend needs it.
       names = set(archive.namelist())
+      license_name = 'extern/xxhash/LICENSE'
+      assert license_name in metadata.get_all('License-File', []), wheel.name
+      assert f'curry-{version}.dist-info/licenses/{license_name}' in names, wheel.name
+      assert 'curry/_sprite/licenses/xxhash-LICENSE' in names, wheel.name
+      for module in ('Hash', 'FloatBits'):
+        assert f'curry/_sprite/curry/lib/Data/{module}.curry' in names, wheel.name
+        for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.img'):
+          assert ('curry/_sprite/curry/lib/Data/.curry/sprite-pakcs-3.10.0/'
+                  + module + suffix) in names, wheel.name
       assert 'curry/_sprite/lib/curryrt-helpers.bc' in names, \
           f'{wheel.name} has no bitcode of the JIT helpers'
       assert archive.read('curry/_sprite/sysconfig/jit_bitcode').strip() == b'lib/curryrt-helpers.bc', \

@@ -182,6 +182,7 @@ reproducers pass.
   them. IORef fields stay lazy
   and writes go through `Variable::set_successor`. See "Primitives"
   in the developer notes for the interface and exception rules.
+  `Data.Hash.xxh3_128Words` and `Data.FloatBits` provide native word hashing and binary64 bit copies.
 - The construction of a term from Python is typed
   (`src/python/typecheck/builder.py`): `curry.term(value, type=...)`
   converts a Python value by its type or the stated one; a call of a
@@ -196,7 +197,9 @@ reproducers pass.
   C++ runtime uses the C++17 standard library and privately links the
   public domain libtommath 1.3.0, the submodule at extern/libtommath,
   shipped beside extern/mps and extern/pybind11 (no system libtommath is
-  needed); Boost is not needed. The runtime, the bindings, the generated
+  needed); Boost is not needed.
+  The private xxHash v0.8.3 header and license are copied under `extern/xxhash`; builds need no xxHash download.
+  The runtime, the bindings, the generated
   code and the C++ tests compile with `-fno-strict-aliasing`: the node
   graph is read through the pointer union `NodeU`, which the aliasing
   rules of C++ do not describe (issue #170, found on riscv64).

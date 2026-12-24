@@ -5,7 +5,8 @@ This directory holds the Curry library that ships with Sprite.
 
 `lib/` contains the sources.  They are a copy of the library of PAKCS 3.10.0,
 which is version 3.4.0 of the Curry package `base`, plus Sprite's own modules
-`Control.SetFunctions`, `Control.Search.SetFunctions`, and `Sprite.Stream`.  `lib/LICENSE` is the license
+`Control.SetFunctions`, `Control.Search.SetFunctions`, `Sprite.Stream`,
+`Data.Hash`, and `Data.FloatBits`.  `lib/LICENSE` is the license
 of the origin.
 `lib/NOTICE` names the origin, the version, and the changes.  The Prelude
 carries a three-line prefix that defines `__KICS2__`; NOTICE explains why.

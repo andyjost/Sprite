@@ -11,7 +11,7 @@ readme = "README.pypi.md"
 requires-python = ">=3.11.4"
 dependencies = ["curry-frontend>=3.1.0"]
 license = "BSD-3-Clause"
-license-files = ["LICENSE", "curry/lib/LICENSE", "curry/lib/NOTICE", "extern/pybind11/LICENSE"]
+license-files = ["LICENSE", "curry/lib/LICENSE", "curry/lib/NOTICE", "extern/pybind11/LICENSE", "extern/xxhash/LICENSE"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Programming Language :: Python :: 3",
@@ -60,6 +60,9 @@ sdist.include = [
   "extern/libtommath/bn_*.c",
   "extern/libtommath/*.h",
   "extern/libtommath/LICENSE",
+  "extern/xxhash/xxhash.h",
+  "extern/xxhash/LICENSE",
+  "extern/xxhash/README",
   "curry/lib/**/.curry/sprite-pakcs-3.10.0/*.icy",
   "curry/lib/**/.curry/sprite-pakcs-3.10.0/*.fint",
   "curry/lib/**/.curry/sprite-pakcs-3.10.0/*.icurry",

@@ -5,6 +5,16 @@ Release Notes
 Unreleased
 ==========
 
+Sprite's own ``Data.Hash`` provides native ``xxh3_128Words :: [Int] -> Int``
+with scheme ``sprite-words-xxh3-128-draft1``. Each checked 64-bit word is
+encoded least significant byte first; the unseeded XXH3 result is a
+nonnegative 128-bit integer. Signed and unsigned representatives such as
+``-1`` and ``2^64-1`` have the same bytes, so callers must distinguish their
+roles by position or tag. The scheme is experimental, with no promise across
+releases yet. ``Data.FloatBits`` adds binary64 bit-copy conversions
+``floatToBits`` and ``bitsToFloat``, preserving signed zero and NaN payloads.
+The runtime privately includes the vendored xxHash v0.8.3 header.
+
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.
 

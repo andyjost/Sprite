@@ -1,0 +1,7 @@
+interface Data.Hash where {
+import Prelude;
+wordHashScheme 0 :: [Prelude.Char];
+xxh3_128Words 1 :: [Prelude.Int] -> Prelude.Int;
+hiding data Prelude.Char;
+hiding data Prelude.Int
+}

@@ -91,6 +91,21 @@ class TestDistribution(cytest.TestCase):
         ['scikit-build-core>=1.1', 'cmake>=3.24', 'ninja'])
     for name in project['license-files']:
       self.assertTrue((ROOT / name).is_file(), name)
+    self.assertIn('extern/xxhash/LICENSE', project['license-files'])
+
+  def test_xxhash_receipt(self):
+    import hashlib
+    expected = {
+        'xxhash.h': '17973c0dc49d9854ca26caa191f0e12f7a424b68858d9a78de3860d959d85e4b',
+        'LICENSE': '6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a',
+    }
+    receipt = (ROOT / 'extern/xxhash/README').read_text()
+    self.assertEqual(len(receipt.splitlines()), 5)
+    self.assertIn('v0.8.3', receipt)
+    for name, digest in expected.items():
+      self.assertEqual(hashlib.sha256((ROOT / 'extern/xxhash' / name).read_bytes()).hexdigest(),
+                       digest)
+      self.assertIn(digest, receipt)
 
   def test_sdist_from_backend(self):
     '''The actual backend archives the vendored headers and pinned Curry products.'''
@@ -216,6 +231,7 @@ else:
     metadata = ('Metadata-Version: 2.4\nName: curry\nVersion: 0.9.0a4\n'
                 'Author: Andy Jost\n'
                 'License-Expression: BSD-3-Clause\n'
+                'License-File: extern/xxhash/LICENSE\n'
                 'Classifier: Development Status :: 3 - Alpha\n'
                 'Provides-Extra: jit\n'
                 + ''.join('Requires-Dist: %s\n' % req for req in requirements) + '\n')
@@ -226,6 +242,13 @@ else:
           archive.writestr('curry-0.9.0a4.dist-info/METADATA', metadata)
           archive.writestr('curry/_sprite/lib/curryrt-helpers.bc', b'BC')
           archive.writestr('curry/_sprite/sysconfig/jit_bitcode', 'lib/curryrt-helpers.bc\n')
+          archive.writestr('curry-0.9.0a4.dist-info/licenses/extern/xxhash/LICENSE', '')
+          archive.writestr('curry/_sprite/licenses/xxhash-LICENSE', '')
+          for module in ('Hash', 'FloatBits'):
+            archive.writestr(f'curry/_sprite/curry/lib/Data/{module}.curry', '')
+            for ext in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.img'):
+              archive.writestr('curry/_sprite/curry/lib/Data/.curry/sprite-pakcs-3.10.0/'
+                               + module + ext, '')
         path.with_suffix(suffix).write_text('Report fixture\n')
     with tarfile.open(Path(directory) / 'curry-0.9.0a4.tar.gz', 'w:gz') as archive:
       for name in gate.SDIST_FILES:
