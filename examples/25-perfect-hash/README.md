@@ -5,6 +5,8 @@ alternatives per position; `program n` is every program of length n, by
 nondeterminism; `perfect keys size n` keeps the programs that send the keys
 into distinct slots of a table.  go.py asks for lengths 1, 2, 3 and stops
 at the first solution: a search for a program in a dozen lines of Curry.
+The program is evaluated to a value before the test, so its choices are
+made once, not once for each key.
 The same search in Python, written out with itertools, runs beside it for
 the time (reported on standard error so expected.out is repeatable).
 
@@ -20,7 +22,7 @@ original 15 + 225 + 3375 programs of lengths one through three is perfect.
 The shift constants are now 2 and 4: nine operations per position, with
 9 programs at length one and 81 at length two.  At 512 slots length one
 has no solution; length two finds [Mul 31, Shr 2].  The Python enumeration
-finds the same program, its fifth candidate at length two.  A first C++
-run took 1.54 seconds including compilation and startup; Python's brute
-force took 0.000221 seconds; Curry's two searches took 0.71 seconds.
+finds the same program, its fifth candidate at length two.  The median of
+three C++ runs took 0.24 seconds including startup; Python's brute
+force took 0.000096 seconds; Curry's two searches took 0.036179 seconds.
 Times vary.
