@@ -1,0 +1,444 @@
+'''Ordinary conversion preserves identity across the Python boundary.'''
+import cytest # from ./lib; must be first
+import pickle
+import subprocess
+import sys
+import time
+import unittest
+from contextlib import ExitStack
+from unittest.mock import patch
+import curry
+from curry.interpreter.conversions import ToPython
+from curry.typecheck.builder import _follow
+
+
+SOURCE = '''
+data Box a = Box a
+data Tree a = Leaf a | Fork (Tree a) (Tree a)
+data Chain = End | Link Int Chain
+dup x = (x,x)
+tower :: Int -> a -> Tree a
+tower n x = if n == 0 then Leaf x else let t = tower (n-1) x in Fork t t
+'''
+
+
+class TestBoundarySharing(cytest.TestCase):
+  def setUp(self):
+    curry.reset(interpret='all', jit='off')
+    self.module = curry.compile(SOURCE, name='BoundarySharing')
+
+  def test_00_fixture_measurements(self):
+    # 1024 integers + 512 pairs + 2559 cons cells + nil = 4096 records.
+    pairs = [(i + 10000, i + 20000) for i in range(512)]
+    fixture = (pairs * 5)[:-1]
+    start = time.perf_counter()
+    term = curry.term(fixture)
+    inbound = time.perf_counter() - start
+    start = time.perf_counter()
+    value = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+    outbound = time.perf_counter() - start
+    start = time.perf_counter()
+    search_value = ToPython(interp=cytest.raw.interp(), reuse=True)(
+        term._node, typeexpr=term._typeexpr)
+    search_outbound = time.perf_counter() - start
+    start = time.perf_counter()
+    payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+    dump = time.perf_counter() - start
+    start = time.perf_counter()
+    restored = pickle.loads(payload)
+    load = time.perf_counter() - start
+    print('fixture records=4096 in_ms=%.3f out_ms=%.3f pickle_bytes=%d dump_ms=%.3f load_ms=%.3f'
+          % (1000 * inbound, 1000 * outbound, len(payload), 1000 * dump, 1000 * load), flush=True)
+    print('fixture records=4096 search_out_ms=%.3f' % (1000 * search_outbound), flush=True)
+    self.assertEqual(search_value, value)
+    self.assertIs(search_value[0], search_value[512])
+    self.assertIs(value[0], value[512])
+    self.assertIs(restored[0], restored[512])
+
+  def test_01_doubling_tuple_depth_40(self):
+    # Isolate the old exponential path, so a regression ends with a timeout
+    # instead of exhausting the whole suite's memory or wall-clock budget.
+    script = '''
+import time
+import cytest
+import curry
+from curry.interpreter.conversions import ToPython
+curry.reset(interpret='all', jit='off')
+node = cytest.raw.expr(7)
+for _ in range(40): node = cytest.raw.expr((node, node))
+t0 = time.perf_counter()
+result = ToPython(interp=curry._interpreter_)(node)
+print('doubling depth=40 raw_out_ms=%.3f' % (1000*(time.perf_counter()-t0)), flush=True)
+for _ in range(40):
+  assert result[0] is result[1]
+  result = result[0]
+value = 7
+for _ in range(40): value = (value, value)
+t0 = time.perf_counter()
+term = curry.term(value)
+t1 = time.perf_counter()
+result = ToPython(interp=curry._interpreter_)(term._node, typeexpr=term._typeexpr)
+t2 = time.perf_counter()
+search_result = ToPython(interp=curry._interpreter_, reuse=True)(term._node, typeexpr=term._typeexpr)
+t3 = time.perf_counter()
+for _ in range(40):
+  assert result[0] is result[1]
+  result = result[0]
+  assert search_result[0] is search_result[1]
+  search_result = search_result[0]
+assert result == 7
+assert search_result == 7
+print('doubling depth=40 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
+      % (1000*(t1-t0), 1000*(t2-t1), 1000*(t3-t2)), flush=True)
+'''
+    try:
+      result = subprocess.run([sys.executable, '-c', script], capture_output=True,
+                              text=True, timeout=30)
+    except subprocess.TimeoutExpired as error:
+      if error.stdout:
+        print(error.stdout.decode() if isinstance(error.stdout, bytes) else error.stdout,
+              end='', flush=True)
+      print('doubling depth=40 inbound exceeded 30 seconds', flush=True)
+      raise
+    print(result.stdout, end='', flush=True)
+    self.assertEqual(result.returncode, 0, result.stderr)
+
+  def test_kinds_nested_in_each_container(self):
+    M = self.module
+    for payload in ([91827], (91827, 91828), M.Box([91827]),
+                    'a string with several characters', curry.Char('x')):
+      for wrap in (lambda x: [x, x], lambda x: (x, x),
+                   lambda x: M.Box((x, x))):
+        with self.subTest(payload=type(payload), wrap=wrap):
+          value = curry.eval(curry.term(wrap(payload))).one()
+          if isinstance(value, M.Box):
+            value = value.args[0]
+          self.assertIs(value[0], value[1])
+    value = [91827]
+    result = curry.eval(curry.term([M.Box((value, value))] * 2)).one()
+    self.assertIs(result[0], result[1])
+    self.assertIs(result[0].args[0][0], result[0].args[0][1])
+
+  def test_symbol_arguments_share_one_construction(self):
+    p = curry.import_('Prelude')
+    for payload in ([91827], (91827, 91828), 'a repeated string',
+                    curry.Char('x'), self.module.Box(91827), curry.term(91827)):
+      term = p['(,)'](payload, payload)
+      left, right = _follow(term._node).successors
+      self.assertEqual(_follow(left).id(), _follow(right).id())
+      result = curry.eval(term).one()
+      self.assertIs(result[0], result[1])
+
+  def test_scalar_identity_across_containers(self):
+    for payload in (int('91827'), float('12.75'), curry.Char('x')):
+      for size in (20, 40):
+        # Distinct lists must still share their common scalar child.
+        term = curry.term([[payload] for _ in range(size)])
+        heads, node = [], _follow(term._node)
+        for _ in range(size):
+          inner, node = node.successors
+          heads.append(_follow(_follow(inner).successor(0)).id())
+          node = _follow(node)
+        self.assertEqual(len(set(heads)), 1)
+        print('scalar kind=%s containers=%d distinct_heads=%d'
+              % (type(payload).__name__, size, len(set(heads))))
+
+  def test_constructor_arguments_share_one_construction(self):
+    p = curry.import_('Prelude')
+    value = [91827]
+    result = p.Just((value, value))
+    self.assertIs(result.args[0][0], result.args[0][1])
+    self.assertIsNot(result.args[0][0], value)
+    value.append(91828)
+    self.assertEqual(curry.eval(result).one().args[0], ([91827], [91827]))
+
+  def test_shared_nil_at_distinct_element_types(self):
+    from curry.typecheck import builder
+    for size in (20, 40):
+      nil = []
+      value = ([[91827]] + [nil] * size, [['a']] + [nil] * size)
+      with patch.object(builder.TypedBuilder, 'spec_of',
+                        autospec=True, side_effect=builder.TypedBuilder.spec_of) as specs:
+        term = curry.term(value)
+      result = ToPython(interp=cytest.raw.interp())(
+          term._node, typeexpr=term._typeexpr)
+      self.assertEqual(result, value)
+      for group in result:
+        self.assertTrue(all(item is group[1] for item in group[1:]))
+      self.assertLessEqual(specs.call_count, 4 * size + 10)
+      print('polymorphic nil references=%d specs=%d' % (2 * size, specs.call_count))
+
+  def test_input_snapshot_and_output_mutation(self):
+    source = [91827]
+    term = curry.term((source, source))
+    source.append(91828)
+    left, right = curry.eval(term).one()
+    self.assertEqual(left, [91827])
+    self.assertIs(left, right)
+    left.append(91829)
+    self.assertEqual(right, [91827, 91829])
+
+  def test_cyclic_input_is_a_clear_error(self):
+    value = []
+    value.append(value)
+    for build in (curry.term, self.module.Box, self.module.dup):
+      with self.assertRaisesRegex(curry.ConversionError, 'cyclic Python container'):
+        build(value)
+
+  def test_doubling_constructor_counts(self):
+    from curry.typecheck.exprtype import parse_type
+    interp = cytest.raw.interp()
+    original = ToPython._steps
+    for payload in (91827, [91827, 91828]):
+      for depth in (20, 40):
+        node = cytest.raw.expr(self.module.Leaf, payload)
+        for _ in range(depth):
+          node = cytest.raw.expr(self.module.Fork, node, node)
+        ty, _ = parse_type(interp, 'BoundarySharing.Tree %s'
+                          % ('[Int]' if isinstance(payload, list) else 'Int'))
+        counts = [0]
+        def counted(*args):
+          counts[0] += 1
+          return original(*args)
+        with patch.object(ToPython, '_steps', counted):
+          result = ToPython(interp=interp)(node, typeexpr=ty)
+        for _ in range(depth):
+          left, right = result.args
+          self.assertIs(left, right)
+          result = left
+        self.assertEqual(result.args[0], payload)
+        self.assertLessEqual(counts[0], 2 * (depth + 5))
+        print('constructor depth=%d list_payload=%s visits=%d'
+              % (depth, isinstance(payload, list), counts[0]))
+
+  def test_doubling_type_walk_counts(self):
+    from curry.typecheck import defaulting, terms, unify
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    for depth in (20, 40):
+      left = fc.TCons(('Prelude', 'Int'), [])
+      right = fc.TCons(('Prelude', 'Int'), [])
+      for _ in range(depth):
+        left = fc.TCons(('Prelude', '(,)'), [left, left])
+        right = fc.TCons(('Prelude', '(,)'), [right, right])
+      for owner, name, call in (
+          (defaulting, '_substitute_steps', lambda: defaulting.substitute(left, {})),
+          (defaulting, '_normalize_steps', lambda: defaulting.normalize(left)),
+          (terms, '_instantiate_steps', lambda: terms.instantiate(left, {})),
+          (terms, '_zonk_steps', lambda: terms.zonk(left)),
+          (terms, 'prune', lambda: terms.is_ground(left)),
+          (terms, 'whnf', lambda: unify.unify(left, right))):
+        with patch.object(owner, name, wraps=getattr(owner, name)) as visits:
+          call()
+        self.assertLessEqual(visits.call_count, 4 * (depth + 1))
+        print('type depth=%d walk=%s visits=%d' % (depth, name, visits.call_count))
+
+  def test_doubling_boundary_work_counts(self):
+    from curry.objects import classes, terms
+    from curry.typecheck import builder
+    for depth in (20, 40):
+      value = 'shared text'
+      for _ in range(depth):
+        value = (value, value)
+      with ExitStack() as stack:
+        leaves = stack.enter_context(patch.object(terms, '_convert_leaf', wraps=terms._convert_leaf))
+        specs = []
+        original = builder.TypedBuilder.spec_of
+        def spec_of(*args):
+          specs.append(1)
+          return original(*args)
+        stack.enter_context(patch.object(builder.TypedBuilder, 'spec_of', spec_of))
+        term = curry.term(value)
+      self.assertLessEqual(leaves.call_count, 2)
+      self.assertLessEqual(len(specs), 4 * (depth + 1))
+      for native in (False, True):
+        converter = ToPython(interp=cytest.raw.interp(), native=native)
+        visits = []
+        original_steps = converter._steps
+        def counted_steps(*args):
+          visits.append(1)
+          return (yield from original_steps(*args))
+        with patch.object(converter, '_steps', counted_steps):
+          result = converter(term._node, typeexpr=term._typeexpr)
+        self.assertLessEqual(len(visits), depth + 12)
+        for _ in range(depth):
+          self.assertIs(result[0], result[1])
+          result = result[0]
+        print('boundary depth=%d native=%s leaves=%d specs=%d out_visits=%d'
+              % (depth, native, leaves.call_count, len(specs), len(visits)))
+      normalizer = classes._LiteralFields(cytest.raw.interp())
+      visits = []
+      original_steps = normalizer._steps
+      with patch.object(normalizer, '_steps', counted_steps):
+        result = normalizer(value, term._typeexpr)
+      self.assertEqual(len(visits), depth + 1)
+      print('literal fields depth=%d visits=%d' % (depth, len(visits)))
+
+  def test_shared_form_walk_counts(self):
+    from curry.interpreter import conversions
+    from curry.objects import classes, terms
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    normalize = classes._LiteralFields(cytest.raw.interp())
+    for depth in (20, 40):
+      value, ty = 91827, fc.TCons(('Prelude', 'Int'), [])
+      for _ in range(depth):
+        value = (value, value)
+        ty = fc.TCons(('Prelude', '(,)'), [ty, ty])
+      for owner, name, call in (
+          (classes, 'immutable', lambda: normalize.immutable(value)),
+          (classes, 'safe', lambda: normalize.safe(value, ty)),
+          (classes, 'builtin_type', lambda: normalize.builtin_type(ty)),
+          (classes, '_values', lambda: classes._values((value,))),
+          (terms, 'walk_forms', lambda: list(terms.walk_forms(value))),
+          (terms, '_walk_construction_forms',
+           lambda: list(terms.walk_forms(value, construction=True))),
+          (terms, 'has_refs', lambda: terms.has_refs(value)),
+          (conversions, '_field_variables',
+           lambda: conversions._field_variables(value, {}))):
+        # Count the identity operations made by the actual traversal,
+        # including memo hits, rather than time or generator allocations.
+        with patch.object(owner, 'id', wraps=id, create=True) as identities:
+          call()
+        self.assertGreater(identities.call_count, depth)
+        self.assertLessEqual(identities.call_count, 8 * (depth + 1))
+        print('forms depth=%d walk=%s identity_checks=%d'
+              % (depth, name, identities.call_count))
+
+  def test_tower_runtime_and_conversion_measurements(self):
+    # Separate normalization from conversion: the former walks positions,
+    # including both paths through an already shared constructor.
+    for depth in (10, 20):
+      goal = self.module.tower(depth, 91827)
+      start = time.perf_counter()
+      with patch.object(ToPython, '__call__', side_effect=AssertionError('conversion')):
+        node = cytest.raw.values(goal).one()
+      evaluated = time.perf_counter()
+      result = ToPython(interp=cytest.raw.interp())(
+          node, typeexpr=goal._typeexpr)
+      converted = time.perf_counter()
+      for _ in range(depth):
+        self.assertIs(result.args[0], result.args[1])
+        result = result.args[0]
+      print('tower depth=%d raw_eval_ms=%.3f convert_ms=%.3f'
+            % (depth, 1000 * (evaluated - start), 1000 * (converted - evaluated)))
+
+  def test_million_element_list(self):
+    value = list(range(1000000))
+    term = curry.term(value)
+    result = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+    self.assertEqual(result, value)
+
+  def test_shared_suffix_representation_cost(self):
+    from curry.typecheck import builder
+    from curry.typecheck.exprtype import parse_type
+    interp = cytest.raw.interp()
+    ty, _ = parse_type(interp, '[[Int]]')
+    for size in (20, 40):
+      item = cytest.raw.expr(91827)
+      tail = cytest.raw.expr([])
+      suffixes = []
+      for _ in range(size):
+        tail = cytest.raw.expr(cytest.raw.cons(item, tail))
+        suffixes.append(tail)
+      root = cytest.raw.expr(suffixes)
+      pending, seen = [root], set()
+      while pending:
+        node = pending.pop()
+        if node.id() in seen:
+          continue
+        seen.add(node.id())
+        if not node.info.is_primitive:
+          pending.extend(node.successors)
+      for native in (False, True):
+        with patch.object(builder, '_follow', wraps=builder._follow) as follows:
+          result = ToPython(interp=interp, native=native)(root, typeexpr=ty)
+        slots = sum(map(len, result))
+        self.assertEqual(slots, size * (size + 1) // 2)
+        self.assertTrue(all(type(value) is list for value in result))
+        self.assertEqual(len({id(value) for value in result}), size)
+        self.assertTrue(all(item is result[0][0]
+                            for value in result for item in value))
+        print('suffixes n=%d U=%d native=%s inner_list_slots=%d follows=%d'
+              % (size, len(seen), native, slots, follows.call_count))
+
+  def test_repeated_list_root_work_counts(self):
+    from curry.typecheck.exprtype import parse_type
+    interp = cytest.raw.interp()
+    ty, _ = parse_type(interp, '[[Int]]')
+    for size in (20, 40):
+      item = cytest.raw.expr(91827)
+      shared = cytest.raw.expr([item] * size)
+      root = cytest.raw.expr([shared] * size)
+      for native in (False, True):
+        converter = ToPython(interp=interp, native=native)
+        visits = []
+        original_steps = converter._steps
+        def counted_steps(*args):
+          visits.append(1)
+          return (yield from original_steps(*args))
+        with patch.object(converter, '_steps', counted_steps):
+          result = converter(root, typeexpr=ty)
+        self.assertEqual(len(result), size)
+        self.assertEqual(len(result[0]), size)
+        self.assertTrue(all(value is result[0] for value in result))
+        self.assertTrue(all(value is result[0][0] for value in result[0]))
+        # One outer list, one inner list and one scalar, even though the
+        # unfolded result has size * size element positions. Native work
+        # stays in C++; its zero Python callbacks are not a visit count.
+        self.assertEqual(len(visits), 0 if native else 3)
+        print('repeated root n=%d native=%s distinct_list_slots=%d python_visits=%d'
+              % (size, native, len(result) + len(result[0]), len(visits)))
+
+  def test_constructor_chain_depth_100000(self):
+    M = self.module
+    term = M.End
+    for i in range(100000):
+      term = M.Link(i, term)
+    value = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+    restored = curry.term(value)
+    for i in reversed(range(100000)):
+      self.assertEqual(value.args[0], i)
+      value = value.args[1]
+    self.assertIsInstance(value, type(M.End))
+    self.assertEqual(restored._node.id(), term._node.id())
+
+  def test_results_share_runtime_nodes(self):
+    term = curry.term([91827])
+    converter = ToPython(interp=cytest.raw.interp(), reuse=True)
+    first = converter(term._node, typeexpr=term._typeexpr)
+    self.assertIs(first, converter(term._node, typeexpr=term._typeexpr))
+    nodes = []
+    original = ToPython.__call__
+    def convert(converter, node, *args, **kwds):
+      root = _follow(node)
+      nodes.append((root, _follow(root.successor(0))))
+      return original(converter, node, *args, **kwds)
+    with patch.object(ToPython, '__call__', convert):
+      results = list(curry.eval(curry.choice(term, term)))
+    self.assertEqual(results, [[91827], [91827]])
+    for index, values in enumerate((results, [x[0] for x in results])):
+      shared = nodes[0][index].id() == nodes[1][index].id()
+      self.assertEqual(values[0] is values[1], shared)
+      print('results component=%d runtime_shared=%s' % (index, shared))
+
+  def test_answer_value_and_binding_share(self):
+    value = curry.free('x', type='[Int]')
+    p = curry.import_('Prelude')
+    goal = p['&>'](p['=:='](value, [91827]), value)
+    original = ToPython.__call__
+    nodes = []
+    def convert(converter, node, *args, **kwds):
+      result, bindings = _follow(node).successors
+      bound = _follow(bindings).successor(0)
+      nodes.extend((_follow(result), _follow(bound)))
+      return original(converter, node, *args, **kwds)
+    with patch.object(ToPython, '__call__', convert):
+      answer = curry.solve(goal).one()
+    self.assertNotEqual(nodes[0].id(), nodes[1].id())
+    self.assertIsNot(answer.value, answer.bindings['x'])
+    shared = _follow(nodes[0].successor(0)).id() == _follow(nodes[1].successor(0)).id()
+    self.assertEqual(answer.value[0] is answer.bindings['x'][0], shared)
+    print('answer list_roots_shared=False heads_shared=%s' % shared)
+
+
+if __name__ == '__main__':
+  unittest.main()

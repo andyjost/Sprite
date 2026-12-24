@@ -229,8 +229,6 @@ class _ScalarValues(_TypedForm):
     kind = type(values[0])
     if kind not in (int, float, bool, Char) or any(type(v) is not kind for v in values):
       return None
-    if kind is Char:
-      values = tuple(str(v) for v in values)
     return _ScalarValues(values, kind)
 
   def forms(self):
@@ -273,6 +271,44 @@ class Term:
 
   def __delattr__(self, name):
     raise AttributeError('a Curry term is immutable')
+
+  def __copy__(self):
+    result = object.__new__(type(self))
+    _write_term(result, '__dict__', self.__dict__.copy())
+    for cls in type(self).__mro__:
+      for name, slot in vars(cls).items():
+        if isinstance(slot, types.MemberDescriptorType):
+          try:
+            value = slot.__get__(self, type(self))
+          except AttributeError:
+            continue
+          _write_term(result, name, value)
+    return result
+
+  def __reduce_ex__(self, protocol):
+    import pickle
+    if isinstance(self, Var):
+      kind = 'free variable'
+    elif isinstance(self, Function):
+      kind = 'function or partial application'
+    elif isinstance(self, Reference):
+      kind = 'reference'
+    else:
+      from .. import inspect
+      from ..typecheck.builder import _follow
+      node = getattr(self, '_node', None)
+      if node is None:
+        # An uninitialized Python-only shell has no Curry ownership to
+        # serialize. Preserve its existing dictionary/slot copy protocol.
+        return object.__reduce_ex__(self, protocol)
+      node = _follow(node)
+      if inspect.isa_choice(node) or node.info.name == '?':
+        kind = 'choice'
+      elif node.info.is_partial:
+        kind = 'function or partial application'
+      else:
+        kind = 'unevaluated application or function %s' % node.info.name
+    raise pickle.PicklingError('cannot pickle Curry %s; evaluate to a constructor value first' % kind)
 
   def __setstate__(self, state):
     # Restoration is only for an empty allocation. Inspect actual slots across
@@ -428,7 +464,7 @@ class Term:
         , expected=err.expected, actual=err.actual, value=err.value
         ) from None
     fix_variable_types(problem)
-    _write_term(self, '_signature', signature(problem))
+    _write_term(self, '_signature', signature(problem, lazy=True))
     _write_term(self, '_display_scheme', problem.display_scheme)
     if not problem.frees and not problem._env_vars:
       _write_term(self, '_scheme', problem.scheme)
@@ -455,7 +491,7 @@ class Term:
       fix_variable_types(problem)
       _write_term(self, '_node', b.materialize(problem))
       _write_term(self, '_typeexpr', problem.typeexpr)
-      _write_term(self, '_defaulted', unqualify(builder.show_type(self._typeexpr)))
+      _write_term(self, '_defaulted', lambda ty=self._typeexpr: unqualify(builder.show_type(ty)))
       builder.record_of(interp).put(self._node, problem.scheme, self._typeexpr)
     _write_term(self, '_iterator_sessions', tuple(dict.fromkeys((*self._iterator_sessions,
         *b._iterator_sessions))))
@@ -760,6 +796,42 @@ class DataClass(Data):
 class ConstructorClass(DataClass):
   '''The base of the values of one loaded Curry constructor.'''
 
+  def __reduce_ex__(self, protocol):
+    check_term(self)
+    symbol = getattr(self, '.symbol')
+    return _restore_constructor, (symbol._module.__name__, symbol.name, self._value_args)
+
+  def __copy__(self):
+    return _restore_constructor(*self.__reduce_ex__(4)[1])
+
+
+def _restore_constructor(module_name, constructor_name, args):
+  '''Resolve pickle's Curry names in the current session, never an old owner.'''
+  import curry
+  import pickle
+  try:
+    module = curry.import_(module_name)
+  except exceptions.CurryError as error:
+    raise pickle.UnpicklingError(
+        'cannot load Curry module %s for a constructor value; make its source '
+        'available on curry.path (text-only compiled modules must be supplied again)'
+        % module_name) from error
+  cls = getattr(module, '.info')._classes.get(constructor_name)
+  if cls is None:
+    raise pickle.UnpicklingError('Curry constructor %s.%s does not exist'
+        % (module_name, constructor_name))
+  arity = cls.symbol.arity
+  if arity != len(args):
+    raise pickle.UnpicklingError('Curry constructor %s.%s has arity %d; pickle has %d arguments'
+        % (module_name, constructor_name, arity, len(args)))
+  result = cls(*args)
+  # Constructor calls snapshot input lists. Pickle has already restored the
+  # Python graph; retain its argument objects, including aliases crossing
+  # distinct constructor reductions.
+  _write_term(result, '_value_args', args)
+  _write_term(result, '_value_immutable', False)
+  return result
+
 
 class Values(Term, Collection):
   '''The finite multiset produced by a set function.'''
@@ -948,17 +1020,21 @@ def _call_symbol(interp, symbol, args, previous=(), plan=None):
     # These conversions cannot call user code or fail. Compose and validate
     # their dependencies together in Term, before the plan builds any node.
     # Containers and borrowed forms keep the ordered conversion checks below.
+    memo = {}
     for arg in args:
       kind = type(arg)
       if kind in (float, bool, Char):
-        annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
-        values.append(_TypedForm(str.__str__(arg) if kind is Char else arg, annotation))
+        if id(arg) not in memo:
+          annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
+          memo[id(arg)] = _TypedForm(arg, annotation)
+        values.append(memo[id(arg)])
       else:
         values.append(arg)
   else:
+    memo = {}
     for index, arg in enumerate(args, len(previous) + 1):
       try:
-        values.append(_convert(interp, arg))
+        values.append(_convert(interp, arg, memo))
       except ConversionError as error:
         where = 'argument %d of %s :: %s' % (
             index, symbol.fullname, symbol.signature)
@@ -1009,31 +1085,46 @@ def _conversion_error(error, value):
       expected=error.expected, actual=error.actual, value=value)
 
 
-def _convert(interp, value):
+def _convert(interp, value, memo=None):
   # Containers can be deeper than the Python call stack. Convert their
   # elements in source order and assemble tuples after their children.
+  memo = {} if memo is None else memo
+  active = set()
   root = [None]
   stack = [(value, root, 0, False)]
   while stack:
     value, target, index, finish = stack.pop()
+    identity = id(value)
     if finish:
-      target[index] = tuple(value)
+      converted = target[index]
+      if isinstance(value, tuple):
+        converted = target[index] = tuple(converted)
+      memo[identity] = value, converted
+      active.remove(identity)
+    elif identity in active:
+      raise ConversionError('cannot convert a cyclic Python container to a Curry value')
+    elif identity in memo:
+      target[index] = memo[identity][1]
     elif isinstance(value, _ScalarValues):
       target[index] = value
     elif (scalars := _ScalarValues.of(value)) is not None:
       target[index] = scalars
+      memo[identity] = value, scalars
     elif isinstance(value, (tuple, Sequence)) and not isinstance(value, (str, bytes)):
       if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
         raise ConversionError('a Curry tuple has zero or 2 to 15 components')
       converted = ValueList([None] * len(value))
-      if isinstance(value, tuple):
-        stack.append((converted, target, index, True))
-      else:
-        target[index] = converted
+      active.add(identity)
+      target[index] = converted
+      stack.append((value, target, index, True))
       stack.extend((value[i], converted, i, False)
           for i in reversed(range(len(value))))
     else:
       target[index] = _convert_leaf(interp, value)
+      # Bare iterators are streams: each occurrence consumes what remains.
+      # A held IteratorSource, like a held term, still shares its source.
+      if value is not anonymous and not isinstance(value, Iterator):
+        memo[identity] = value, target[index]
   return root[0]
 
 
@@ -1062,7 +1153,7 @@ def _convert_leaf(interp, value):
   if isinstance(value, dict):
     raise ConversionError('cannot convert dict: write list(d.items())')
   if isinstance(value, str):
-    return typed(str.__str__(value), 'Char' if isinstance(value, Char) else '[Char]')
+    return typed(value, 'Char' if isinstance(value, Char) else '[Char]')
   if isinstance(value, bool):
     return typed(value, 'Bool')
   if isinstance(value, float):
@@ -1283,6 +1374,9 @@ def walk_forms(root, *, construction=False):
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(reversed(value))
     elif isinstance(value, Bindings):
       stack.extend(reversed(list(value.values())))
@@ -1310,6 +1404,9 @@ def _walk_construction_forms(root):
       else:
         stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(reversed(value))
     elif isinstance(value, Bindings):
       stack.extend(reversed(list(value.values())))
@@ -1437,6 +1534,9 @@ def has_refs(root):
         else:
           stack.append(value._form)
     elif isinstance(value, (list, tuple)):
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       stack.extend(value)
     elif isinstance(value, typed):
       stack.append(value.value)
@@ -1479,12 +1579,12 @@ def fix_variable_types(problem):
           _write_term(marker._var, '_signature', unqualify(show_type(inferred)))
 
 
-def signature(problem):
+def signature(problem, lazy=False):
   """Include Data for polymorphic free variables, as a free declaration does."""
   if not problem.frees:
     scheme, _ = problem._undefaulted()
     problem.scheme = problem.display_scheme = scheme
-    return unqualify(str(scheme))
+    return (lambda: unqualify(str(scheme))) if lazy else unqualify(str(scheme))
   from ..typecheck.instances import DATA_CLASS, Pred, NoInstance
   from ..typecheck import terms
   from ..toolchain.flat2icurry import flatcurry as fc

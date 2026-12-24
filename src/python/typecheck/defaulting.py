@@ -205,24 +205,31 @@ def _typevar(pred):
 
 def substitute(typeexpr, mapping):
   '''Replaces the type variables of ``mapping`` (index to type) in a type.'''
-  return trampoline(_substitute(typeexpr, mapping))
+  return trampoline(_substitute(typeexpr, mapping, {}))
 
-def _substitute(typeexpr, mapping):
+def _substitute(typeexpr, mapping, memo):
+  key = (id(typeexpr), id(mapping))
+  if key not in memo:
+    result = yield _substitute_steps(typeexpr, mapping, memo)
+    memo[key] = typeexpr, mapping, result
+  return memo[key][2]
+
+def _substitute_steps(typeexpr, mapping, memo):
   if isinstance(typeexpr, fc.TVar):
     return mapping.get(typeexpr.index, typeexpr)
   if isinstance(typeexpr, fc.FuncType):
     return fc.FuncType(
-        (yield _substitute(typeexpr.domain, mapping))
-      , (yield _substitute(typeexpr.range, mapping))
+        (yield _substitute(typeexpr.domain, mapping, memo))
+      , (yield _substitute(typeexpr.range, mapping, memo))
       )
   if isinstance(typeexpr, fc.TCons):
     args = []
     for arg in typeexpr.args:
-      args.append((yield _substitute(arg, mapping)))
+      args.append((yield _substitute(arg, mapping, memo)))
     return fc.TCons(typeexpr.name, args)
   if isinstance(typeexpr, fc.ForallType):
     inner = {k: v for k, v in mapping.items() if k not in dict(typeexpr.typevars)}
-    return fc.ForallType(typeexpr.typevars, (yield _substitute(typeexpr.typeexpr, inner)))
+    return fc.ForallType(typeexpr.typevars, (yield _substitute(typeexpr.typeexpr, inner, memo)))
   raise TypeError('not a type expression: %r' % (typeexpr,))
 
 APPLY = (PRELUDE, 'Apply')
@@ -237,20 +244,27 @@ def normalize(typeexpr, type_arity=None):
   declared arity, an application that would exceed the arity stays an
   ``Apply``; without it every such application is folded.
   '''
-  return trampoline(_normalize(typeexpr, type_arity))
+  return trampoline(_normalize(typeexpr, type_arity, {}))
 
-def _normalize(typeexpr, type_arity):
+def _normalize(typeexpr, type_arity, memo):
+  key = id(typeexpr)
+  if key not in memo:
+    result = yield _normalize_steps(typeexpr, type_arity, memo)
+    memo[key] = typeexpr, type_arity, result
+  return memo[key][2]
+
+def _normalize_steps(typeexpr, type_arity, memo):
   if isinstance(typeexpr, fc.FuncType):
     return fc.FuncType(
-        (yield _normalize(typeexpr.domain, type_arity))
-      , (yield _normalize(typeexpr.range, type_arity))
+        (yield _normalize(typeexpr.domain, type_arity, memo))
+      , (yield _normalize(typeexpr.range, type_arity, memo))
       )
   if isinstance(typeexpr, fc.ForallType):
-    return fc.ForallType(typeexpr.typevars, (yield _normalize(typeexpr.typeexpr, type_arity)))
+    return fc.ForallType(typeexpr.typevars, (yield _normalize(typeexpr.typeexpr, type_arity, memo)))
   if isinstance(typeexpr, fc.TCons):
     args = []
     for arg in typeexpr.args:
-      args.append((yield _normalize(arg, type_arity)))
+      args.append((yield _normalize(arg, type_arity, memo)))
     if typeexpr.name == APPLY and len(args) == 2:
       head, arg = args
       if isinstance(head, fc.TCons) and head.name != APPLY:

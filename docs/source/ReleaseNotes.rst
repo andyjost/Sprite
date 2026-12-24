@@ -8,6 +8,12 @@ Unreleased
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.
 
+- Change ordinary Python conversion to preserve shared lists, characters,
+  tuples and constructor values in both directions. A returned shared list
+  is now one mutable Python list instead of independent copies. Constructor
+  values support pickle and copying, resolving Curry module and constructor
+  names in the current session when loaded.
+
 0.9.0a4 (2026-12-20)
 ====================
 

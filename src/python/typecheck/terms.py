@@ -243,9 +243,12 @@ def tree_size(term, cap=None):
 
 def is_ground(term):
   '''Whether a term holds no unbound variable and no rigid variable.'''
-  stack = [term]
+  stack, seen = [term], set()
   while stack:
     t = prune(stack.pop())
+    if id(t) in seen:
+      continue
+    seen.add(id(t))
     if isinstance(t, (Var, Rigid)):
       return False
     elif isinstance(t, fc.FuncType):
@@ -264,9 +267,16 @@ def instantiate(typeexpr, mapping, kinds=None):
   with the kind ``kinds`` gives for the index.  A nested ``ForallType``
   quantifies fresh variables for its own indices.
   '''
-  return trampoline(_instantiate(typeexpr, mapping, kinds))
+  return trampoline(_instantiate(typeexpr, mapping, kinds, {}))
 
-def _instantiate(typeexpr, mapping, kinds):
+def _instantiate(typeexpr, mapping, kinds, memo):
+  key = id(typeexpr), id(mapping)
+  if key not in memo:
+    result = yield _instantiate_steps(typeexpr, mapping, kinds, memo)
+    memo[key] = typeexpr, mapping, result
+  return memo[key][2]
+
+def _instantiate_steps(typeexpr, mapping, kinds, memo):
   if isinstance(typeexpr, fc.TVar):
     var = mapping.get(typeexpr.index)
     if var is None:
@@ -275,19 +285,19 @@ def _instantiate(typeexpr, mapping, kinds):
     return var
   if isinstance(typeexpr, fc.FuncType):
     return fc.FuncType(
-        (yield _instantiate(typeexpr.domain, mapping, kinds))
-      , (yield _instantiate(typeexpr.range, mapping, kinds))
+        (yield _instantiate(typeexpr.domain, mapping, kinds, memo))
+      , (yield _instantiate(typeexpr.range, mapping, kinds, memo))
       )
   if isinstance(typeexpr, fc.TCons):
     args = []
     for arg in typeexpr.args:
-      args.append((yield _instantiate(arg, mapping, kinds)))
+      args.append((yield _instantiate(arg, mapping, kinds, memo)))
     return fc.TCons(typeexpr.name, args)
   if isinstance(typeexpr, fc.ForallType):
     inner = dict(mapping)
     for index, kind in typeexpr.typevars:
       inner[index] = Var(kind)
-    return (yield _instantiate(typeexpr.typeexpr, inner, kinds))
+    return (yield _instantiate(typeexpr.typeexpr, inner, kinds, memo))
   if isinstance(typeexpr, (Var, Rigid)):
     return typeexpr
   raise TypeError('not a type expression: %r' % (typeexpr,))
@@ -329,23 +339,30 @@ def zonk(term, naming=None, arity=None):
   '''
   if naming is None:
     naming = Naming()
-  return trampoline(_zonk(term, naming, arity))
+  return trampoline(_zonk(term, naming, arity, {}))
 
-def _zonk(term, naming, arity):
+def _zonk(term, naming, arity, memo):
   t = whnf(term, arity)
+  key = id(t)
+  if key not in memo:
+    result = yield _zonk_steps(t, naming, arity, memo)
+    memo[key] = t, result
+  return memo[key][1]
+
+def _zonk_steps(t, naming, arity, memo):
   if isinstance(t, (Var, Rigid)):
     return fc.TVar(naming.index(t))
   if isinstance(t, fc.FuncType):
-    domain = yield _zonk(t.domain, naming, arity)
-    range_ = yield _zonk(t.range, naming, arity)
+    domain = yield _zonk(t.domain, naming, arity, memo)
+    range_ = yield _zonk(t.range, naming, arity, memo)
     return fc.FuncType(domain, range_)
   if isinstance(t, fc.TCons):
     args = []
     for arg in t.args:
-      args.append((yield _zonk(arg, naming, arity)))
+      args.append((yield _zonk(arg, naming, arity, memo)))
     return fc.TCons(t.name, args)
   if isinstance(t, fc.ForallType):
-    return fc.ForallType(t.typevars, (yield _zonk(t.typeexpr, naming, arity)))
+    return fc.ForallType(t.typevars, (yield _zonk(t.typeexpr, naming, arity, memo)))
   if isinstance(t, fc.TVar):
     return t
   raise TypeError('not a type term: %r' % (t,))

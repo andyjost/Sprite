@@ -106,6 +106,21 @@ optional value.  Built-in values become Python scalars, lists and tuples;
 a returned Char is a ``Char`` equal to the same one-character string.
 ``curry.show`` prints Curry syntax, including nested values.
 
+Conversion preserves sharing in both directions within one value: repeated
+Python objects become shared Curry nodes, and shared Curry nodes become shared
+Python objects with the same type interpretation. A shared list is one Python
+list, so mutation through one reference is visible through the others. Two lists
+that share a tail are two Python lists with the same elements. Input
+lists are snapshots at construction; later Python mutations do not change the
+term. A bare iterator is a stream rather than a value: each occurrence reads
+what remains, while a held lazy iterator is still consumed on demand by its
+goal. Constructor values support ``pickle``, ``copy.copy`` and
+``copy.deepcopy``; loading resolves their Curry modules on the current
+``curry.path``, including after ``curry.reset``. A module compiled only from
+text must be made available again before loading its values. Unevaluated terms,
+functions, choices and free variables cannot be pickled. Python's pickle depth
+limit still applies to deeply nested values.
+
 .. _values-and-match:
 
 User data on either side

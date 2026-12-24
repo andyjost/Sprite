@@ -232,9 +232,8 @@ class TestConstructorCompatibility(cytest.TestCase):
     self.assertEqual(curry.eval(shallow).one(), 1)
     for operation in (copy.deepcopy, pickle.dumps):
       with self.subTest(operation=operation):
-        with self.assertRaises(TypeError) as caught:
+        with self.assertRaisesRegex(pickle.PicklingError, "unevaluated application"):
           operation(value)
-        self.assertEqual(str(caught.exception), "cannot pickle 'CurryModule' object")
     curry.reset()
     self.assert_stale_construction(shallow)
 

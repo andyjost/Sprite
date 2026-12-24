@@ -209,7 +209,7 @@ def make_goal(interp, args, exprtype=None, anchors=None):
     return Goal(expr)
   if len(args) == 1 and not anchors and exprtype is None:
     value = args[0]
-    if isinstance(value, Term) and value._defaulted is not None \
+    if isinstance(value, Term) and value._defaulted_value is not None \
         and getattr(value, '_typeexpr', None) is not None:
       return fresh(getattr(value, '_typed_node', value._node),
           getattr(value, '_scheme', None), value._typeexpr)

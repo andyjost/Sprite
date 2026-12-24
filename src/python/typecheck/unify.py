@@ -67,6 +67,7 @@ def unify(lhs, rhs, arity=None, on_bind=None):
   '''
   top = (lhs, rhs)
   work = [(lhs, rhs)]
+  seen = {}
   while work:
     s, t = work.pop()
     s = terms.whnf(s, arity)
@@ -88,6 +89,10 @@ def unify(lhs, rhs, arity=None, on_bind=None):
       continue
     if isinstance(s, Rigid) or isinstance(t, Rigid):
       raise TypeMismatch(s, t, top)
+    key = id(s), id(t)
+    if key in seen:
+      continue
+    seen[key] = s, t
     if isinstance(s, fc.FuncType) and isinstance(t, fc.FuncType):
       work.append((s.range, t.range))
       work.append((s.domain, t.domain))

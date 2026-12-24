@@ -145,11 +145,15 @@ class _LiteralFields:
   '''Normalize only total builtin literals beside unchanged immutable data.'''
   def __init__(self, interp):
     self.interp = interp
+    self.memo = {}
 
   def immutable(self, value):
-    pending = [value]
+    pending, seen = [value], set()
     while pending:
       value = pending.pop()
+      if id(value) in seen:
+        continue
+      seen.add(id(value))
       if isinstance(value, tuple):
         pending.extend(value)
       elif type(value) not in (bool, int, float, str) and not (
@@ -158,9 +162,14 @@ class _LiteralFields:
     return True
 
   def safe(self, arg, typeexpr):
+    seen = set()
     pending = [(arg, typeexpr, True)]
     while pending:
       value, ty, data_allowed = pending.pop()
+      key = id(value), id(ty), data_allowed
+      if key in seen:
+        continue
+      seen.add(key)
       if data_allowed and isinstance(value, Data):
         if not (getattr(value, '.value_normalized', False)
             and getattr(value, '_value_immutable', False)
@@ -202,9 +211,12 @@ class _LiteralFields:
 
   @staticmethod
   def builtin_type(ty):
-    pending = [ty]
+    pending, seen = [ty], set()
     while pending:
       ty = pending.pop()
+      if id(ty) in seen:
+        continue
+      seen.add(id(ty))
       if not isinstance(ty, fc.TCons) or ty.name[0] != 'Prelude':
         return False
       name = ty.name[1]
@@ -219,19 +231,31 @@ class _LiteralFields:
     return True
 
   def __call__(self, arg, typeexpr):
-    if type(arg) in (bool, int, float, str, Char):
-      return self._literal(arg, typeexpr)
-    stack = [self._steps(arg, typeexpr)]
+    from ..interpreter.conversions import _TypeKeys
+    if not hasattr(self, 'type_keys'):
+      self.type_keys = _TypeKeys()
+    def frame(value, ty):
+      return (id(value), self.type_keys(ty)), value, self._steps(value, ty)
+    first = frame(arg, typeexpr)
+    if first[0] in self.memo:
+      return self.memo[first[0]][1]
+    stack = [first]
     result, ready = None, False
     while stack:
       try:
-        child, ty = stack[-1].send(result) if ready else next(stack[-1])
+        steps = stack[-1][2]
+        child, ty = steps.send(result) if ready else next(steps)
       except StopIteration as done:
         result, ready = done.value, True
-        stack.pop()
+        key, value, _ = stack.pop()
+        self.memo[key] = value, result
       else:
-        stack.append(self._steps(child, ty))
-        ready = False
+        childframe = frame(child, ty)
+        if childframe[0] in self.memo:
+          result, ready = self.memo[childframe[0]][1], True
+        else:
+          stack.append(childframe)
+          ready = False
     return result
 
   def _steps(self, arg, typeexpr):
@@ -265,9 +289,12 @@ class _LiteralFields:
 
 
 def _values(args):
-  pending = list(args)
+  pending, seen = list(args), set()
   while pending:
     arg = pending.pop()
+    if id(arg) in seen:
+      continue
+    seen.add(id(arg))
     if isinstance(arg, (list, tuple)):
       pending.extend(arg)
     elif isinstance(arg, Term):

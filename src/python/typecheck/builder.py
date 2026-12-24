@@ -134,7 +134,7 @@ class CallPlan:
         converters.append((None, arg))
         continue
       if isinstance(arg, typed):
-        expected = {float: 'Float', bool: 'Bool', str: 'Char'}.get(type(arg.value))
+        expected = {float: 'Float', bool: 'Bool', str: 'Char', surface.Char: 'Char'}.get(type(arg.value))
         if arg.exprtype != expected:
           return None
         arg = arg.value
@@ -147,36 +147,35 @@ class CallPlan:
         converters.append(('Float', arg))
       elif kind == BOOL and type(arg) is bool:
         converters.append(('True_' if arg else 'False_', None))
-      elif kind == CHAR and type(arg) is str and len(arg) == 1:
+      elif kind == CHAR and isinstance(arg, str) and len(arg) == 1:
         converters.append(('Char', arg))
       else:
         return None
     make = interp.backend.make_node
     nodes = []
-    for name, value in converters:
+    memo = {}
+    for original, (name, value) in zip(args, converters):
+      key = id(value) if isinstance(name, str) else id(original), name
+      if key in memo:
+        nodes.append(memo[key])
+        continue
       if name is None:
         nodes.append(getattr(value, '_typed_node', value._node))
       elif isinstance(name, tuple):
-        nodes.append(scalar_list_node(interp, value, name))
+        nodes.append(scalar_list_node(interp, value, name, memo=memo))
       else:
         info = _raw_symbol(interp._prelude, name)
         if name == 'Float':
           value = float(value)
         nodes.append(make(info) if value is None else make(info, value))
+      memo[key] = nodes[-1]
     return make(symbol._info, *nodes)
 
-def scalar_list_node(interp, values, kind, target=None):
+def scalar_list_node(interp, values, kind, target=None, memo=None):
   '''Build already checked builtin scalars without per-element inference.'''
   from ..backends.cxx import curryrtbindings as native
   make = interp.backend.make_node
   prelude = interp._prelude
-  if kind == CHAR:
-    try:
-      return native.Node.create_string(''.join(values), getattr(target, 'target', target))
-    except UnicodeEncodeError:
-      # Curry Char accepts lone surrogates; the UTF-8 string builder does not.
-      # Keep the ordinary per-character representation for these lists.
-      pass
   node = make(_raw_symbol(prelude, 'Nil'))
   cons = _raw_symbol(prelude, 'Cons').info
   create, arg = native.Node.create, native.Arg
@@ -189,8 +188,12 @@ def scalar_list_node(interp, values, kind, target=None):
     info = _raw_symbol(prelude, 'Char' if kind == CHAR else
                        'Float' if kind == FLOAT else 'Int')
     table = info.info
+    memo = {} if memo is None else memo
     for value in reversed(values):
-      if kind == CHAR:
+      key = id(value), kind[1]
+      if key in memo:
+        head = memo[key]
+      elif kind == CHAR:
         head = make(info, value)
       elif kind == FLOAT:
         head = create(table, [arg(float(value))], None, False)
@@ -199,6 +202,7 @@ def scalar_list_node(interp, values, kind, target=None):
       else:
         # Keep the arbitrary-precision route of the ordinary node builder.
         head = make(info, value)
+      memo[key] = head
       node = create(cons, [arg(head), arg(node)], None, False)
   if target is not None:
     target = getattr(target, 'target', target)
@@ -521,6 +525,9 @@ class TypedBuilder:
     self._iterator_sessions = {}
     self._term_specs = {}
     self._term_counts = {}
+    self._form_counts = {}
+    self._form_specs = {}
+    self._literal_nodes = {}
     self._function_nodes = {}
     self._specialized = False
     self.reuse_terms = reuse_terms
@@ -591,6 +598,11 @@ class TypedBuilder:
     pending = [] if getattr(self, '_precounted', False) else list(forms)
     while pending:
       value = pending.pop()
+      if not isinstance(value, Term):
+        key = id(value)
+        self._form_counts[key] = self._form_counts.get(key, 0) + 1
+        if self._form_counts[key] > 1:
+          continue
       if isinstance(value, Term):
         key = id(value)
         self._term_counts[key] = self._term_counts.get(key, 0) + 1
@@ -599,6 +611,8 @@ class TypedBuilder:
           pending.append(value._form)
       elif isinstance(value, LetForm):
         pending.extend((value.body, *value.bindings.values()))
+      elif isinstance(value, surface._ScalarValues):
+        pass
       elif isinstance(value, (list, tuple)):
         pending.extend(value)
       elif isinstance(value, (X.typed, X.anchor, X.fwd, X._setgrd,
@@ -612,7 +626,23 @@ class TypedBuilder:
     stack = [(form, items, i) for i, form in reversed(list(enumerate(forms)))]
     while stack:
       value, container, index = stack.pop()
-      spec, children = self.spec_of(value)
+      shared = isinstance(value, (surface.ValueList, tuple, X.typed)) \
+          and self._form_counts.get(id(value), 0) > 1
+      # Nil is already one runtime node at every element type. An anchor
+      # would incorrectly unify separate uses of a polymorphic empty list.
+      if isinstance(value, surface.ValueList) and not value:
+        shared = False
+      key = self._form_specs.get(id(value)) if shared else None
+      if key is not None:
+        spec, children = Ref(key), ()
+      else:
+        spec, children = self.spec_of(value)
+        if shared:
+          key = self._form_specs[id(value)] = Var()
+          self.anchors[key] = None
+          wrapper = Wrap('anchor', key)
+          wrapper.items[0] = spec
+          spec = wrapper
       _place(container, index, spec)
       stack.extend(reversed(children))
     if len(items) == 1:
@@ -992,9 +1022,16 @@ class TypedBuilder:
       node = make(_raw_symbol(prelude, 'Nil'))
       primitive = {INT: 'Int', FLOAT: 'Float', CHAR: 'Char'}.get(name)
       info = _raw_symbol(prelude, primitive) if primitive else None
+      memo = self._literal_nodes if name in (BOOL, INT, FLOAT, CHAR) else {}
+      first = spec.items[0]
+      first = first.spec.value if isinstance(first, Typed) else first.value
+      memo.setdefault((id(first), name), (first, args[0]))
       for item in reversed(spec.items[1:]):
         value = item.spec.value if isinstance(item, Typed) else item.value
-        if name == BOOL:
+        key = id(value), name
+        if key in memo:
+          head = memo[key][1]
+        elif name == BOOL:
           head = make(_raw_symbol(prelude, 'True_' if value else 'False_'))
         elif info is not None:
           head = make(info, float(value) if name == FLOAT else value)
@@ -1004,6 +1041,7 @@ class TypedBuilder:
           other = Lit(value)
           other.type, other.pred = literal.type, literal.pred
           head = self._literal_node(problem, other, None)
+        memo[key] = value, head
         node = make(cons, head, node)
       return make(cons, args[0], node, target=target)
     if isinstance(spec, List):
@@ -1153,6 +1191,19 @@ class TypedBuilder:
     return node
 
   def _literal_node(self, problem, lit, target):
+    t = whnf(lit.type, problem.arity)
+    name = t.name if isinstance(t, fc.TCons) else None
+    if name in (BOOL, INT, FLOAT, CHAR, LIST):
+      key = id(lit.value), name
+      saved = self._literal_nodes.get(key)
+      if saved is not None:
+        return self._forward(saved[1], target)
+      node = self._literal_value_node(problem, lit, target)
+      self._literal_nodes[key] = lit.value, node
+      return node
+    return self._literal_value_node(problem, lit, target)
+
+  def _literal_value_node(self, problem, lit, target):
     make = self._mknode
     prelude = self.prelude
     t = whnf(lit.type, problem.arity)

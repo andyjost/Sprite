@@ -57,14 +57,16 @@ class TestNativeConversion(cytest.TestCase):
       with self.subTest(term=str(term)):
         self.parity(term)
 
-  def test_results_and_bindings_use_native_path(self):
-    from curry.backends.cxx import curryrtbindings as rt
-    original = rt.convert_value
-    with mock.patch.object(rt, 'convert_value', wraps=original) as convert:
+  def test_results_and_bindings_use_search_memo(self):
+    original = conversions.ToPython.__call__
+    with mock.patch.object(conversions.ToPython, '__call__', autospec=True,
+                           side_effect=original) as convert:
       self.assertEqual(curry.eval(curry.term([1, 2])).one(), [1, 2])
       x = curry.free('x', type='Int')
       self.assertEqual(curry.solve(curry.import_('Prelude').id(x)).one().value, x)
       self.assertGreaterEqual(convert.call_count, 2)
+      self.assertTrue(all(call.args[0].state is not None
+                          for call in convert.call_args_list))
 
   def test_partial_list_and_free_variable(self):
     interp = cytest.raw.interp()
