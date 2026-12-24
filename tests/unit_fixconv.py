@@ -10,6 +10,184 @@ from curry.backends.cxx.curryrtbindings import _curryrtbindings as native
 
 
 class TestFixConv(cytest.TestCase):
+  def test_shared_partial_list_head(self):
+    from curry.objects.terms import _convert
+    prelude = curry.import_('Prelude')
+    counts = []
+    for depth in (8, 9):
+      head = curry.term(1, type='Int')
+      for _ in range(depth):
+        head = prelude['(,)'](head, head)
+      goal = prelude['++']([head], curry.free('tail'))
+      work = [0]
+      def profile(frame, event, arg):
+        if (event == 'c_call' and getattr(arg, '__name__', '') == 'pop'
+            and (frame.f_code in (ToPython._value.__code__, _convert.__code__)
+                 or frame.f_code.co_name in ('_value_source', '_value_metadata'))):
+          work[0] += 1
+      sys.setprofile(profile)
+      try:
+        value = curry.eval(goal).one()
+      finally:
+        sys.setprofile(None)
+      print('shared-partial-head', depth, work[0], flush=True)
+      counts.append(work[0])
+      source, converted = value._args[0], value._value_args[0]
+      for _ in range(depth):
+        self.assertIs(source[0], source[1])
+        self.assertIs(converted[0], converted[1])
+        source, converted = source[0], converted[0]
+      self.assertEqual(source, 1)
+      self.assertEqual(converted, 1)
+      self.assertEqual(list(value.free_vars), ['tail'])
+      self.assertIs(value.free_vars['tail'], value._value_args[1])
+    self.assertLessEqual(counts[1] - counts[0], 12)
+
+  def test_type_rendering_work(self):
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    from curry.typecheck import sigtable
+    counts = []
+    for depth in (256, 512):
+      ty = fc.TCons(('Prelude', 'Int'), [])
+      for _ in range(depth):
+        ty = fc.TCons(('Prelude', '[]'), [ty])
+      work = [0]
+      def profile(frame, event, arg):
+        if frame.f_code is sigtable._show_walk.__code__:
+          if event == 'return' and isinstance(arg, str):
+            work[0] += len(arg)
+          elif event == 'c_call' and getattr(arg, '__name__', '') == 'append':
+            part = frame.f_locals.get('part')
+            if isinstance(part, str):
+              work[0] += len(part)
+      sys.setprofile(profile)
+      try:
+        text = sigtable.show_type(ty)
+      finally:
+        sys.setprofile(None)
+      print('type-rendering', depth, len(text), work[0], flush=True)
+      self.assertEqual(text, '[' * depth + 'Int' + ']' * depth)
+      self.assertLessEqual(work[0], 3 * len(text))
+      counts.append(work[0])
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_source_metadata_depth_order_and_mutation(self):
+    from curry.interpreter.conversions import _value_source, _value_metadata
+    first, second, other = curry.free('x'), curry.free('x'), curry.free('a')
+    counts = []
+    for depth in (256, 512):
+      value = (first, second, first, other)
+      for _ in range(depth):
+        value = (value, value)
+      sources, retained = {}, {}
+      work = [0]
+      def profile(frame, event, arg):
+        if (event == 'c_call' and getattr(arg, '__name__', '') == 'pop'
+            and frame.f_code in (_value_source.__code__, _value_metadata.__code__)):
+          work[0] += 1
+      sys.setprofile(profile)
+      try:
+        source = _value_source(cytest.raw.interp(), value, sources)
+        metadata = _value_metadata([value], sources, retained)
+        before = work[0]
+        again = _value_source(cytest.raw.interp(), value, sources)
+        repeated = _value_metadata([value], sources, retained)
+      finally:
+        sys.setprofile(None)
+      self.assertIs(source, again)
+      self.assertIs(metadata.parts[0], repeated.parts[0])
+      self.assertEqual(work[0] - before, 2)
+      self.assertEqual(len(sources), depth + 1)
+      self.assertEqual(len(retained), depth + 1)
+      print('source-metadata', depth, before, 'cached', work[0] - before, flush=True)
+      self.assertLessEqual(before, 6 * depth + 12)
+      counts.append(before)
+      for _ in range(depth):
+        self.assertIs(source[0], source[1])
+        source = source[0]
+      self.assertIs(source[0], first)
+      self.assertIs(source[1], second)
+      self.assertEqual(list(metadata), ['x', 'a'])
+      self.assertIs(metadata['x'], first)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+    # Shared tuples containing mutable lists must keep independent copies.
+    items = [first]
+    pair = (items, 1)
+    value = (pair, pair)
+    sources, retained = {}, {}
+    source = _value_source(cytest.raw.interp(), value, sources)
+    self.assertIsNot(source[0], source[1])
+    self.assertIsNot(source[0][0], source[1][0])
+    self.assertEqual(list(_value_metadata([value], sources, retained)), ['x'])
+    items[:] = [other]
+    self.assertEqual(list(_value_metadata([value], sources, retained)), ['a'])
+    self.assertFalse(sources)
+    self.assertFalse(retained)
+
+  def test_argument_matching_first_binding(self):
+    from curry.interpreter.conversions import _argument_types
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    from types import SimpleNamespace
+    variable = fc.TVar(0)
+    first = fc.TCons(('Prelude', 'Int'), [])
+    second = fc.TCons(('Prelude', 'Bool'), [])
+    for pattern, actual in (
+        (fc.TCons(('Prelude', '(,)'), [variable, variable]),
+         fc.TCons(('Prelude', '(,)'), [first, second])),
+        (fc.FuncType(variable, variable), fc.FuncType(first, second))):
+      scheme = SimpleNamespace(typeexpr=fc.FuncType(variable, pattern))
+      self.assertIs(_argument_types(scheme, actual, 1, partial=True)[0], first)
+
+  def test_argument_matching_depth_and_sharing(self):
+    from curry.interpreter.conversions import _argument_types
+    from curry.toolchain.flat2icurry import flatcurry as fc
+    from types import SimpleNamespace
+    for shared in (False, True):
+      counts = []
+      for depth in ((2000, 4000) if not shared else (8, 9)):
+        pattern = fc.TVar(0)
+        actual = leaf = fc.TCons(('Prelude', 'Int'), [])
+        for _ in range(depth):
+          if shared:
+            pattern = fc.TCons(('Prelude', '(,)'), [pattern, pattern])
+            actual = fc.TCons(('Prelude', '(,)'), [actual, actual])
+          else:
+            pattern = fc.TCons(('Prelude', '[]'), [pattern])
+            actual = fc.TCons(('Prelude', '[]'), [actual])
+        scheme = SimpleNamespace(typeexpr=fc.FuncType(fc.TVar(0), pattern))
+        work = [0]
+        def profile(frame, event, arg):
+          if event == 'call' and frame.f_code.co_name == 'match':
+            work[0] += 1
+          if (event == 'c_call' and frame.f_code is _argument_types.__code__
+              and getattr(arg, '__name__', '') == 'pop'):
+            work[0] += 1
+        sys.setprofile(profile)
+        try:
+          result = _argument_types(scheme, actual, 1)
+        finally:
+          sys.setprofile(None)
+        print('argument-matching', shared, depth, work[0], flush=True)
+        self.assertIs(result[0], leaf)
+        self.assertLessEqual(work[0], 2 * depth + 1)
+        counts.append(work[0])
+      self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_integer_subclass_formatting(self):
+    class DisplayInt(int):
+      def __str__(self):
+        return '123'
+    class BrokenInt(int):
+      def __str__(self):
+        raise RuntimeError('format failed')
+    info = curry.import_('Prelude').Int.info
+    self.assertEqual(rt.make_node(info, DisplayInt(1 << 63)).successor(0), 123)
+    with self.assertRaisesRegex(RuntimeError, '^format failed$'):
+      rt.make_node(info, BrokenInt(1 << 63))
+    # Small subclasses still use the machine-word path, without formatting.
+    self.assertEqual(rt.make_node(info, BrokenInt(123)).successor(0), 123)
+
   def test_partial_list(self):
     append = curry.import_('Prelude')['++']
     curry.eval(append([curry.free('warm')], curry.free('tail'))).one()

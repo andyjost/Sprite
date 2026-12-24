@@ -346,50 +346,77 @@ def _show(te, names, prec, module):
   return trampoline(_show_walk(te, names, prec, module))
 
 def _show_walk(te, names, prec, module):
-  if isinstance(te, fc.TVar):
-    return names(te.index)
-  if isinstance(te, fc.FuncType):
-    text = '%s -> %s' % (
-        (yield _show_walk(te.domain, names, 1, module)),
-        (yield _show_walk(te.range, names, 0, module))
-      )
-    return _paren(text, prec > 0)
-  if isinstance(te, fc.ForallType):
-    text = 'forall %s. %s' % (
-        ' '.join(names(i) for i, _ in te.typevars)
-      , (yield _show_walk(te.typeexpr, names, 0, module))
-      )
-    return _paren(text, prec > 0)
-  if isinstance(te, fc.TCons):
-    modulename, name = te.name
-    args = te.args
-    if modulename == PRELUDE:
-      if name == '[]' and len(args) == 1:
-        return '[%s]' % (yield _show_walk(args[0], names, 0, module))
-      if name == '()' and not args:
-        return '()'
-      if _is_tuple_name(name) and len(args) == len(name) - 1:
-        parts = []
-        for arg in args:
-          parts.append((yield _show_walk(arg, names, 0, module)))
-        return '(%s)' % ', '.join(parts)
-      if name == '(->)' and len(args) == 2:
-        return (yield _show_walk(fc.FuncType(*args), names, prec, module))
-      if name == 'Apply' and len(args) == 2:
-        text = '%s %s' % (
-            (yield _show_walk(args[0], names, 1, module)),
-            (yield _show_walk(args[1], names, 2, module))
-          )
-        return _paren(text, prec > 1)
-    head = _qualify(te.name, module)
-    if not args:
-      return head
-    parts = [head]
-    for arg in args:
-      parts.append((yield _show_walk(arg, names, 2, module)))
-    text = ' '.join(parts)
-    return _paren(text, prec > 1)
-  raise TypeError('not a type expression: %r' % (te,))
+  # Emit fragments in source order. Iterator frames keep traversal state
+  # proportional to depth even for a constructor with many arguments.
+  def pieces(te, prec):
+    if isinstance(te, fc.TVar):
+      yield names(te.index)
+    elif isinstance(te, fc.FuncType):
+      if prec > 0: yield '('
+      yield te.domain, 1
+      yield ' -> '
+      yield te.range, 0
+      if prec > 0: yield ')'
+    elif isinstance(te, fc.ForallType):
+      if prec > 0: yield '('
+      yield 'forall '
+      yield ' '.join(names(i) for i, _ in te.typevars)
+      yield '. '
+      yield te.typeexpr, 0
+      if prec > 0: yield ')'
+    elif isinstance(te, fc.TCons):
+      modulename, name = te.name
+      args = te.args
+      if modulename == PRELUDE:
+        if name == '[]' and len(args) == 1:
+          yield '['
+          yield args[0], 0
+          yield ']'
+          return
+        if name == '()' and not args:
+          yield '()'
+          return
+        if _is_tuple_name(name) and len(args) == len(name) - 1:
+          yield '('
+          for i, arg in enumerate(args):
+            if i: yield ', '
+            yield arg, 0
+          yield ')'
+          return
+        if name == '(->)' and len(args) == 2:
+          yield fc.FuncType(*args), prec
+          return
+        if name == 'Apply' and len(args) == 2:
+          if prec > 1: yield '('
+          yield args[0], 1
+          yield ' '
+          yield args[1], 2
+          if prec > 1: yield ')'
+          return
+      # Qualify before descending, as in the old renderer.
+      head = _qualify(te.name, module)
+      if args and prec > 1: yield '('
+      yield head
+      for arg in args:
+        yield ' '
+        yield arg, 2
+      if args and prec > 1: yield ')'
+    else:
+      raise TypeError('not a type expression: %r' % (te,))
+
+  fragments = []
+  stack = [pieces(te, prec)]
+  while stack:
+    try:
+      part = next(stack[-1])
+    except StopIteration:
+      stack.pop()
+    else:
+      if isinstance(part, str):
+        fragments.append(part)
+      else:
+        stack.append(pieces(*part))
+  return ''.join(fragments)
 
 def show_type(typeexpr, names=None, module=None):
   '''
