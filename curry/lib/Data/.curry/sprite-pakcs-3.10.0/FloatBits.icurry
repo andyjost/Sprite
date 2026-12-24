@@ -1,0 +1,7 @@
+interface Data.FloatBits where {
+import Prelude;
+bitsToFloat 1 :: Prelude.Int -> Prelude.Float;
+floatToBits 1 :: Prelude.Float -> Prelude.Int;
+hiding data Prelude.Int;
+hiding data Prelude.Float
+}

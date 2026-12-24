@@ -1,0 +1,10 @@
+{- AbstractCurry 3.0 -}
+CurryProg "Data.Hash"
+[]
+Nothing
+ []
+ []
+ []
+ [CFunc ("Data.Hash","xxh3_128Words") 1 Public (CQualType (CContext []) (CFuncType (CTApply (CTCons ("Prelude","[]")) (CTCons ("Prelude","Int"))) (CTCons ("Prelude","Int")))) [],
+  CFunc ("Data.Hash","wordHashScheme") 0 Public (CQualType (CContext []) (CTApply (CTCons ("Prelude","[]")) (CTCons ("Prelude","Char")))) [CRule [] (CSimpleRhs (CLit (CStringc "sprite-words-xxh3-128-draft1")) [])]]
+ []

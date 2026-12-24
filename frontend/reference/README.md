@@ -1,11 +1,16 @@
 # PAKCS front-end references
 
 `2.0.0/` and `3.1.0/` contain the FlatCurry (`.fcy`), interfaces (`.fint`)
-and translated ICurry (`.icy`) of all 30 current `curry/lib` modules. They
-were generated offline from clean source copies by the installed front ends
-of PAKCS 3.4.1 and 3.10.0 respectively, then translated with Sprite's
+and translated ICurry (`.icy`) of all 32 current `curry/lib` modules. The
+original 30 were generated offline from clean source copies by the installed
+front ends of PAKCS 3.4.1 and 3.10.0 respectively, then translated with Sprite's
 rewriter and translator. Every Curry invocation used a timeout. No staged
 library products or compiler cache were used as input.
+
+`Data.Hash` and `Data.FloatBits` were added from configured `make stage`
+outputs generated with those same trusted binary digests. Their FlatCurry
+and interfaces are the front ends' output, and their ICurry uses Sprite's
+runtime route. The original reference products remain unchanged.
 
 Each manifest records the binary digest, upstream version, PAKCS version,
 flags and source/product digests. The matching Sprite installation supplied
