@@ -421,6 +421,94 @@ class TestFixToola(cytest.TestCase):
     for size, count in zip((64, 128), counts):
       self.assertLessEqual(count[2], 16 * size * size.bit_length())
 
+  def test_a_alias_mixed_update_work(self):
+    counts = []
+    # Four names give the review's ABB/ABb/AbB/Abb reproducer. Larger
+    # groups pin the work of each mixed update independently of setup.
+    for size in (4, 64, 128):
+      _interfaceview._views.clear()
+      work = [0, 0, 0, 0]
+      class Name(str):
+        def __gt__(self, other):
+          work[2] += 1
+          return str.__gt__(self, other)
+        def __ge__(self, other):
+          work[2] += 1
+          return str.__ge__(self, other)
+      names = sorted(Name('A' + ''.join('b' if number & (1 << bit) else 'B'
+                                      for bit in range((size - 1).bit_length())))
+                     for number in range(size))
+      generations = {name: SimpleNamespace(texts={'.fint': name.encode('ascii')})
+                     for name in names}
+      interp = SimpleNamespace(modules=dict.fromkeys(names[1:]))
+      paths, path_key = _interfaceview._paths, _interfaceview._path_key
+      stat_path, add = Path.stat, _interfaceview._Writers.add
+      def folded(library, outdir, name, suffix):
+        return paths(library, outdir, name.casefold(), suffix)
+      def inspected(path, *args, **kwds):
+        work[0] += 1
+        return stat_path(path, *args, **kwds)
+      def keyed(path, root):
+        work[1] += 1
+        return path_key(path, root)
+      def added(group, row):
+        work[3] += 1
+        return add(group, row)
+      phases = []
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]), \
+           mock.patch.object(_interfaceview, '_paths', folded), \
+           mock.patch.object(_interfaceview, '_path_key', keyed), \
+           mock.patch.object(_interfaceview._Writers, 'add', added), \
+           mock.patch.object(Path, 'stat', inspected):
+        for phase in ('initial', 'mixed', 'remove-winner', 'empty'):
+          if phase == 'mixed':
+            del interp.modules[names[-2]]
+            interp.modules[names[0]] = None
+          elif phase == 'remove-winner':
+            del interp.modules[names[-1]]
+          elif phase == 'empty':
+            interp.modules.clear()
+          before = work[:]
+          with _interfaceview.interface_view('.curry/frontend') as library:
+            phases.append(tuple(value - old for value, old in zip(work, before)))
+            state = next(entry[2] for entry in _interfaceview._views.values()
+                         if entry[1] == library)
+            expected = {(str(name), '.fint') for name in interp.modules}
+            # subTest keeps all sizes and phases visible on the broken
+            # baseline; checking just the maximum misses the mixed phase.
+            with self.subTest(size=size, phase=phase):
+              for path in folded(Path(library), Path('.curry/frontend'), names[0], '.fint'):
+                if expected:
+                  self.assertEqual(path.read_bytes(), max(expected)[0].encode('ascii'))
+                else:
+                  self.assertFalse(path.exists())
+              self.assertEqual(set(state.locations), expected)
+              self.assertEqual(len(state.writers), 2 if expected else 0)
+              for identity, group in state.writers.items():
+                self.assertEqual(group.identity, identity)
+                self.assertEqual(set(group.rows), expected)
+                self.assertEqual(set(group.positions), expected)
+                for index, row in enumerate(group.rows):
+                  self.assertEqual(group.positions[row], index)
+                  self.assertIn(group, state.locations[row].values())
+      counts.append(phases)
+      print('F6', size, 'initial/mixed/remove-winner/empty: stat, keys, comparisons, adds',
+            phases, flush=True)
+      with self.subTest(size=size, cost=True):
+        for phase in phases[1:3]:
+          self.assertLessEqual(phase[0], 24)
+          self.assertLessEqual(phase[1], 16)
+          self.assertLessEqual(phase[2], 16 * size.bit_length())
+          self.assertLessEqual(phase[3], 4)
+    for index in (0, 3):
+      self.assertLessEqual(counts[2][index][0], 2.1 * counts[1][index][0])
+      # Removal order is a set's iteration order; bound the heap work at
+      # each size instead of comparing two particular removal orders.
+      for size, phases in zip((4, 64, 128), counts):
+        self.assertLessEqual(phases[index][2], 16 * size * size.bit_length())
+
   def test_a_readonly_products(self):
     _interfaceview._views.clear()
     with tempfile.TemporaryDirectory() as directory:

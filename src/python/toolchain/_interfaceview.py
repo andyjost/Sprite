@@ -117,7 +117,7 @@ class _View:
       writers.discard(row)
     return locations
 
-  def conflicts(self, paths):
+  def conflicts(self, paths, keep_live=False):
     # Preserve the old sorted-write precedence when different spellings
     # identify one file. stat uses the same identity as samefile, without
     # enumerating distinct files that happen to have case-folded names.
@@ -131,11 +131,13 @@ class _View:
       group = self.writers.get((key, info.st_dev, info.st_ino))
       if group is not None:
         groups[relative] = group
-    # These files are about to be unlinked. Detach their old identities
-    # before the filesystem can reuse an inode for a different file.
+    # Detach identities only for files about to be unlinked. During
+    # removal, keep files with surviving writers indexed until the sorted
+    # rewrite, so a new alias joins their group instead of splitting it.
     for group in groups.values():
-      self.writers.pop(group.identity, None)
-      group.identity = None
+      if not keep_live or not group.rows:
+        self.writers.pop(group.identity, None)
+        group.identity = None
     return groups, {group.rows[0] for group in groups.values() if group.rows}
 
   def record(self, row, paths, groups):
@@ -270,9 +272,12 @@ def _view(outdir, loaded_only, sources=False):
         state.forget(row)
       for name, suffix in removed:
         paths = list(_paths(state.library, outdir, name, suffix))
-        _, conflicts = state.conflicts(paths)
+        groups, conflicts = state.conflicts(paths, keep_live=True)
         dirty.update(conflicts)
         for target in paths:
+          group = groups.get(os.path.relpath(target, state.root))
+          if group is not None and group.rows:
+            continue # The sorted rewrite will replace this surviving file.
           _unlink(target)
           parent = target.parent
           while parent != state.library:
