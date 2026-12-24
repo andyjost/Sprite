@@ -340,7 +340,7 @@ def _summaries(interp, module, currypath=None, retry=False):
 def optimize(interp, module, currypath=None, summaries=None):
   if summaries is None:
     summaries = _summaries(interp, module, currypath)
-  with interp._private_modules(), contextlib.ExitStack() as stack:
+  with interp._private_modules(module), contextlib.ExitStack() as stack:
     # The passes only need ICurry declarations, including for the local
     # module. Do not create runtime tables while holding a product lock.
     entries = [(module.fullname, module)] + [

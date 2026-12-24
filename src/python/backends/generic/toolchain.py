@@ -39,7 +39,7 @@ class ICurry2TargetSource(object):
     def capture():
       # Expression modules can leave the registry under the state lock alone.
       # Snapshot before reading descriptors; unrelated modules are not inputs.
-      modules = self.interp.modules.copy()
+      modules = self.interp._module_scope(icurry)
       inputs = {}
       pending = list(icurry.imports)
       while pending:
@@ -83,7 +83,7 @@ class ICurry2TargetSource(object):
           'the interpreter was reset during an import; import again')
     # Capture the view under the same hold as validation, raw materialization,
     # rendering and retirement. This also rejects an enclosing stale view.
-    with self.interp._private_modules():
+    with self.interp._private_modules(icurry):
       native = rt.Module.getall(self.interp._its)
       for name, module in self.interp.modules.items():
         if isinstance(module, CurryPackage):

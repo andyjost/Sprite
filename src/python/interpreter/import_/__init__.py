@@ -341,7 +341,7 @@ class ImportEx(object):
     # resolution by the materializer. Parent bindings wait until the
     # completed module is published below: parent objects are shared.
     registry = self.interp.modules
-    with self.interp._private_modules():
+    with self.interp._private_modules(imodule):
       with _provisionalModule(self.interp, imodule, commit=False, enclosing=transaction) as moduleobj:
         imodule._import_owner = getHandle(moduleobj).backend_handle
         imodule._import_session = session

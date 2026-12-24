@@ -240,9 +240,37 @@ class Interpreter(object):
       except RuntimeError: # This token was already reset.
         pass
 
+  def _module_scope(self, module):
+    '''Snapshot the loaded dependency closure and its namespace parents.'''
+    with self._state_lock:
+      registry = self.modules
+      result, seen = {}, set()
+      pending = list(module.imports)
+      while pending:
+        name = pending.pop()
+        if name in seen:
+          continue
+        seen.add(name)
+        dependency = registry.get(name)
+        if dependency is not None:
+          result[name] = dependency
+          raw = dependency if isinstance(dependency, icurry.IModule) else getHandle(dependency).icurry
+          if isinstance(raw, icurry.IModule):
+            pending.extend(raw.imports)
+      # Include the old binding, if any, and parents for provisional stores.
+      # A parent can itself be a module; its unrelated imports are not inputs.
+      for name in (module.fullname, *result):
+        for prefix in curryname.prefixes(name):
+          if prefix not in result and prefix in registry:
+            result[prefix] = registry[prefix]
+      return result
+
   @contextlib.contextmanager
-  def _private_modules(self):
-    token = self._module_view.set(self.modules.copy())
+  def _private_modules(self, module=None):
+    # A compiler/importer knows its inputs. General callers retain the full
+    # snapshot, including the old session after a concurrent reset.
+    snapshot = self.modules.copy() if module is None else self._module_scope(module)
+    token = self._module_view.set(snapshot)
     # As in _using_path, one interrupt must not skip restoration.
     try:
       try:
