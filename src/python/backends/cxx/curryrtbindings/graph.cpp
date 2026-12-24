@@ -665,6 +665,20 @@ namespace curryrt { namespace python
         }
       , reference
       , "The shared node of a character up to SMALL_CHAR_MAX.", curryrt::python::heap_access{});
+    mod.def("store_counters"
+      , []()
+        {
+          py::dict result;
+          result["copied_blocks"] = store_counters.copied_blocks;
+          result["allocated_blocks"] = store_counters.allocated_blocks;
+          result["read_blocks"] = store_counters.read_blocks;
+          result["iterated_blocks"] = store_counters.iterated_blocks;
+          result["released_blocks"] = store_counters.released_blocks;
+          result["union_hops"] = store_counters.union_hops;
+          return result;
+        }
+      , "Internal persistent-store work counts; cumulative for this process."
+      , curryrt::python::heap_access{});
     mod.def("gc_collections", &gc_num_collections
       , "The number of collections run so far.", curryrt::python::heap_access{});
     mod.def("gc_backend", &gc_backend_name

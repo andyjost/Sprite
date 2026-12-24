@@ -3294,6 +3294,14 @@
         "tests": 14
       }
     },
+    "unit_stores.py": {
+      "cxx": {
+        "duration_s": 5.5,
+        "failures": 0,
+        "peak_rss_mb": 372,
+        "tests": 10
+      }
+    },
     "unit_stream.py": {
       "cxx": {
         "duration_s": 3.5,
