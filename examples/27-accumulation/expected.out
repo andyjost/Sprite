@@ -1,5 +1,6 @@
 % python go.py
 ((T | F) & !F)
+And (Or T F) (Not F)
 shape     nodes  render steps  renderAcc steps
 chain       256         50044              257
 chain       512        198396              513

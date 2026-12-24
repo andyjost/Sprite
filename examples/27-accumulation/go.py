@@ -8,6 +8,9 @@ formula = A.And(A.Or(A.T, A.F), A.Not(A.F))
 text = curry.eval(A.renderAcc(formula)).one()
 assert text == curry.eval(A.render(formula)).one() == '((T | F) & !F)'
 print(text)
+tree = curry.eval(A.parseAcc(text)).one()
+assert tree == curry.eval(A.parse(text)).one() == formula
+print(tree)
 
 def chain(leaves):
     tree = A.T
@@ -26,6 +29,15 @@ def measure(renderer, formula):
     before = curry.stats()['steps']
     text = curry.eval(goal).one()
     return text, curry.stats()['steps'] - before
+
+# Check the parsing cost on two small chains without adding a second table.
+for leaves in (2, 4):
+    small = chain(leaves)
+    rendered = curry.eval(A.renderAcc(small)).one()
+    parsed, parse_steps = measure(A.parse, rendered)
+    parsed_acc, parse_acc_steps = measure(A.parseAcc, rendered)
+    assert parsed == parsed_acc == small
+    assert 0 < parse_acc_steps < parse_steps
 
 print('shape     nodes  render steps  renderAcc steps')
 for name, build in [('chain', chain), ('balanced', balanced)]:

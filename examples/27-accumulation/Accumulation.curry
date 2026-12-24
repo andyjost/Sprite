@@ -19,3 +19,10 @@ renderOnto F rest = 'F':rest
 renderOnto (Not p) rest = '!':renderOnto p rest
 renderOnto (And p q) rest = '(':renderOnto p (' ':'&':' ':renderOnto q (')':rest))
 renderOnto (Or p q) rest = '(':renderOnto p (' ':'|':' ':renderOnto q (')':rest))
+
+-- The same functional pattern parses with either renderer.
+parse :: String -> Formula
+parse (render p) = p
+
+parseAcc :: String -> Formula
+parseAcc (renderAcc p) = p

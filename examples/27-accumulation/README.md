@@ -53,6 +53,30 @@ The module handles `F`, `Not` and `Or` the same way. With just a formula
 as its argument, `renderOnto p` is a function from the rest of the text
 to the completed text; this is the `ShowS` idiom.
 
+Does the parser of the introduction still work? Yes, with the same rule
+and the new renderer in the pattern.
+
+```curry
+parse (render p) = p
+parseAcc (renderAcc p) = p
+```
+
+From Python, you get the original formula back.
+
+```python
+tree = curry.eval(A.parseAcc('((T | F) & !F)')).one()
+print(tree)
+assert tree == formula
+```
+
+```text
+And (Or T F) (Not F)
+```
+
+A functional pattern matches whatever its function can produce, and both
+renderers produce the same text. The accumulating form also parses in
+fewer rewrite steps, though both parsers remain toys for long inputs.
+
 [go.py](go.py) builds a left-nested chain and a balanced tree in Python,
 each with an outer `Not`. Sizes count every constructor occurrence,
 including leaves. It checks that both renderers agree and subtracts
