@@ -47,6 +47,8 @@ class CurryModule(types.ModuleType):
     self = types.ModuleType.__new__(cls, imodule.name)
     setattr(self, '.icurry', imodule)
     setattr(self, '.symbols', {})
+    # Public wrappers own their module; raw symbol metadata must stay weak.
+    setattr(self, '.public_symbols', {})
     setattr(self, '.types', {})
     setattr(self, '.backend_handle', None)
     setattr(self, '.interp', interp)
@@ -72,23 +74,39 @@ class CurryModule(types.ModuleType):
   def __getattribute__(self, name):
     value = types.ModuleType.__getattribute__(self, name)
     if isinstance(value, CurryNodeInfo):
-      from .terms import check_module
-      check_module(self)
-      from .classes import module_symbol
-      return module_symbol(value, self)
+      state = types.ModuleType.__getattribute__(self, '__dict__')
+      cached = state['.public_symbols'].get(value)
+      if cached is not None:
+        public, symbol, cls = cached
+        if symbol._module is self and (cls is None or cls.symbol is symbol):
+          # A reset also invalidates modules removed from the registry.
+          # Missing private state must use check_module's AttributeError,
+          # not the dictionary's KeyError. Keep stale before reentrancy.
+          try:
+            live = state['.session'] is state['.interp']._session
+          except KeyError:
+            live = False
+          if not live or state.get('.retired', False):
+            from .terms import check_module
+            check_module(self)
+          locking.check_entry()
+          return public if public is cls else _copy_module_value(public)
+      return _read_module_symbol(self, value)
     return value
 
   def __getattr__(self, name):
     if name.startswith('.') or name.startswith('__') and name.endswith('__'):
       raise AttributeError(name)
-    from ..exceptions import SymbolLookupError
     symbols = getattr(self, '.symbols')
     if name in symbols:
-      value = symbols[name]
-      from .terms import check_module
-      check_module(self)
-      from .classes import module_symbol
-      return module_symbol(value, self)
+      info = symbols[name]
+      public = _read_module_symbol(self, info)
+      if not getattr(info.icurry, 'is_private', False):
+        # Apostrophized names can use the ordinary attribute path too.
+        # Store metadata so later reads still pass through the lifetime guard.
+        types.ModuleType.__getattribute__(self, '__dict__').setdefault(name, info)
+      return public
+    from ..exceptions import SymbolLookupError
     if name in getattr(self, '.types'):
       raise SymbolLookupError(
           "%r is a type: curry.info(%s).types[%r]" % (name, self.__name__, name)
@@ -235,6 +253,32 @@ class CurryNodeInfo(object):
     if self.info.tag == T_CONSTR:
       return '<curry constraint>'
     return '<invalid curry node>'
+
+
+def _read_module_symbol(module, info):
+  from .terms import check_module
+  check_module(module)
+  # Private names stay on the fallback path; reuse their cached wrappers too.
+  cached = getattr(module, '.public_symbols').get(info)
+  if cached is not None:
+    public, symbol, cls = cached
+    if symbol._module is module and (cls is None or cls.symbol is symbol):
+      locking.check_entry()
+      return public if public is cls else _copy_module_value(public)
+  from .classes import module_symbol
+  return module_symbol(info, module)
+
+
+def _copy_module_value(value):
+  '''Keep fresh wrappers and nullary computations on a cached symbol read.'''
+  result = object.__new__(type(value))
+  state = value.__dict__.copy()
+  if state['_fresh_computation']:
+    state['_node'] = state['_node'].copy()
+    if '_typed_node' in state:
+      state['_typed_node'] = state['_typed_node'].copy()
+  object.__setattr__(result, '__dict__', state)
+  return result
 
 
 def _raw_symbol(module, name):

@@ -1,0 +1,11 @@
+#!/bin/bash
+# Count rewrites with JIT off by default; accept the caller's flags.
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${SPRITE_HOME:=$(cd ../.. && pwd)/install}"
+export SPRITE_HOME
+export SPRITE_INTERPRETER_FLAGS="${SPRITE_INTERPRETER_FLAGS:-backend:cxx,jit:off}"
+export LC_ALL=C.UTF-8 PYTHONIOENCODING=utf-8
+unset CURRYPATH
+echo '% python go.py'
+"$SPRITE_HOME/bin/python" go.py
