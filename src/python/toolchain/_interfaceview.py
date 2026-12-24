@@ -1,22 +1,125 @@
 """Private library interfaces for front-end and translator commands."""
 from contextlib import contextmanager
 from pathlib import Path
-import atexit
 import hashlib
 import shutil
 import os
+import stat
+import sys
 import tempfile
+import weakref
 from .. import config
+from ..utility.locking import Lock
 
 
 _views = {}
-_products = {}
+_slots = {}
+_lock = Lock()
 
 
 def _remove_view(owner, directory):
   # A fork child must not remove a view still in use by its parent.
   if os.getpid() == owner:
-    shutil.rmtree(directory, ignore_errors=True)
+    def retry(function, path, unused):
+      try:
+        os.chmod(path, stat.S_IRWXU)
+        function(path)
+      except (OSError, TypeError):
+        pass # Cleanup remains best effort, as before.
+    if sys.version_info >= (3, 12):
+      shutil.rmtree(directory, onexc=retry)
+    else:
+      shutil.rmtree(directory, onerror=retry)
+
+
+def _unlink(path):
+  try:
+    path.unlink(missing_ok=True)
+  except PermissionError:
+    # copy2 preserves read-only source modes. Windows requires clearing
+    # the private copy's read-only bit before replacing or retiring it.
+    path.chmod(path.stat().st_mode | stat.S_IWUSR)
+    path.unlink(missing_ok=True)
+
+
+class _View:
+  def __init__(self, outdir, layout):
+    work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
+    self.cleanup = weakref.finalize(self, _remove_view, os.getpid(), work)
+    self.root = work / 'interfaces-0'
+    self.serial = 0
+    self.library = self.root.joinpath(*(['parent'] * outdir.parts.count('..')))
+    self.library.mkdir(parents=True)
+    self.layout = layout
+    self.products = {}
+    self.locations = {}
+    self.writers = {}
+    self.users = 0
+
+  def relocate(self, outdir):
+    # Retire the old spelling without recopying its contents. A timestamp
+    # or content change still gives callers a different view path.
+    self.serial += 1
+    root = self.root.with_name('interfaces-%d' % self.serial)
+    self.root.rename(root)
+    self.root = root
+    self.library = root.joinpath(*(['parent'] * outdir.parts.count('..')))
+
+  def forget(self, row):
+    for key in self.locations.pop(row, ()):
+      writers = self.writers[key]
+      del writers[row]
+      if not writers:
+        del self.writers[key]
+
+  def conflicts(self, paths, current):
+    # Preserve the old sorted-write precedence when different spellings
+    # identify one file (for example, on a case-insensitive filesystem).
+    for path in paths:
+      _, key = _path_key(path, self.root)
+      last = None
+      for row, relative in self.writers.get(key, {}).items():
+        if row in current and (last is None or row > last):
+          try:
+            if path.samefile(self.root / relative):
+              last = row
+          except FileNotFoundError:
+            pass
+      if last is not None:
+        yield last
+
+  def record(self, row, paths):
+    keys = self.locations[row] = set()
+    for path in paths:
+      relative, key = _path_key(path, self.root)
+      keys.add(key)
+      self.writers.setdefault(key, {})[row] = relative
+
+
+def _path_key(path, root):
+  relative = os.path.relpath(path, root)
+  # This only selects candidates. samefile confirms actual aliases, so
+  # case-sensitive filesystems keep distinct files with these spellings.
+  return relative, relative.casefold()
+
+
+def _retire(key):
+  # Called under the file-only lock. Four slots retain the most recent
+  # library/loaded and interface/source views; other views need a reader.
+  entry = _views.get(key)
+  if entry is not None and not entry[2].users and key not in _slots.values():
+    del _views[key]
+
+
+def _paths(library, outdir, name, suffix):
+  parts = name.split('.')
+  target = Path(str(library.joinpath(*parts)) + suffix)
+  yield target
+  if suffix != '.curry':
+    nested = library.joinpath(*(outdir.parts[1:] if outdir.anchor else outdir.parts), *parts)
+    nested = Path(str(nested) + suffix)
+    if nested != target:
+      yield nested
 
 
 def interface_view(outdir, sources=False):
@@ -37,8 +140,6 @@ def loaded_interface_view(outdir, search, sources=False):
 
 @contextmanager
 def _view(outdir, loaded_only, sources=False):
-  if not _views:
-    _products.clear()
   outdir = Path(outdir)
   products = []
   from ._findcurry import _translation_interp, loaded_source, loaded_generation
@@ -81,46 +182,73 @@ def _view(outdir, loaded_only, sources=False):
         stat = product.stat()
         products.append((name, suffix, product, stat.st_mtime_ns,
                          hashlib.sha256(product.read_bytes()).digest()))
-  key = (tuple((name, suffix, digest) for name, suffix, _, _, digest in products), os.getpid(), config.installed_path('curry', 'lib'),
-         config.frontend_subdir(), config.intermediate_subdir(), str(outdir))
   stamp = [(name, suffix, time, digest)
            for name, suffix, _, time, digest in products]
-  cached = _views.get(key)
-  if cached and cached[0] == stamp and Path(cached[1]).is_dir():
-    yield cached[1]
-    return
-  # Translation can hold a product lock: allocating this file-only view
-  # must not enter the native metadata gate.
-  work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
-  atexit.register(_remove_view, os.getpid(), work)
-  library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))
-  library.mkdir(parents=True)
-  for name, suffix, product, time, digest in products:
-    parts = name.split('.')
-    target = library.joinpath(*parts)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target = Path(str(target) + suffix)
-    # A larger view needs new directory entries, not another copy of every
-    # unchanged interface. Publish only complete files; concurrent builders
-    # can safely publish different files for the same immutable product.
-    product_key = (os.getpid(), name, suffix, time, digest)
-    previous = _products.get(product_key)
-    if previous is not None and previous.is_file():
-      os.link(previous, target)
+  layout = (os.getpid(), config.installed_path('curry', 'lib'),
+            config.frontend_subdir(), config.intermediate_subdir(), str(outdir))
+  key = layout, tuple(stamp)
+  slot = loaded_only, sources
+  # Translation can hold a product lock. This mutex protects only private
+  # files and never enters the native metadata gate or spans a translation.
+  with _lock:
+    previous = _slots.get(slot)
+    cached = _views.get(key)
+    if cached is not None and Path(cached[1]).is_dir():
+      state = cached[2]
     else:
-      if isinstance(product, bytes):
-        target.write_bytes(product)
+      idle = _views.get(previous)
+      if idle is not None and not idle[2].users and \
+          idle[2].layout == layout and idle[2].library.is_dir():
+        state = idle[2]
+        # Remove the old key before editing. A failed update is not cached.
+        del _views[previous]
+        state.relocate(outdir)
       else:
-        shutil.copy2(product, target)
-      if suffix == '.curry':
-        os.utime(target, (0, 0))
-      _products[product_key] = target
-    if suffix == '.curry':
-      continue
-    nested = library.joinpath(*(outdir.parts[1:] if outdir.anchor else outdir.parts), *parts)
-    nested = Path(str(nested) + suffix)
-    if nested != target:
-      nested.parent.mkdir(parents=True, exist_ok=True)
-      os.link(target, nested)
-  _views[key] = stamp, str(library)
-  yield str(library)
+        state = _View(outdir, layout)
+      current = {(name, suffix): (time, digest) for name, suffix, time, digest in stamp}
+      dirty = set()
+      for name, suffix in state.products.keys() - current.keys():
+        state.forget((name, suffix))
+        paths = list(_paths(state.library, outdir, name, suffix))
+        dirty.update(state.conflicts(paths, current))
+        for target in paths:
+          _unlink(target)
+          parent = target.parent
+          while parent != state.library:
+            try:
+              parent.rmdir()
+            except OSError:
+              break # A directory still used by another product.
+            parent = parent.parent
+      for name, suffix, product, time, digest in products:
+        row = name, suffix
+        if state.products.get(row) == (time, digest) and row not in dirty:
+          continue
+        paths = list(_paths(state.library, outdir, name, suffix))
+        dirty.update(state.conflicts(paths, current))
+        state.forget(row)
+        target = paths[0]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _unlink(target)
+        if isinstance(product, bytes):
+          target.write_bytes(product)
+        else:
+          shutil.copy2(product, target)
+        if suffix == '.curry':
+          os.utime(target, (0, 0))
+        for nested in paths[1:]:
+          nested.parent.mkdir(parents=True, exist_ok=True)
+          _unlink(nested)
+          shutil.copy2(target, nested)
+        state.record(row, paths)
+      state.products = current
+      _views[key] = stamp, str(state.library), state
+    _slots[slot] = key
+    state.users += 1
+    _retire(previous)
+  try:
+    yield str(state.library)
+  finally:
+    with _lock:
+      state.users -= 1
+      _retire(key)

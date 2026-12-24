@@ -461,9 +461,14 @@ class Resolver:
 
   def refresh(self):
     module = self.module
-    self.local = set(module.functions) | {
-        ctor.name for datatype in module.types.values()
-        for ctor in datatype.constructors}
+    self.local = set(module.functions)
+    self.local_tags = {}
+    for datatype in module.types.values():
+      for tag, ctor in enumerate(datatype.constructors):
+        name = ctor.name
+        self.local.add(name)
+        # The former lookup chose the first match in declaration order.
+        self.local_tags.setdefault(name, tag)
 
   def symbol(self, name):
     prefix = self.module.fullname + '.'
@@ -474,10 +479,8 @@ class Resolver:
   def tag(self, name):
     ref = self.symbol(name)
     if ref[1] == self.module.fullname:
-      for datatype in self.module.types.values():
-        for tag, ctor in enumerate(datatype.constructors):
-          if ctor.name == ref[2]:
-            return tag
+      if ref[2] in self.local_tags:
+        return self.local_tags[ref[2]]
     return self.tags[name]
 
   def datatype(self, name):

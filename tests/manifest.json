@@ -982,12 +982,12 @@
     },
     "unit_fixtoola.py": {
       "cxx": {
-        "duration_s": 20.5,
+        "duration_s": 22.0,
         "failures": 0,
         "measured_on_cores": 24,
         "measured_on_mem_gb": 123,
-        "peak_rss_mb": 194,
-        "tests": 4
+        "peak_rss_mb": 316,
+        "tests": 15
       }
     },
     "unit_flat2icurry.py": {

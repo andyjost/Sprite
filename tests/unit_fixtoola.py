@@ -2,15 +2,18 @@
 import cytest # from ./lib; must be first
 import curry
 from curry import cache, config, icurry
-from curry.backends.cxx import image
+from curry.backends.cxx import bytecode, image
 from curry.toolchain import _findcurry, _interfaceview
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 import hashlib
+import errno
 import os
+import stat
 import sys
 import tempfile
+import unittest
 
 
 class TestFixToola(cytest.TestCase):
@@ -22,7 +25,389 @@ class TestFixToola(cytest.TestCase):
     self.addCleanup(cache.reset)
     self.addCleanup(env.stop)
 
+  def test_a_link_exhaustion(self):
+    # Model the documented per-file link limit without needing Windows or
+    # a special filesystem. Keep A fixed while B changes on every pair.
+    _interfaceview._views.clear()
+    generations = {}
+    interp = SimpleNamespace(modules={'A': None, 'B': None})
+    link = os.link
+    def limited(source, target):
+      if Path(source).stat().st_nlink >= 1024:
+        raise OSError(errno.EMLINK, 'simulated hard-link limit')
+      link(source, target)
+    generations['A'] = SimpleNamespace(texts={'.fint': b'A', '.icurry': b'A'})
+    generations['Library'] = SimpleNamespace(texts={'.fint': b'library'})
+    completed = 0
+    try:
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=['Library']), \
+           mock.patch.object(os, 'link', limited):
+        for number in range(257):
+          generations['B'] = SimpleNamespace(texts={
+              '.fint': str(number).encode('ascii'), '.icurry': b'B'})
+          with _interfaceview.interface_view('.curry/frontend') as library, \
+               _interfaceview.loaded_interface_view('.curry/frontend', []) as loaded:
+            for root in (library, loaded):
+              self.assertEqual((Path(root) / 'A.fint').read_bytes(), b'A')
+              self.assertEqual((Path(root) / 'B.fint').read_bytes(),
+                               str(number).encode('ascii'))
+          completed += 1
+    finally:
+      print('F2 completed view pairs', completed, flush=True)
+
+  def test_a_links_unsupported(self):
+    _interfaceview._views.clear()
+    generation = SimpleNamespace(texts={'.fint': b'interface'})
+    interp = SimpleNamespace(modules={'Unsupported': None})
+    with _findcurry.resolving(interp), \
+         mock.patch.object(_findcurry, 'loaded_generation', return_value=generation), \
+         mock.patch.object(config, 'syslibs', return_value=[]), \
+         mock.patch.object(os, 'link', side_effect=OSError(errno.EPERM, 'links unsupported')):
+      with _interfaceview.interface_view('.curry/frontend') as library:
+        self.assertEqual((Path(library) / 'Unsupported.fint').read_bytes(), b'interface')
+        self.assertEqual((Path(library) / '.curry/frontend/Unsupported.fint').read_bytes(),
+                         b'interface')
+
+  @unittest.expectedFailure # F1: no registry delta or source-validation decision.
+  def test_b_interface_metadata_growth(self):
+    counts = []
+    class Registry(dict):
+      visits = 0
+      def copy(self):
+        self.visits += len(self)
+        return super().copy()
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      generations = {}
+      interp = SimpleNamespace(modules=Registry())
+      hashed = 0
+      operations = 0
+      sha256 = hashlib.sha256
+      link = os.link
+      def digest(data):
+        nonlocal hashed
+        hashed += len(data)
+        return sha256(data)
+      def linked(source, target):
+        nonlocal operations
+        operations += 1
+        return link(source, target)
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]), \
+           mock.patch.object(hashlib, 'sha256', digest), \
+           mock.patch.object(os, 'link', linked):
+        for number in range(size):
+          name = 'Growth%d' % number
+          generations[name] = SimpleNamespace(
+              texts={'.fint': b'f' * 32, '.icurry': b'i' * 32})
+          interp.modules[name] = None
+          with _interfaceview.interface_view('.curry/frontend') as library, \
+               _interfaceview.loaded_interface_view('.curry/frontend', []) as loaded:
+            self.assertEqual((Path(library) / (name + '.fint')).read_bytes(), b'f' * 32)
+            self.assertEqual((Path(loaded) / (name + '.icurry')).read_bytes(), b'i' * 32)
+      roots = {entry[1] for entry in _interfaceview._views.values()}
+      entries = sum(sum(1 for _ in Path(root).rglob('*')) for root in roots)
+      rows = sum(len(entry[0]) for entry in _interfaceview._views.values())
+      counts.append((hashed, operations, entries, rows, interp.modules.visits))
+      print('F1', size, 'hashed, links, retained entries, rows, registry visits', counts[-1], flush=True)
+    for small, large in zip(*counts):
+      self.assertLessEqual(large, 2.1 * small)
+
+  def test_b_interface_version_retention(self):
+    counts = []
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      generations = {}
+      interp = SimpleNamespace(modules={'Versioned': None})
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]):
+        for number in range(size):
+          text = str(number).encode('ascii')
+          generations['Versioned'] = SimpleNamespace(texts={'.fint': text, '.icurry': text})
+          with _interfaceview.interface_view('.curry/frontend') as library:
+            self.assertEqual((Path(library) / 'Versioned.fint').read_bytes(), text)
+      counts.append(sum(len(entry[0]) for entry in _interfaceview._views.values()))
+      print('F1', size, 'retained product versions', counts[-1], flush=True)
+    self.assertEqual(counts, [2, 2])
+
+  def test_a_interface_copy_work(self):
+    counts = []
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      generations = {}
+      interp = SimpleNamespace(modules={})
+      written = 0
+      operations = 0
+      write_bytes = Path.write_bytes
+      copy2 = _interfaceview.shutil.copy2
+      mkdir = Path.mkdir
+      rename = Path.rename
+      unlink = Path.unlink
+      def write(path, data):
+        nonlocal written
+        written += len(data)
+        return write_bytes(path, data)
+      def copy(source, target):
+        nonlocal written
+        written += Path(source).stat().st_size
+        return copy2(source, target)
+      def directory(path, *args, **kwds):
+        nonlocal operations
+        operations += 1
+        return mkdir(path, *args, **kwds)
+      def moved(path, target):
+        nonlocal operations
+        operations += 1
+        return rename(path, target)
+      def removed(path, *args, **kwds):
+        nonlocal operations
+        operations += 1
+        return unlink(path, *args, **kwds)
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]), \
+           mock.patch.object(os, 'link', side_effect=OSError(errno.EPERM, 'links unsupported')), \
+           mock.patch.object(Path, 'write_bytes', write), \
+           mock.patch.object(Path, 'mkdir', directory), \
+           mock.patch.object(Path, 'rename', moved), \
+           mock.patch.object(Path, 'unlink', removed), \
+           mock.patch.object(_interfaceview.shutil, 'copy2', copy):
+        for number in range(size):
+          name = 'Copies%d' % number
+          generations[name] = SimpleNamespace(texts={'.fint': b'f' * 32, '.icurry': b'i' * 32})
+          interp.modules[name] = None
+          with _interfaceview.interface_view('.curry/frontend') as library, \
+               _interfaceview.loaded_interface_view('.curry/frontend', []) as loaded:
+            for root in (library, loaded):
+              self.assertEqual((Path(root) / (name + '.fint')).read_bytes(), b'f' * 32)
+              self.assertEqual((Path(root) / '.curry/frontend' / (name + '.icurry')).read_bytes(), b'i' * 32)
+      entries = sum(sum(1 for _ in Path(entry[1]).rglob('*'))
+                    for entry in _interfaceview._views.values())
+      counts.append((written, operations, entries))
+      print('F2', size, 'bytes copied, mkdir/rename/unlink calls, retained entries', counts[-1], flush=True)
+    self.assertEqual([count[0] for count in counts], [128 * 64, 128 * 128])
+    for small, large in zip(*counts):
+      self.assertLessEqual(large, 2.1 * small)
+
+  def test_a_active_views_and_retirement(self):
+    _interfaceview._views.clear()
+    generations = {'Nested.A': SimpleNamespace(texts={'.fint': b'first'})}
+    interp = SimpleNamespace(modules={'Nested.A': None})
+    with _findcurry.resolving(interp), \
+         mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+         mock.patch.object(config, 'syslibs', return_value=[]):
+      with _interfaceview.interface_view('.curry/frontend') as first:
+        generations['Nested.A'] = SimpleNamespace(texts={'.fint': b'second'})
+        with _interfaceview.interface_view('.curry/frontend') as second:
+          self.assertNotEqual(first, second)
+          self.assertEqual((Path(first) / 'Nested/A.fint').read_bytes(), b'first')
+          self.assertEqual((Path(second) / 'Nested/A.fint').read_bytes(), b'second')
+        self.assertTrue(Path(first).is_dir())
+      self.assertFalse(Path(first).exists())
+      # Retirement removes both copies and empty package directories.
+      del generations['Nested.A']
+      interp.modules.clear()
+      with _interfaceview.interface_view('.curry/frontend') as empty:
+        self.assertNotEqual(empty, second)
+        self.assertFalse(Path(second).exists())
+        self.assertEqual(list(Path(empty).rglob('*')), [])
+    _interfaceview._views.clear()
+    self.assertFalse(Path(empty).exists())
+
+  def test_a_retired_product_work(self):
+    counts = []
+    for size in (64, 128):
+      _interfaceview._views.clear()
+      generations = {'Delete.P%d.M' % n: SimpleNamespace(
+          texts={'.fint': b'f', '.icurry': b'i'}) for n in range(size)}
+      interp = SimpleNamespace(modules=dict.fromkeys(generations))
+      with _findcurry.resolving(interp), \
+           mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+           mock.patch.object(config, 'syslibs', return_value=[]):
+        with _interfaceview.interface_view('.curry/frontend'):
+          pass
+        interp.modules.clear()
+        unlinks = 0
+        directories = 0
+        renames = 0
+        unlink, rmdir, rename = Path.unlink, Path.rmdir, Path.rename
+        def removed(path, *args, **kwds):
+          nonlocal unlinks
+          unlinks += 1
+          return unlink(path, *args, **kwds)
+        def directory(path):
+          nonlocal directories
+          directories += 1
+          return rmdir(path)
+        def moved(path, target):
+          nonlocal renames
+          renames += 1
+          return rename(path, target)
+        with mock.patch.object(Path, 'unlink', removed), \
+             mock.patch.object(Path, 'rmdir', directory), \
+             mock.patch.object(Path, 'rename', moved):
+          with _interfaceview.interface_view('.curry/frontend') as empty:
+            self.assertEqual(list(Path(empty).rglob('*')), [])
+      counts.append((unlinks, directories, renames))
+      print('F2', size, 'unlink, rmdir, rename calls', counts[-1], flush=True)
+    self.assertEqual([count[0] for count in counts], [4 * 64, 4 * 128])
+    self.assertEqual([count[2] for count in counts], [1, 1])
+    for small, large in zip(*counts):
+      self.assertLessEqual(large, 2.1 * small)
+
+  def test_a_alias_write_precedence(self):
+    counts = []
+    for size in (8, 16):
+      _interfaceview._views.clear()
+      generations = {}
+      for number in range(size):
+        generations['ALIAS%d' % number] = SimpleNamespace(texts={'.fint': b'e'})
+        generations['Alias%d' % number] = SimpleNamespace(texts={'.fint': b'l'})
+      interp = SimpleNamespace(modules=dict.fromkeys(generations))
+      paths = _interfaceview._paths
+      write_bytes = Path.write_bytes
+      writes = 0
+      keys = 0
+      def folded(library, outdir, name, suffix):
+        # Model a case-insensitive filesystem using real ordinary files,
+        # so the test also runs on case-sensitive systems.
+        return paths(library, outdir, name.casefold(), suffix)
+      def write(path, data):
+        nonlocal writes
+        writes += 1
+        return write_bytes(path, data)
+      def profile(frame, event, arg):
+        nonlocal keys
+        if event == 'call' and frame.f_code.co_name == '_path_key':
+          keys += 1
+      sys.setprofile(profile)
+      try:
+        with _findcurry.resolving(interp), \
+             mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+             mock.patch.object(config, 'syslibs', return_value=[]), \
+             mock.patch.object(_interfaceview, '_paths', folded), \
+             mock.patch.object(Path, 'write_bytes', write):
+          for phase in ('initial', 'update', 'remove'):
+            if phase == 'update':
+              for number in range(size):
+                generations['ALIAS%d' % number] = SimpleNamespace(texts={'.fint': b'x'})
+            elif phase == 'remove':
+              for number in range(size):
+                del interp.modules['Alias%d' % number]
+            with _interfaceview.interface_view('.curry/frontend') as library:
+              for number in range(size):
+                for root in (Path(library), Path(library) / '.curry/frontend'):
+                  self.assertEqual((root / ('alias%d.fint' % number)).read_bytes(),
+                                   b'x' if phase == 'remove' else b'l')
+      finally:
+        sys.setprofile(None)
+      counts.append((writes, keys))
+      print('F2', size, 'alias pairs: writes, path keys', counts[-1], flush=True)
+    self.assertEqual(counts, [(40, 176), (80, 352)])
+
+  def test_a_readonly_products(self):
+    _interfaceview._views.clear()
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      source = root / '.curry' / config.intermediate_subdir() / 'Readonly.fint'
+      source.parent.mkdir(parents=True)
+      source.write_bytes(b'old')
+      source.chmod(stat.S_IRUSR)
+      generations = {}
+      interp = SimpleNamespace(modules={'Readonly': None})
+      unlink = Path.unlink
+      denied = []
+      def windows_unlink(path, *args, **kwds):
+        if path.is_file() and not path.stat().st_mode & stat.S_IWUSR:
+          denied.append(path)
+          raise PermissionError('simulated Windows read-only deletion')
+        return unlink(path, *args, **kwds)
+      try:
+        with _findcurry.resolving(interp), \
+             mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
+             mock.patch.object(config, 'syslibs', return_value=['Readonly']), \
+             mock.patch.object(config, 'installed_path', return_value=str(root)), \
+             mock.patch.object(Path, 'unlink', windows_unlink):
+          with _interfaceview.interface_view('.curry/frontend') as first:
+            self.assertEqual((Path(first) / 'Readonly.fint').read_bytes(), b'old')
+          generations['Readonly'] = SimpleNamespace(texts={'.fint': b'new'})
+          with _interfaceview.interface_view('.curry/frontend') as second:
+            for base in (Path(second), Path(second) / '.curry/frontend'):
+              self.assertEqual((base / 'Readonly.fint').read_bytes(), b'new')
+          self.assertEqual(len(denied), 2)
+      finally:
+        source.chmod(stat.S_IRUSR | stat.S_IWUSR)
+
+  def test_c_local_constructor_tags(self):
+    counts = []
+    for size in (64, 128):
+      constructors = [icurry.IConstructor('Local.C%d' % n, 0) for n in range(size)]
+      branches = [icurry.IConsBranch(ctor.fullname, 0,
+          icurry.IBlock([], [], icurry.IExempt())) for ctor in constructors]
+      function = icurry.IFunction('Local.f', 1, body=icurry.IBody(icurry.IBlock(
+          [icurry.IVarDecl(1)], [icurry.IVarAssign(1, icurry.IVarAccess(0, [0]))],
+          icurry.ICaseCons(1, branches))))
+      module = icurry.IModule('Local', [],
+          [icurry.IDataType('Local.T', constructors)], [function])
+      visits = {'refresh': 0, 'tag': 0}
+      name = icurry.IConstructor.name.fget
+      def counted(ctor):
+        parent = sys._getframe(1).f_code.co_name
+        if parent in visits:
+          visits[parent] += 1
+        # Comprehensions in refresh have a frame on older supported Python.
+        elif parent == '<setcomp>' and sys._getframe(2).f_code.co_name == 'refresh':
+          visits['refresh'] += 1
+        return name(ctor)
+      with mock.patch.object(icurry.IConstructor, 'name', property(counted)):
+        resolver = image.Resolver(SimpleNamespace(modules={}), module)
+        code = bytecode.compile_function(function, resolver)
+      counts.append(visits.copy())
+      print('F3', size, 'constructor name reads', visits, flush=True)
+      case = code.code.index(bytecode.OP['CASE_CONS'])
+      self.assertEqual(code.code[case + 3], size)
+      self.assertEqual(code.code[case + 4:case + 4 + size],
+                       list(range(case + 4 + size, case + 4 + 2 * size)))
+      self.assertEqual([resolver.tag(ctor.fullname) for ctor in constructors], list(range(size)))
+    self.assertEqual([count['tag'] for count in counts], [0, 0])
+    self.assertEqual([count['refresh'] for count in counts], [64, 128])
+
+  def test_c_local_tag_refresh_and_errors(self):
+    constructors = [icurry.IConstructor('Local.' + name, 0) for name in ('A', 'B')]
+    datatype = icurry.IDataType('Local.T', constructors)
+    function = icurry.IFunction('Local.f', 0, body=icurry.IExternal('Local.f'))
+    module = icurry.IModule('Local', [], [datatype], [function])
+    resolver = image.Resolver(SimpleNamespace(modules={}), module)
+    resolver.references['Other.Alias'] = ('R', 'Local', 'B')
+    resolver.tags['Other.Alias'] = 7
+    self.assertEqual(resolver.tag('Other.Alias'), 1)
+    self.assertEqual(resolver.symbol('Local.A'), ('R', 'Local', 'A'))
+    self.assertEqual(resolver.datatype('Local.B'), ('T', 'Local', 'B'))
+    # Existing scans choose the first matching constructor, including a
+    # duplicate name in hand-built ICurry, and consult captured tags last.
+    duplicate = icurry.IDataType('Local.U', [icurry.IConstructor('Local.B', 0)])
+    duplicate.modulename = 'Local'
+    module.types['U'] = duplicate
+    resolver.refresh()
+    self.assertEqual(resolver.tag('Local.B'), 1)
+    datatype.constructors.reverse()
+    resolver.refresh()
+    self.assertEqual(resolver.tag('Other.Alias'), 0)
+    module.types.clear()
+    resolver.refresh()
+    self.assertEqual(resolver.tag('Other.Alias'), 7)
+    for missing in ('Local.A', 'Local.f', 'Missing.C'):
+      with self.subTest(missing=missing), self.assertRaises(KeyError) as error:
+        resolver.tag(missing)
+      self.assertEqual(str(error.exception), repr(missing))
+
   def test_interface_reproducer(self):
+    mode = cytest.interpret_mode()
+    print('interface reproducer mode', mode, flush=True)
     counts = []
     count = 0
     def profile(frame, event, arg):
@@ -32,7 +417,8 @@ class TestFixToola(cytest.TestCase):
         if parent.f_code.co_name == '_view' and parent.f_locals.get('name', '').startswith('Views'):
           count += len(frame.f_locals['data'])
     for n in (1024, 2048, 4096):
-      curry.reset(interpret='new')
+      curry.reset()
+      self.assertEqual(cytest.interpret_mode(), mode)
       count = 0
       modules = []
       sys.setprofile(profile)
@@ -48,7 +434,9 @@ class TestFixToola(cytest.TestCase):
           for suffix, data in _findcurry.loaded_generation(
               module.__name__, cytest.raw.interp()).texts.items()
           if suffix in ('.fint', '.icurry') and data is not None)
-      self.assertEqual(count, expected)
+      # The library and loaded-only views each retain their own regular
+      # copy; their nested copies are covered by test_a_interface_copy_work.
+      self.assertEqual(count, 2 * expected)
       for module in modules:
         self.assertEqual(curry.eval(module.f0).one(), 0)
         self.assertEqual(curry.eval(module.f127).one(), 127)
@@ -98,7 +486,9 @@ class TestFixToola(cytest.TestCase):
                 self.assertEqual((root / outdir / (name + suffix)).read_bytes(), text)
               previous.append(root)
           self.assertEqual(len(written), 3 * size)
-          self.assertFalse((previous[0] / (name + '.fint')).exists())
+          # Exited views are retired; the active-view test pins isolation
+          # while a translation still holds an earlier view.
+          self.assertFalse(previous[0].exists())
           source.write_bytes(b'changed')
           message = ('the source of module %s changed since it was loaded; '
                      'reset the interpreter and import again' % name)
@@ -108,6 +498,8 @@ class TestFixToola(cytest.TestCase):
           self.assertEqual(str(error.exception), message)
 
   def test_resolver_reproducer(self):
+    mode = cytest.interpret_mode()
+    print('resolver reproducer mode', mode, flush=True)
     counts = []
     totals = []
     count = 0
@@ -121,7 +513,8 @@ class TestFixToola(cytest.TestCase):
           if parent.f_locals.get('fullname', '').startswith('Resolver'):
             count += 1
     for n in (1024, 2048, 4096):
-      curry.reset(interpret='new')
+      curry.reset()
+      self.assertEqual(cytest.interpret_mode(), mode)
       count = 0
       total = 0
       modules = []
