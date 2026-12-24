@@ -58,9 +58,9 @@ class Parser(object):
   failed at import).  A comma ends an expression, and the closing delimiter
   ends the frame, whose value becomes a term of the frame below.
   '''
-  def __init__(self, text):
+  def __init__(self, text, *, nonfinite=False):
     self.text = text
-    self.tokens = list(lex.tokenize(self.text))
+    self.tokens = list(lex.tokenize(self.text, nonfinite=nonfinite))
 
   def parse(self):
     frames = [Frame(None)]

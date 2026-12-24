@@ -225,9 +225,36 @@ def _digest_file(hasher, path):
   hasher.update(b'\0')
 
 @synchronized(_memo_lock)
+def compiler_identity():
+  """Effective front end, memoized until reset (including wheel launchers)."""
+  if 'compiler_identity' not in _memo:
+    from importlib import metadata
+    hasher = hashlib.sha256()
+    program = config.curry_frontend()
+    if program:
+      try:
+        _digest_file(hasher, os.path.realpath(program))
+      except OSError:
+        hasher.update(b'unavailable')
+    # The installed wheel's launcher can remain byte-identical across upgrades.
+    # Include its native payload as well, on both translation routes.
+    try:
+      dist = metadata.distribution('curry-frontend')
+      hasher.update(dist.version.encode('ascii') + b'\0')
+      for name in ('curry-frontend', 'curry-frontend.exe'):
+        payload = dist.locate_file('curry_frontend/bin/' + name)
+        if os.path.isfile(payload):
+          _digest_file(hasher, payload)
+    except metadata.PackageNotFoundError:
+      pass
+    _memo['compiler_identity'] = hasher.hexdigest()
+  return _memo['compiler_identity']
+
+@synchronized(_memo_lock)
 def frontend_digest(tool=None):
   '''
-  A digest of the route from Curry to ICurry named by ``tool`` (see
+  Both routes include compiler_identity, including an installed native wheel
+  payload behind a stable launcher. A digest of the route from Curry to ICurry named by ``tool`` (see
   ``config.curry2icurry_tool``; the configured route by default).  For
   ``icurry`` it covers the name of the route, the content of the ``icurry``
   program, the front-end flags, and the sources of the binding
@@ -247,6 +274,7 @@ def frontend_digest(tool=None):
   if memokey not in _memo:
     hasher = hashlib.sha256()
     hasher.update(tool.encode('utf-8') + b'\0')
+    hasher.update(compiler_identity().encode('ascii'))
     try:
       if tool == 'icurry':
         program = config.icurry_tool()

@@ -7,6 +7,7 @@ Requires setuptools, wheel, and (for dynamic GMP) patchelf on Linux, or
 install_name_tool and codesign of the Xcode command line tools on macOS,
 where the executable is a Mach-O file and GMP comes from Homebrew.
 '''
+import hashlib
 import argparse
 import json
 import os
@@ -23,7 +24,7 @@ SYSTEM_LIBS = {
     'libc.so.6', 'libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'librt.so.1'
   , 'libutil.so.1', 'libgcc_s.so.1'
   }
-PACKAGING_VERSIONS = {'2.0.0': '2.0.0.post6', '3.1.0': '3.1.0.post2'}
+PACKAGING_VERSIONS = {'2.0.0': '2.0.0.post6', '3.1.0': '3.1.0.post3'}
 # Mach-O 64-bit, little-endian magic and the cputype field that follows it.
 MACHO_MAGIC_64 = b'\xcf\xfa\xed\xfe'
 MACHO_CPUTYPES = {0x0100000c: 'arm64', 0x01000007: 'x86_64'}
@@ -247,6 +248,22 @@ def bundle(binary, destination, licenses):
   return info
 
 
+def patch_provenance(binary, version):
+  """Verify the build's patch receipt against the unmodified input binary."""
+  receipt = binary.with_name('patches.json')
+  if not receipt.is_file() and version == '2.0.0':
+    return {}
+  info = json.loads(receipt.read_text())
+  if info['binary_sha256'] != hashlib.sha256(binary.read_bytes()).hexdigest():
+    raise ValueError('patch receipt does not match the source-built binary')
+  patchdir = ROOT / 'patches' / version if version == '3.1.0' else ROOT / 'patches'
+  expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+      for p in sorted(patchdir.glob('*.patch'))}
+  if info['patches'] != expected:
+    raise ValueError('binary was not built with the complete recipe patch set')
+  return info['patches']
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('--binary', type=Path, required=True)
@@ -268,6 +285,7 @@ def main():
         raise ValueError('required license missing: ' + name)
     package = project / 'curry_frontend'
     info = bundle(args.binary.resolve(), package / 'bin', project / 'licenses')
+    info['patches'] = patch_provenance(args.binary.resolve(), info['version'])
     shutil.copytree(project / 'licenses', package / 'licenses')
     (package / 'build-info.json').write_text(json.dumps(info, indent=2) + '\n')
     (args.output / 'build-info.json').write_text(json.dumps(info, indent=2) + '\n')

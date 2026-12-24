@@ -36,18 +36,10 @@ namespace curryrt
       return id < fp.capacity() ? fp.test_no_check(id) : UNDETERMINED;
     }
 
-    // The root of the group of ``i`` in C, without path compression.
+    // The public representative, read without writes or path compression.
     xid_type group_root(Configuration const * C, xid_type i)
     {
-      auto const & data = C->strict_constraints->data;
-      size_t hops = 0;
-      auto item = data.find(i);
-      while(item != data.end() && item->second.parent != i && ++hops < 1000000)
-      {
-        i = item->second.parent;
-        item = data.find(i);
-      }
-      return i;
+      return C->strict_constraints->root(i);
     }
 
     // The entries of a fingerprint, read from the blocks of its tree (see
@@ -321,6 +313,14 @@ namespace curryrt
     {
       std::sort(ids.begin(), ids.end());
       return list_text(ids);
+    }
+
+    std::string ids_text(DenseMap<xid_type> const & ids)
+    {
+      std::vector<xid_type> keys;
+      keys.reserve(ids.size());
+      for(auto const & entry: ids) keys.push_back(entry.first);
+      return list_text(keys);
     }
 
     std::string path_text(PathList const & path)
