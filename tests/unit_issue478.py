@@ -75,6 +75,67 @@ class TestIssue478(cytest.TestCase):
     finally:
       setattr(m, '.retired', False)
 
+  def test_overflow_waits_for_all_argument_checks(self):
+    m = curry.compile('''
+      f :: Float -> Bool -> Int
+      f x y = 0
+      first :: Bool -> Float -> Float -> Int
+      first a b c = 0
+      middle :: Float -> Bool -> Float -> Int
+      middle a b c = 0
+      last :: Float -> Float -> Bool -> Int
+      last a b c = 0
+      data First = First Bool Float Float
+      data Middle = Middle Float Bool Float
+      data Last = Last Float Float Bool
+      ''')
+    cases = [(m.f, [1.0, True], 1)]
+    for names in (('first', 'middle', 'last'), ('First', 'Middle', 'Last')):
+      for bad, name in enumerate(names):
+        valid = [1.0, 1.0, 1.0]
+        valid[bad] = True
+        cases.append((getattr(m, name), valid, bad))
+    for function, valid, bad in cases:
+      symbol = function.symbol
+      for huge in set(range(len(valid))) - {bad}:
+        args = valid.copy()
+        args[bad], args[huge] = 1, 10 ** 400
+        with patch.object(builder.CallPlan, 'of', return_value=None):
+          with self.assertRaises(curry.ConversionError) as old:
+            function(*args)
+        for warm in (False, True):
+          with self.subTest(name=symbol.name, huge=huge, warm=warm):
+            symbol.__dict__.pop('_call_plan', None)
+            if warm:
+              function(*valid)
+            with self.assertRaises(type(old.exception)) as new:
+              function(*args)
+            self.assertEqual(str(new.exception), str(old.exception))
+            self.assertEqual(new.exception.where, old.exception.where)
+
+  def test_integer_derivation_is_not_published_after_reset(self):
+    interp = cytest.raw.interp()
+    initialize = terms.Term.__init__
+    def reset_after_construction(term, *args, **kwds):
+      initialize(term, *args, **kwds)
+      interp.reset()
+    metadata_of = terms._literal_metadata
+    def reset_before_publication(term):
+      metadata = metadata_of(term)
+      interp.reset()
+      return metadata
+    for owner, name, replacement in (
+        (terms.Term, '__init__', reset_after_construction),
+        (terms, '_literal_metadata', reset_before_publication)):
+      with self.subTest(interruption=name):
+        interp._integer_term_plan = None
+        with patch.object(owner, name, replacement):
+          old = curry.term(123)
+        self.assertIsNone(interp._integer_term_plan)
+        with self.assertRaises(curry.StaleError):
+          curry.typeof(old)
+        self.assertEqual(curry.eval(curry.term(456)).one(), 456)
+
 
 if __name__ == '__main__':
   unittest.main()

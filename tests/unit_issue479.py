@@ -92,6 +92,48 @@ class TestIssue479(cytest.TestCase):
       with self.assertRaises(curry.StaleError):
         curry.eval(old).one()
 
+  def test_surrogate_chars_cold_and_warm(self):
+    m = curry.compile('size :: [Char] -> Int\nsize xs = length xs')
+    size = m.size
+    for warm in (False, True):
+      cytest.raw.interp()._scalar_list_plans = None
+      size.symbol.__dict__.pop('_call_plan', None)
+      if warm:
+        curry.term([curry.Char('x')])
+        size([curry.Char('x')])
+      for text in ('\ud800', '\udfff', 'x\ud800\x00\U0001f600'):
+        with self.subTest(warm=warm, text=ascii(text)):
+          xs = [curry.Char(c) for c in text]
+          self.assertEqual(curry.eval(size(xs)).one(), len(xs))
+          term = curry.term(xs)
+          self.assertEqual(curry.typeof(term), '[Char]')
+          self.assertEqual(curry.eval(term).one(), text)
+
+  def test_list_conversion_waits_for_argument_checks(self):
+    m = curry.compile('''
+      before :: [Float] -> Bool -> Int
+      before xs b = 0
+      after :: Bool -> [Float] -> Int
+      after b xs = 0
+      chars :: [Char] -> Bool -> Int
+      chars xs b = 0
+      ''')
+    for function, args, valid in (
+        (m.before, ([10 ** 400], 1), ([1.0], True)),
+        (m.after, (1, [10 ** 400]), (True, [1.0])),
+        (m.chars, ([curry.Char('\ud800')], 1), ([curry.Char('x')], True))):
+      with patch.object(builder.CallPlan, 'of', return_value=None):
+        with self.assertRaises(curry.ConversionError) as old:
+          function(*args)
+      for warm in (False, True):
+        with self.subTest(function=function.symbol.name, warm=warm):
+          function.symbol.__dict__.pop('_call_plan', None)
+          if warm:
+            function(*valid)
+          with self.assertRaises(type(old.exception)) as new:
+            function(*args)
+          self.assertEqual(str(new.exception), str(old.exception))
+
 
 if __name__ == '__main__':
   unittest.main()

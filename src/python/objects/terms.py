@@ -322,14 +322,14 @@ class Term:
 
   @entry
   def __init__(self, interp, form, symbol=None, args=(), annotation=None,
-               *, _owned_form=None):
+               *, _owned_form=None, _call_plan=None):
     # Only the creating call site can hand over exclusive ownership. A copied
     # form supplied by a caller is borrowed, regardless of its Python class.
     owned = _owned_form is not None and form is _owned_form
     forms = _construction_summary(form, owned=owned)
     check_live(forms if owned else form)
     if owned and annotation is None and symbol is not None and args:
-      plan = builder.CallPlan.of(interp, symbol)
+      plan = _call_plan if _call_plan is not None else builder.CallPlan.of(interp, symbol)
       node = None if plan is None else plan.build(interp, symbol, args)
       if node is not None:
         _write_term(self, '_interp', interp)
@@ -580,34 +580,12 @@ class Term:
     if not args:
       raise TypeError('a call needs at least one argument; %s alone is the term %s' % (self, self))
     symbol = getattr(self, '.symbol')
-    values = []
-    for index, arg in enumerate(args, len(self._args) + 1):
-      try:
-        values.append(_convert(self._interp, arg))
-      except ConversionError as error:
-        if symbol is None:
-          raise
-        where = 'argument %d of %s :: %s' % (
-            index, symbol.fullname, symbol.signature)
-        raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
-            where=where, symbol=symbol.fullname, value=arg) from None
-    values = tuple(values)
     if symbol is not None:
-      values = self._args + values
-      form = [symbol._info, *values]
-      try:
-        return Term(self._interp, form, symbol, values, _owned_form=form)
-      except (ConversionError, MismatchError) as error:
-        pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
-        match = re.match(pattern, error.where or '')
-        if match:
-          index = int(match[1]) - 1
-          inputs = (*self._args, *args)
-          if index < len(inputs):
-            if isinstance(error, MismatchError) and not isinstance(inputs[index], float):
-              raise
-            raise _conversion_error(error, inputs[index]) from None
-        raise
+      return _call_symbol(self._interp, symbol, args, self._args)
+    values = []
+    for arg in args:
+      values.append(_convert(self._interp, arg))
+    values = tuple(values)
     apply_ = _raw_symbol(self._interp._prelude, 'apply')
     head = self
     for arg in values:
@@ -959,6 +937,50 @@ def _has_term(value):
   return False
 
 
+def _call_symbol(interp, symbol, args, previous=(), plan=None):
+  '''Apply a checked receiver without making an unapplied term first.'''
+  values = []
+  simple = plan is not None and all(
+      type(arg) in (int, float, bool, Char) or
+      (isinstance(arg, Term) and '_construction_forms' in arg.__dict__)
+      for arg in args)
+  if simple:
+    # These conversions cannot call user code or fail. Compose and validate
+    # their dependencies together in Term, before the plan builds any node.
+    # Containers and borrowed forms keep the ordered conversion checks below.
+    for arg in args:
+      kind = type(arg)
+      if kind in (float, bool, Char):
+        annotation = {float: 'Float', bool: 'Bool', Char: 'Char'}[kind]
+        values.append(_TypedForm(str.__str__(arg) if kind is Char else arg, annotation))
+      else:
+        values.append(arg)
+  else:
+    for index, arg in enumerate(args, len(previous) + 1):
+      try:
+        values.append(_convert(interp, arg))
+      except ConversionError as error:
+        where = 'argument %d of %s :: %s' % (
+            index, symbol.fullname, symbol.signature)
+        raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
+            where=where, symbol=symbol.fullname, value=arg) from None
+  values = previous + tuple(values)
+  form = [symbol._info, *values]
+  try:
+    return Term(interp, form, symbol, values, _owned_form=form, _call_plan=plan)
+  except (ConversionError, MismatchError) as error:
+    pattern = r'argument (\d+) of ' + re.escape(symbol.fullname) + r' :: '
+    match = re.match(pattern, error.where or '')
+    if match:
+      index = int(match[1]) - 1
+      inputs = (*previous, *args)
+      if index < len(inputs):
+        if isinstance(error, MismatchError) and not isinstance(inputs[index], float):
+          raise
+        raise _conversion_error(error, inputs[index]) from None
+    raise
+
+
 def _conversion_error(error, value):
   from ..typecheck.sigtable import show_type
   expected = show_type(error.expected) if error.expected is not None else None
@@ -1055,6 +1077,8 @@ def _convert_leaf(interp, value):
 
 
 def term(interp, value, type=None):
+  locking.check_entry()
+  session = interp._session
   scalars = _ScalarValues.of(value)
   if scalars is not None:
     plans = getattr(interp, '_scalar_list_plans', None)
@@ -1091,7 +1115,10 @@ def term(interp, value, type=None):
   owned = converted if isinstance(value, (int, float, str)) else None
   result = Term(interp, converted, annotation=type, _owned_form=owned)
   if integer:
-    interp._integer_term_plan = (interp._session, _literal_metadata(result))
+    metadata = _literal_metadata(result)
+    with interp._state_lock:
+      if interp._session is session and result._session is session:
+        interp._integer_term_plan = (session, metadata)
   return result
 
 
@@ -1214,10 +1241,13 @@ def _construction_summary(root, *, owned=False):
   and named-variable identity. Equal provenance is checked only once.
   """
   from ..expressions import typed
-  found = {}
+  found, seen = {}, set()
   pending = list(reversed(root)) if owned and isinstance(root, list) else [root]
   while pending:
     value = pending.pop()
+    if id(value) in seen:
+      continue
+    seen.add(id(value))
     # Plain literals and our own literal wrappers carry no dependencies.
     # Borrowed typed forms remain opaque because their value is mutable.
     if type(value) in (int, float, str, bool, Char) or (
@@ -1350,18 +1380,22 @@ def iterator_sessions(root):
 
 def operator_modules(root):
   """The distinct modules supplying operators to a form and its children."""
-  found = {}
+  found, checked = {}, set()
   for value in walk_forms(root):
     if isinstance(value, Term) or type(value) is _TermDependencies:
       modules = list(getattr(value, '_operator_modules', ()))
       symbol = getattr(value, '.symbol')
       if symbol is not None:
-        modules.append(symbol.module)
+        modules.append(symbol._module)
     elif isinstance(value, CurryNodeInfo) and value.module is not None:
       modules = [value.module]
     else:
       continue
-    found.update(dict.fromkeys(modules))
+    # The frontier can mention the same owner through several children.
+    # Read each once per operation, after any native construction wait.
+    for module in modules:
+      check_module(module, checked)
+      found[module] = None
   return tuple(found)
 
 

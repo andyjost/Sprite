@@ -144,7 +144,7 @@ class CallPlan:
       if kind == INT and type(arg) is int:
         converters.append(('Int', arg))
       elif kind == FLOAT and type(arg) in (int, float):
-        converters.append(('Float', float(arg)))
+        converters.append(('Float', arg))
       elif kind == BOOL and type(arg) is bool:
         converters.append(('True_' if arg else 'False_', None))
       elif kind == CHAR and type(arg) is str and len(arg) == 1:
@@ -160,6 +160,8 @@ class CallPlan:
         nodes.append(scalar_list_node(interp, value, name))
       else:
         info = _raw_symbol(interp._prelude, name)
+        if name == 'Float':
+          value = float(value)
         nodes.append(make(info) if value is None else make(info, value))
     return make(symbol._info, *nodes)
 
@@ -169,7 +171,12 @@ def scalar_list_node(interp, values, kind, target=None):
   make = interp.backend.make_node
   prelude = interp._prelude
   if kind == CHAR:
-    return native.Node.create_string(''.join(values), getattr(target, 'target', target))
+    try:
+      return native.Node.create_string(''.join(values), getattr(target, 'target', target))
+    except UnicodeEncodeError:
+      # Curry Char accepts lone surrogates; the UTF-8 string builder does not.
+      # Keep the ordinary per-character representation for these lists.
+      pass
   node = make(_raw_symbol(prelude, 'Nil'))
   cons = _raw_symbol(prelude, 'Cons').info
   create, arg = native.Node.create, native.Arg
@@ -179,10 +186,13 @@ def scalar_list_node(interp, values, kind, target=None):
     for value in reversed(values):
       node = create(cons, [arg(true if value else false), arg(node)], None, False)
   else:
-    info = _raw_symbol(prelude, 'Float' if kind == FLOAT else 'Int')
+    info = _raw_symbol(prelude, 'Char' if kind == CHAR else
+                       'Float' if kind == FLOAT else 'Int')
     table = info.info
     for value in reversed(values):
-      if kind == FLOAT:
+      if kind == CHAR:
+        head = make(info, value)
+      elif kind == FLOAT:
         head = create(table, [arg(float(value))], None, False)
       elif -2 ** 63 <= value < 2 ** 63:
         head = create(table, [arg(value)], None, False)

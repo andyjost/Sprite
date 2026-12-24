@@ -50,6 +50,57 @@ assert received == [action], received
 print('ok')
 ''')
 
+  @cytest.posix_only('forces a signal during signature-table lock acquisition')
+  def test_construction_fast_paths_reject_signal_reentry(self):
+    for warm in (False, True):
+      with self.subTest(warm=warm):
+        self.child('warm = %r\n' % warm + '''
+from curry.objects import terms
+m = curry.compile('data Box = Box Int\\nkeep :: Int -> Int\\nkeep x = x',
+                  name='ReviewReentry')
+Box, keep = m.Box, m.keep
+interp = cytest.raw.interp()
+interp._integer_term_plan = None
+interp._scalar_list_plans = None
+Box.symbol.__dict__.pop('_call_plan', None)
+keep.symbol.__dict__.pop('_call_plan', None)
+actions = [lambda: Box(1), lambda: keep(1), lambda: curry.term(1),
+           lambda: terms.term(interp, 1)]
+for values in ([1], [1.0], [True], [curry.Char('x')]):
+  actions.extend((lambda values=values: curry.term(values),
+                  lambda values=values: terms.term(interp, values)))
+if warm:
+  for action in actions:
+    action()
+received = []
+def handler(*_):
+  try:
+    action()
+  except curry.ReentrancyError:
+    received.append('rejected')
+  else:
+    raise AssertionError('reentrant construction was accepted')
+signal.signal(signal.SIGUSR1, handler)
+for action in actions:
+  interp.sigtable._lock._signal_at_transition('acquire', signal.SIGUSR1)
+  curry.term(7, type='Int')
+assert received == ['rejected'] * len(actions), received
+# A retired constructor still reports its stale owner before reentrancy.
+setattr(m, '.retired', True)
+def stale_handler(*_):
+  try:
+    Box(1)
+  except curry.StaleError:
+    received.append('stale')
+  else:
+    raise AssertionError('stale constructor was accepted')
+signal.signal(signal.SIGUSR1, stale_handler)
+interp.sigtable._lock._signal_at_transition('acquire', signal.SIGUSR1)
+curry.term(7, type='Int')
+assert received[-1] == 'stale', received
+print('ok')
+''')
+
   def test_recursive_logging_drain_terminates(self):
     proc = self.child('''
 from curry.utility import locking
