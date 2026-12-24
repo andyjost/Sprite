@@ -2610,6 +2610,14 @@
         "tests": 5
       }
     },
+    "unit_issue480.py": {
+      "cxx": {
+        "duration_s": 5.0,
+        "failures": 0,
+        "peak_rss_mb": 256,
+        "tests": 13
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
