@@ -458,12 +458,13 @@ def fix_references(expr, brokenrefs, anchors):
   if brokenrefs:
     from .backends.generic.graph.walkexpr import walk
     entered = set()
+    resolved = {}
     for state in walk(expr):
       cursor = state.cursor
       if isinstance(cursor, backends.Node):
         key = brokenrefs.get(cursor.id())
         if key is not None:
-          node = _anchor_node(key, brokenrefs, anchors)
+          node = _anchor_node(key, brokenrefs, anchors, resolved)
           parent = state.parent
           if parent is None:
             # The root is a placeholder.  The trivial cycle a=a forwards it
@@ -477,7 +478,7 @@ def fix_references(expr, brokenrefs, anchors):
           state.push()
   return expr
 
-def _anchor_node(key, brokenrefs, anchors):
+def _anchor_node(key, brokenrefs, anchors, resolved):
   '''
   The node of the anchor ``key``.  An anchor whose node is a placeholder is
   an alias of another anchor, and the chain of aliases is followed.  A chain
@@ -487,10 +488,19 @@ def _anchor_node(key, brokenrefs, anchors):
   node = anchors[key]
   seen = set()
   while node.id() in brokenrefs and node.id() not in seen:
+    cached = resolved.get(node.id())
+    if cached is not None:
+      node = cached
+      break
     seen.add(node.id())
     node = anchors[brokenrefs[node.id()]]
   if node.id() in seen:
     node.forward_to(node)
+  else:
+    # One memo per fix_references walk. Cache only terminating paths: a
+    # trivial cycle keeps the entry-dependent representative used before.
+    for identity in seen:
+      resolved[identity] = node
   return node
 
 # The placeholder dictionary of the private allocator. Its step creates a

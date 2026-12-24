@@ -120,12 +120,17 @@ class DataType:
   fullname = property(lambda self: self._read(lambda datatype: datatype.fullname))
   module = property(lambda self: self._read(lambda datatype: self._module),
       lambda self, value: setattr(self, '_module', value))
-  constructors = property(lambda self: self._read(lambda datatype: tuple(
-      getattr(self._module, '.info').symbols[c.name]
-        for c in datatype.constructors
-    )))
+  constructors = property(lambda self: self._read(self._constructors))
   cls = property(lambda self: self._read(lambda datatype: self._cls),
       lambda self, value: setattr(self, '_cls', value))
+
+  @entry
+  def _constructors(self, datatype):
+    metadata = getattr(self._module, '.info')
+    symbols = getattr(self._module, '.symbols')
+    return metadata._read(lambda current: tuple(
+        current._symbol(c.name, symbols[c.name]) for c in datatype.constructors
+      ), cached=True)
 
   def __getattr__(self, name):
     return self._read(lambda datatype: getattr(datatype, name))
@@ -183,9 +188,14 @@ class ModuleInfo:
   def _symbol_cache(self):
     for name, info in getattr(self._module, '.symbols').items():
       if not name.startswith(('_impl#', '_inst#')):
-        if name not in self._symbols or self._symbols[name]._info is not info:
-          self._symbols[name] = Symbol(info, self._module)
+        self._symbol(name, info)
     return self._symbols
+
+  def _symbol(self, name, info):
+    symbol = self._symbols.get(name)
+    if symbol is None or symbol._info is not info:
+      symbol = self._symbols[name] = Symbol(info, self._module)
+    return symbol
 
   @property
   @entry
