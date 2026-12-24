@@ -7,6 +7,7 @@ from .. import backends, exceptions, inspect
 from ..toolchain.flat2icurry import flatcurry as fc
 import numbers
 from contextvars import ContextVar
+from functools import cached_property
 
 __all__ = ['currytype', 'topython', 'unbox']
 
@@ -149,7 +150,12 @@ class ToPython(object):
     self.variable = variable
     self.interp = interp
     self.native = native
-    self.expression_symbols = _expression_symbols(interp)
+
+  @cached_property
+  def expression_symbols(self):
+    # Scalars and native containers never resolve a constructor. In particular,
+    # parsing another scalar must not index all earlier expression modules.
+    return _expression_symbols(self.interp)
 
   def _symbol(self, info):
     from ..typecheck.builder import symbol_map

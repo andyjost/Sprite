@@ -419,7 +419,10 @@ def _reap_commands():
 def _retire_command(token):
   with _command_lock:
     process = _command_owners.pop(token, None)
-    if process in _command_processes and process not in _command_owners.values():
+    # A command has one (connect) or three (exec) handles. Inspect only its
+    # own tokens, not the owners of every other command in the session.
+    if process in _command_processes and not any(
+        _command_owners.get(token) is process for token in process._command_tokens):
       _command_pending.add(process)
   _reap_commands()
 
@@ -568,6 +571,12 @@ class _CommandStream:
     _close_command_stream(self, self)
 
 
+def _lookup_stream(index):
+  if index in (0, 1, 2):
+    return (sys.stdin, sys.stdout, sys.stderr)[index]
+  return _command_streams[index]
+
+
 @_fork_work
 def _standard_stream(index, operation, text, value):
   import io
@@ -621,15 +630,20 @@ def _standard_stream(index, operation, text, value):
     ids = []
     streams = ((process.stdin, process.stdout, process.stderr) if operation == 'exec'
                else (_CommandStream(process.stdout, process.stdin, owner),))
-    for stream in streams:
-      stream._command_creator_pid = owner
-      token = _next_command_stream
-      _next_command_stream += 1
-      _command_streams[token] = stream
-      _command_owners[token] = process
-      ids.append(str(token))
+    # Allocate and publish together: another launch must not claim a token
+    # between choosing it and advancing the allocator. Record actual handles.
+    with _command_lock:
+      tokens = []
+      for stream in streams:
+        stream._command_creator_pid = owner
+        token = _next_command_stream
+        _next_command_stream += 1
+        _command_streams[token] = stream
+        _command_owners[token] = process
+        tokens.append(token)
+        ids.append(str(token))
+      process._command_tokens = tuple(tokens)
     return ' '.join(ids)
-  streams = {0: sys.stdin, 1: sys.stdout, 2: sys.stderr, **_command_streams}
   process = _command_owners.get(index)
   if operation in ('release', 'prim_hClose') and index >= 3:
     stream = _command_streams.pop(index, None)
@@ -644,10 +658,10 @@ def _standard_stream(index, operation, text, value):
       _stream_recovered.pop(index, None)
       _retire_command(index)
     return ''
-  stream = streams[index]
+  stream = _lookup_stream(index)
   if operation == 'waits':
     indices = list(map(int, text.split(','))) if text else []
-    selected = [streams[i] for i in indices]
+    selected = [_lookup_stream(i) for i in indices]
     if not selected:
       if value > 0: time.sleep(value / 1000)
       return '-1'
