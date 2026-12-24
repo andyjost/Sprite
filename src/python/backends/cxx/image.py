@@ -443,9 +443,11 @@ class Resolver:
 
   def refresh(self):
     module = self.module
-    self.local = set(module.functions) | {
-        ctor.name for datatype in module.types.values()
-        for ctor in datatype.constructors}
+    self.local_tags = {}
+    for datatype in module.types.values():
+      for tag, ctor in enumerate(datatype.constructors):
+        self.local_tags.setdefault(ctor.name, tag)
+    self.local = set(module.functions) | self.local_tags.keys()
 
   def symbol(self, name):
     prefix = self.module.fullname + '.'
@@ -456,10 +458,9 @@ class Resolver:
   def tag(self, name):
     ref = self.symbol(name)
     if ref[1] == self.module.fullname:
-      for datatype in self.module.types.values():
-        for tag, ctor in enumerate(datatype.constructors):
-          if ctor.name == ref[2]:
-            return tag
+      tag = self.local_tags.get(ref[2])
+      if tag is not None:
+        return tag
     return self.tags[name]
 
   def datatype(self, name):

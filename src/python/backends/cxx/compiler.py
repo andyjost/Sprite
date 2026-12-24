@@ -124,16 +124,36 @@ PINNED = {
   }
 PINNED_INFOS = frozenset(PINNED)
 
-# The rendered node of a pinned constructor, and the call that replaces it.
-SINGLETONS = {
-    'Node::create(%s)' % _slot(h_info): node for h_info, node in PINNED.items()
-  }
+class _Expression:
+  '''C++ fragments whose children are joined only at the expression boundary.'''
+  __slots__ = ('parts',)
 
-def replace_singletons(f):
-  def emitter(*args, **kwds):
-    result = f(*args, **kwds)
-    return SINGLETONS.get(result, result)
-  return emitter
+  def __init__(self, parts):
+    self.parts = parts
+
+  def __iter__(self):
+    # Visit occurrences in output order, without copying descendant text or
+    # using Python recursion. Sharing still spells each occurrence in C++.
+    pending = [self]
+    while pending:
+      part = pending.pop()
+      if isinstance(part, _Expression):
+        pending.extend(reversed(part.parts))
+      else:
+        yield part
+
+  def __str__(self):
+    return ''.join(self)
+
+
+def _call_expression(h_info, args, create=None):
+  parts = [create + '('] if create else []
+  parts.append(_slot(h_info))
+  for arg in args:
+    parts.extend((', ', arg))
+  if create:
+    parts.append(')')
+  return _Expression(parts)
 
 # The size of the block of a node, in bytes, as the generated info tables
 # spell it: sizeof(Head) + sizeof(Arg[max(1, arity)]), one word each.  The
@@ -802,11 +822,17 @@ class CxxCompiler(compiler.CompilerBase):
   def vEmit_compileE_IUnboxedLiteral(self, iunboxed, primary):
     return repr(iunboxed)
 
-  @replace_singletons
+  def compileE(self, expr, primary=False):
+    return str(super().compileE(expr, primary))
+
+  def compileArgs(self, exprs):
+    return [str(arg) for arg in super().compileArgs(exprs)]
+
   def vEmit_compileE_ICall(self, icall, h_info, args, primary):
     # The table is read through its slot (see vEmitInfotabLink).
-    text = '%s%s' % (_slot(h_info), ''.join(', ' + e for e in args))
-    return 'Node::create(%s)' % text if primary else text
+    if primary and not args and h_info in PINNED:
+      return PINNED[h_info]
+    return _call_expression(h_info, args, 'Node::create' if primary else None)
 
   def vEmit_compileE_IPartialCall(self, ipcall, h_info, args, primary):
     # 'primary' intentionally ignored: a partial application is always a
@@ -815,8 +841,7 @@ class CxxCompiler(compiler.CompilerBase):
     # the arguments inline (Node::create_partial).
     if not ipcall.exprs:
       return self.internPartialNode(h_info, ipcall.missing)
-    text = '%s%s' % (_slot(h_info), ''.join(', ' + e for e in args))
-    return 'Node::create_partial(%s)' % text
+    return _call_expression(h_info, args, 'Node::create_partial')
 
   def internPartialNode(self, h_info, missing):
     '''
@@ -848,8 +873,7 @@ class CxxCompiler(compiler.CompilerBase):
 
   def vEmit_compileE_IOr(self, ior, lhs, rhs, primary):
     h_choice = self.importSymbol('Prelude.?')
-    text = "%s, %s, %s" % (_slot(h_choice), lhs, rhs)
-    return 'Node::create(%s)' % text if primary else text
+    return _call_expression(h_choice, (lhs, rhs), 'Node::create' if primary else None)
 
 # The bytes that a C++ string literal spells with a symbolic escape.
 _CXX_ESCAPES = {
