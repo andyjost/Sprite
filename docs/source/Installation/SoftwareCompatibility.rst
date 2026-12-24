@@ -41,6 +41,13 @@ PAKCS
     on Linux. The distribution ``curry`` depends on 3.1.0, the version of its pinned
     library products, which 2.0.0 cannot read.
 
+    Sprite also ships containers 3.0.0: ``Data.Map`` and ``Data.Set``,
+    compiled beside base under ``curry/containers/src/``. This directory
+    follows base, CURRYPATH and local CPM sources on the Curry path, so a
+    project's own copy wins module by module. The shipped modules need only
+    base; the upstream tests that use random and the random package are
+    not shipped.
+
 ICurry
     Sprite translates FlatCurry to ICurry itself.  Its translation is a port
     of the ICurry Compiler 3.3.0 (3.1.0 for the legacy pair) and writes

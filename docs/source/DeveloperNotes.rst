@@ -647,6 +647,12 @@ The internal ``_SPRITE_LOADER_INPUTS`` environment variable carries this
 provenance; deliberately setting it by hand is outside the module rules, which
 refuse accidental path overrides.
 
+The project owns two bundled source directories: ``curry/lib`` for base and
+``curry/containers/src`` for the upstream containers 3.0.0 modules. The latter
+depends only on base. Both use the installation publication rules below;
+containers follows base and user or CPM sources in path order and adds no
+reserved runtime module.
+
 The installation builder invokes ``sprite-make --stage-library`` for its
 library passes. This explicit operation sets a scoped publication context,
 including imports performed by the compiler. Parallel compile jobs capture

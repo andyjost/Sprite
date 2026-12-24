@@ -233,7 +233,7 @@ class TestFindCurry(cytest.TestCase):
           stream.write('module %s where\n' % name)
         other = os.path.join(self.tmpdir.name, 'deps')
         self.assertEqual(_frontend.searchdirs(source, [other, root]),
-                         [root, other, config.system_curry_path()])
+                         [root, other] + config.installed_curry_paths())
         self.assertEqual(
             _findcurry.program_path(source, [other], is_sourcefile=True)
           , [root, other]

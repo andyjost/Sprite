@@ -133,12 +133,14 @@ else()
   if(SPRITE_REBUILD_ICY)
     message(FATAL_ERROR "SPRITE_REBUILD_ICY needs the Curry front end")
   endif()
-  execute_process(COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/library_pins.py"
-    "${CMAKE_SOURCE_DIR}/curry/lib" RESULT_VARIABLE pins_result
-    OUTPUT_VARIABLE pins_output ERROR_VARIABLE pins_error)
-  if(NOT pins_result EQUAL 0)
-    message(FATAL_ERROR "${pins_output}${pins_error}")
-  endif()
+  foreach(library curry/lib curry/containers/src)
+    execute_process(COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/library_pins.py"
+      "${CMAKE_SOURCE_DIR}/${library}" RESULT_VARIABLE pins_result
+      OUTPUT_VARIABLE pins_output ERROR_VARIABLE pins_error)
+    if(NOT pins_result EQUAL 0)
+      message(FATAL_ERROR "${pins_output}${pins_error}")
+    endif()
+  endforeach()
   set(frontend_version "3.1.0")
   message(STATUS "Building from the shipped current-pair library products (no Curry front end)")
 endif()

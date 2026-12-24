@@ -15,6 +15,7 @@ infinity. Sprite reads non-finite FlatCurry and ICurry literals and invalidates
 user products after a compiler upgrade. Each patch is to be offered upstream.
 The published front-end package remains 3.1.0.post2 until the release workflow
 is dispatched.
+Wheels now include containers 3.0.0 (``Data.Map`` and ``Data.Set``); a project's own copy takes precedence.
 
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.
