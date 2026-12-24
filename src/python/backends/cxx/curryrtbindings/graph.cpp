@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include "curryrt/builtins.hpp"
+#include "curryrt/currylib/library.hpp"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
 #include "curryrt/graph/infotable.hpp"
@@ -855,6 +856,26 @@ namespace curryrt { namespace python
     // No heap_access: tests inspect pending finalization while another
     // thread owns the heap. Each query takes only its bookkeeping mutex.
     mod.def("_heap_pending_count", &heap_pending_count);
+    mod.def("_inspect_work", [](bool enable)
+      {
+        auto work = inspect_work(enable);
+        py::dict result;
+        result["nodes"] = work.nodes;
+        result["edges"] = work.edges;
+        result["path_items"] = work.path_items;
+        result["guard_items"] = work.guard_items;
+        result["frame_items"] = work.frame_items;
+        result["class_items"] = work.class_items;
+        result["integer_hashes"] = work.integer_hashes;
+        result["name_lookups"] = work.name_lookups;
+        result["constructor_lookups"] = work.constructor_lookups;
+        result["path_peak"] = work.path_peak;
+        result["frames_peak"] = work.frames_peak;
+        result["seen_peak"] = work.seen_peak;
+        return result;
+      }, curryrt::python::heap_access{});
+    mod.def("_test_inspection_guards", &test_inspection_guards,
+        curryrt::python::heap_access{});
     mod.def("_test_heap_waits", [] { return heap_status().waits; });
     // Private controls for deterministic fork/drain regression tests.
     mod.def("_test_completion", [](bool retire)

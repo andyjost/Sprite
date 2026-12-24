@@ -87,7 +87,9 @@ __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 # Format 34: refusal diagnostics link to the compatibility page.
 # Format 35: keep free declarations in their original functions (#275).
 # Format 36: optional native Socket types require an external declaration.
-FORMAT_VERSION = 36
+# NUL-containing literals lower to ordinary character lists. Invalidate
+# generated objects and images whose packed literals would truncate them.
+FORMAT_VERSION = 37
 
 # The runtime headers every generated file includes, as vEmitHeader writes
 # them: one directive per name.  The toolchain digests the include closure
@@ -771,6 +773,8 @@ class CxxCompiler(compiler.CompilerBase):
         return False
       if isinstance(lit, icurry.IInt) and not INT_MIN <= lit.value <= INT_MAX:
         return False
+      if isinstance(lit, icurry.IString) and '\0' in strings.ensure_str(lit.value):
+        return False
       size = alloc_size(1)
     return size <= self.redex_alloc_size
 
@@ -921,6 +925,9 @@ class CxxCompiler(compiler.CompilerBase):
     return h_lit
 
   def vEmit_compileE_IString(self, istring, h_string, primary):
+    value = strings.ensure_str(istring.value)
+    if '\0' in value:
+      return 'build_curry_string(%s, %d)' % (h_string, len(value.encode('utf-8')))
     text = '&_biString_Info, Arg(%s)' % h_string
     return 'Node::create(%s)' % text if primary else text
 
