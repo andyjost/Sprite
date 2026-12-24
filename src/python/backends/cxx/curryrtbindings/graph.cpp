@@ -9,6 +9,7 @@
 #include "curryrt/builtins.hpp"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
+#include "curryrt/graph/equality.hpp"
 #include "curryrt/graph/infotable.hpp"
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/graph/node.hpp"
@@ -854,6 +855,8 @@ namespace curryrt { namespace python
           curryrt::python::heap_access{})
       .def_readonly("normalization_forward_reads", &InterpreterState::normalization_forward_reads,
           curryrt::python::heap_access{})
+      .def_readonly("copy_forward_reads", &InterpreterState::copy_forward_reads,
+          curryrt::python::heap_access{})
       .def_property_readonly("registry_id", [](InterpreterState const & state)
         { return state.modules.storage->id; }, curryrt::python::heap_access{})
       .def("inherit_registry", [](InterpreterState & state, InterpreterState & previous)
@@ -869,6 +872,14 @@ namespace curryrt { namespace python
         , "The free variables made outside an evaluation; see state/rts.hpp."
         , curryrt::python::heap_access{})
       ;
+
+    mod.def("_test_graph_equal", [](Node * lhs, Node * rhs)
+      {
+        size_t reads = 0;
+        bool result = graph_equal(lhs, rhs, &reads);
+        return py::make_tuple(result, reads);
+      }, py::arg("lhs").none(false), py::arg("rhs").none(false),
+         curryrt::python::heap_access{});
 
     // No heap_access: tests inspect pending finalization while another
     // thread owns the heap. Each query takes only its bookkeeping mutex.

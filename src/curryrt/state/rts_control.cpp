@@ -99,7 +99,8 @@ namespace curryrt
     // evaluation.  Count them, so that a later goal that holds the value is
     // walked.  See InterpreterState::external_freevars.
     size_t freevars = 0;
-    Expr value = copy_graph(root, SKIPFWD, this->S(), nullptr, &freevars);
+    Expr value = copy_graph(root, SKIPFWD, this->S(), nullptr, &freevars,
+                            &this->istate.copy_forward_reads);
     this->istate.external_freevars += freevars;
     return value;
   }
