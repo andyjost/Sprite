@@ -2772,10 +2772,10 @@
     },
     "unit_normalize_shared.py": {
       "cxx": {
-        "duration_s": 1.0,
+        "duration_s": 2.0,
         "failures": 0,
         "peak_rss_mb": 74,
-        "tests": 5
+        "tests": 10
       }
     },
     "unit_occurs.py": {

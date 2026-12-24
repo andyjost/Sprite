@@ -5,7 +5,7 @@ import time
 import unittest
 
 SOURCE = '''
-data T = L | L2 | B T T
+data T = L | L2 | B T T | U T
 tree :: Int -> T
 tree n = if n == 0 then L else let t = tree (n-1) in B t t
 f :: Int -> Int
@@ -67,7 +67,7 @@ class TestNormalizeShared(cytest.TestCase):
         result, = cytest.raw.values(tree)
         count = cytest.raw.interp()._its.normalization_visits - visits
         self.assertEqual(curry.stats()['steps'], before)
-        self.assertEqual(count, depth + 1)
+        self.assertEqual(count, depth + 2)
         print('RESULT', depth, repeat, count, flush=True)
         # Keep the same input graph for the second normalization.
 
@@ -84,6 +84,109 @@ class TestNormalizeShared(cytest.TestCase):
       count = cytest.raw.interp()._its.normalization_visits - visits
       self.assertLessEqual(count, 3 * size + 1)
       print('LIST', size, count, flush=True)
+
+  def test_unary_prefix_before_sharing(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    for size in (100, 200):
+      value = cytest.raw.expr(m.L)
+      for _ in range(size):
+        value = cytest.raw.expr(m.B, value, value)
+      for _ in range(size):
+        value = cytest.raw.expr(m.U, value)
+      before = cytest.raw.interp()._its.normalization_visits
+      result, = cytest.raw.values(value)
+      count = cytest.raw.interp()._its.normalization_visits - before
+      self.assertEqual(count, 2 * size + 2)
+      print('PREFIX', size, count, flush=True)
+
+  def test_resumed_unary_shared_subgraph(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:1')
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    p = curry.import_('Prelude')
+    for size in (32, 64):
+      shared = cytest.raw.expr(m.L)
+      for _ in range(size):
+        shared = cytest.raw.expr(m.U, shared)
+      # The id rewrite interrupts procN below already-entered branching
+      # ancestors. On resume the unary subtree must be memoized before
+      # those ancestors visit it again through their right-hand fields.
+      value = cytest.raw.expr(p.id, shared)
+      for _ in range(size):
+        value = cytest.raw.expr(m.B, value, shared)
+      before = cytest.raw.interp()._its.normalization_visits
+      steps = curry.stats()['steps']
+      result, = cytest.raw.values(value)
+      count = cytest.raw.interp()._its.normalization_visits - before
+      self.assertLessEqual(count, 3 * size + 3)
+      self.assertEqual(curry.stats()['steps'] - steps, 1)
+      print('RESUMED', size, count, flush=True)
+
+  def test_unshared_list_work(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    p = curry.import_('Prelude')
+    for size in (1000, 2000):
+      value = cytest.raw.expr(list(range(size)))
+      goal = cytest.raw.expr(p['$!!'], cytest.raw.expr(p['const'], 1), value)
+      state = cytest.raw.interp()._its
+      visits = state.normalization_visits
+      reads = state.normalization_forward_reads
+      steps = curry.stats()['steps']
+      result, = cytest.raw.values(goal)
+      self.assertEqual(str(result), '1')
+      self.assertEqual(curry.stats()['steps'] - steps, 3)
+      self.assertEqual(state.normalization_visits - visits, 2 * size + 2)
+      self.assertLessEqual(state.normalization_forward_reads - reads, 8)
+      print('UNSHARED', size, state.normalization_visits - visits,
+            state.normalization_forward_reads - reads, flush=True)
+
+  def test_shared_forward_chain(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    p = curry.import_('Prelude')
+    for size in (2000, 4000):
+      leaf = cytest.raw.expr(m.L)
+      chain = leaf
+      for _ in range(size):
+        chain = cytest.raw.expr(cytest.raw.fwd(chain))
+      spine = leaf
+      for _ in range(size):
+        spine = cytest.raw.expr(m.B, spine, chain)
+      goal = cytest.raw.expr(p['$!!'], cytest.raw.expr(p['const'], 1), spine)
+      state = cytest.raw.interp()._its
+      before = state.normalization_forward_reads
+      visits = state.normalization_visits
+      steps = curry.stats()['steps']
+      result, = cytest.raw.values(goal)
+      reads = state.normalization_forward_reads - before
+      self.assertEqual(str(result), '1')
+      self.assertEqual(curry.stats()['steps'] - steps, 3)
+      # The whole-cell probe and ordinary descent both read links. Count
+      # both passes of compression; no elapsed-time assertion is needed.
+      self.assertGreaterEqual(reads, size)
+      self.assertLessEqual(reads, 6 * size + 8)
+      self.assertLessEqual(state.normalization_visits - visits, 2 * size + 3)
+      print('FORWARD', size, reads, state.normalization_visits - visits,
+            flush=True)
+
+  def test_forward_endpoints(self):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    p = curry.import_('Prelude')
+    cases = [
+        (cytest.raw.expr(p['?'], m.L, m.L2), ['B L L', 'B L2 L2'], 1),
+        (cytest.raw.expr(p.failed), [], 1),
+        (cytest.raw.expr(cytest.raw.free()), ['B _a _a'], 0),
+        (cytest.raw.expr(p.id, m.L), ['B L L'], 1),
+    ]
+    for endpoint, answers, steps in cases:
+      chain = endpoint
+      for _ in range(8):
+        chain = cytest.raw.expr(cytest.raw.fwd(chain))
+      goal = cytest.raw.expr(m.B, chain, chain)
+      before = curry.stats()['steps']
+      self.assertEqual([str(v) for v in cytest.raw.values(goal)], answers)
+      self.assertEqual(curry.stats()['steps'] - before, steps)
 
   def test_terminating_cycles(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')

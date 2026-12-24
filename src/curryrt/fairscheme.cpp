@@ -316,7 +316,47 @@ namespace curryrt
     // Address-keyed facts live only for this invocation, including across
     // nested reductions. MPS must not move their nodes during that time.
     GcClamp gc_clamp;
+    // Only transparent forward links are shortened. Stop at the first
+    // non-forward node, even if it is mutable or fingerprint-dependent.
+    // The links themselves memoize the endpoint; no address table is needed.
+    auto forward_end = [&](Node * node)
+    {
+      if(node->info->tag != T_FWD) return node;
+      Node * end = node;
+      do
+      {
+        ++this->istate.normalization_forward_reads;
+        end = NodeU{end}.fwd->target;
+      } while(end->info->tag == T_FWD);
+      while(node != end)
+      {
+        ++this->istate.normalization_forward_reads;
+        Node * next = NodeU{node}.fwd->target;
+        if(next != end)
+        {
+          gc_count_write(node);
+          NodeU{node}.fwd->target = end;
+        }
+        node = next;
+      }
+      return end;
+    };
+    // Nullary constructors and one-field unboxed literals are clean from
+    // their descriptors alone. This test costs O(1) even for wide nodes;
+    // other constructors retain the bottom-up proof and its memo.
+    auto leaf = [](Node * node)
+    {
+      InfoTable const & info = *node->info;
+      return info.tag >= T_CTOR && !is_partial(info)
+          && !(info.flags & F_OPAQUE)
+          && (info.arity == 0 || (info.arity == 1 && info.format[0] != 'p'));
+    };
     std::unordered_set<Node *> clean;
+    // Before a branch, only one non-scalar path can be reached. There is
+    // no completed subgraph to revisit on an acyclic unary prefix. Enable
+    // the memo before descending into the first branch, and conservatively
+    // on a resumed scan whose ancestors were entered by another invocation.
+    bool memo_enabled = C->scan.cursor() != root;
     struct Pending { Node * node; size_t depth; };
     std::vector<Pending> pending;
     // A frame is completed only after the ordinary scan leaves it. Never
@@ -331,7 +371,8 @@ namespace curryrt
         for(index_type i = 0; i < node->info->arity; ++i)
         {
           Cursor child = node->successor(i);
-          if(child.kind == 'p' && clean.find(*child) == clean.end())
+          if(child.kind == 'p' && !leaf(*child)
+              && clean.find(*child) == clean.end())
           {
             proven = false;
             break;
@@ -370,7 +411,12 @@ namespace curryrt
                          return inspect::tag_of(root);
         case T_FREE    : tag = this->replace_freevar(C, root);
                          if(tag <= E_RESTART) goto redoN; else continue;
-        case T_FWD     : compress_fwd_chain(scan->cursor());
+        case T_FWD     : {
+                           Cursor cur = scan->cursor();
+                           Node * end = forward_end(*cur);
+                           gc_count_slot_write(cur.arg);
+                           *cur = end;
+                         }
                          tag = inspect::tag_of(scan->cursor());
                          goto redoN;
         case T_CHOICE  : *root = this->pull_tab(C, root, scan->cursor());
@@ -396,7 +442,12 @@ namespace curryrt
         case E_RESIDUAL:
         case E_RESTART : return tag;
         default        :
-          if(clean.find(*scan->cursor()) != clean.end())
+          if(leaf(*scan->cursor()))
+          {
+            ++this->istate.normalization_visits;
+            continue;
+          }
+          if(memo_enabled && clean.find(*scan->cursor()) != clean.end())
             continue;
           ++this->istate.normalization_visits;
           if(!is_partial(*scan->cursor()->info) && !(scan->cursor()->info->flags & F_OPAQUE))
@@ -407,14 +458,22 @@ namespace curryrt
             // pull-tabs a choice only when the scan reaches it.  This
             // also runs when procS returns a constructor at the cursor.
             Node * const cell = *scan->cursor();
+            unsigned branches = 0;
             for(index_type i = 0; i < cell->info->arity; ++i)
-              if(inspect::tag_of(inspect::fwd_chain_target(cell->successor(i)))
-                    == T_FAIL)
+            {
+              Cursor child = cell->successor(i);
+              if(child.kind != 'p') continue;
+              Node * end = forward_end(*child);
+              if(end->info->tag == T_FAIL)
               {
                 this->record_failure(C, nullptr);
                 return T_FAIL;
               }
-            pending.push_back({cell, scan->size()});
+              if(!memo_enabled && !leaf(end))
+                ++branches;
+            }
+            if(branches > 1) memo_enabled = true;
+            if(memo_enabled) pending.push_back({cell, scan->size()});
             scan->extend();
           }
       }
