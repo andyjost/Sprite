@@ -53,6 +53,8 @@ namespace curryrt
       Node * value;
     };
     std::unordered_map<std::string, Global> globals;
+    // Constructor examinations by procN, since this state was created.
+    size_t normalization_visits = 0;
     uint32_t hot_threshold = 0;
     bool llvm_hot = true;
     xid_type    xidfactory = 0;

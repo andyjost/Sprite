@@ -9,6 +9,8 @@
 #include "curryrt/state/rts.hpp"
 #include <cstring>
 #include <iostream>
+#include <unordered_set>
+#include <vector>
 
 #ifdef SPRITE_GC_WRITE_COUNTERS
   #include "curryrt/graph/gc/block.hpp"
@@ -311,6 +313,33 @@ namespace curryrt
 
   tag_type RuntimeState::procN(Configuration * C, Cursor root)
   {
+    // Address-keyed facts live only for this invocation, including across
+    // nested reductions. MPS must not move their nodes during that time.
+    GcClamp gc_clamp;
+    std::unordered_set<Node *> clean;
+    struct Pending { Node * node; size_t depth; };
+    std::vector<Pending> pending;
+    // A frame is completed only after the ordinary scan leaves it. Never
+    // record active nodes: in particular a back edge gets today's descent.
+    auto complete = [&](size_t depth)
+    {
+      while(!pending.empty() && pending.back().depth >= depth)
+      {
+        Node * node = pending.back().node;
+        pending.pop_back();
+        bool proven = true;
+        for(index_type i = 0; i < node->info->arity; ++i)
+        {
+          Cursor child = node->successor(i);
+          if(child.kind == 'p' && clean.find(*child) == clean.end())
+          {
+            proven = false;
+            break;
+          }
+        }
+        if(proven) clean.insert(node);
+      }
+    };
     size_t ret = 0;
     tag_type tag = 0;
     #ifdef SPRITE_TRACE_ENABLED
@@ -318,6 +347,7 @@ namespace curryrt
     #endif
     for(auto * scan = &C->scan; *scan; ++(*scan))
     {
+      complete(scan->size());
       tag = inspect::tag_of(scan->cursor());
     redoN:
       switch(tag)
@@ -366,6 +396,9 @@ namespace curryrt
         case E_RESIDUAL:
         case E_RESTART : return tag;
         default        :
+          if(clean.find(*scan->cursor()) != clean.end())
+            continue;
+          ++this->istate.normalization_visits;
           if(!is_partial(*scan->cursor()->info) && !(scan->cursor()->info->flags & F_OPAQUE))
           {
             // D53: test the whole constructor cell before descending.
@@ -381,10 +414,12 @@ namespace curryrt
                 this->record_failure(C, nullptr);
                 return T_FAIL;
               }
+            pending.push_back({cell, scan->size()});
             scan->extend();
           }
       }
     }
+    complete(0);
     return T_CTOR;
   }
 
