@@ -1018,6 +1018,16 @@
         "tests": 18
       }
     },
+    "unit_fixtoolb.py": {
+      "cxx": {
+        "duration_s": 40.6,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 640,
+        "tests": 24
+      }
+    },
     "unit_fixtype.py": {
       "cxx": {
         "duration_s": 2.5,
