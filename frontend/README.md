@@ -122,14 +122,16 @@ conda's GMP with `$ORIGIN/../lib`. Conda builds remain reviewer work.
 The published package remains 3.1.0.post2 until the owner dispatches the
 release workflow. The post3 recipe carries only two source patches:
 
-- Decimal literals round once through Rational (#475, upstream
+- Decimal literals use Haskell's read through upstream's lexer fix
+  [curry-frontend#155](https://github.com/cau-placc/curry-frontend/pull/155)
+  (#475, reported in
   [curry-frontend#154](https://github.com/cau-placc/curry-frontend/issues/154)).
   Rounded overflow remains infinity; no lexer error is introduced.
 - List literals collect predicates once before substitution and deduplication
   (#477), removing repeated deduplication of a growing prefix.
 
-Each patch is to be offered upstream separately with its reproducer and CI
-results. No upstream submission is made by this recipe. Remove a patch when
+The float fix carries only the upstream Lexer.hs hunks; the list fix is to
+be offered upstream with its reproducer and CI results. Remove a patch when
 an upstream version containing it is pinned. The let-pattern candidate is not
 carried. Source archives and dependency bounds stay pinned; build-info.json
 records the patch hashes in the distributed payload. build.sh writes a
@@ -161,8 +163,8 @@ expects source with the selected patches not yet applied. CI reverses each
 individual patch after building its control, before the normal combined build.
 
 The same CI step runs check-work.py in the built source's Stack environment.
-It extracts the actual list arm into a counting harness and imports the actual
-numeric conversion helper. At 256 and 512 elements/digits it requires one
-rounding operation, one inference call per element, and no accumulated
-predicate inputs to those calls. This checks the removed work, not the
-remaining substitution-chain or big-integer cost.
+It extracts the actual list arm into a counting harness. At 256 and 512
+elements it requires one inference call per element and no accumulated
+predicate inputs to those calls. It does not measure substitution chains or
+real predicate deduplication. Float conversion is checked by values in
+check-patches.py; no model of Haskell's read is used.

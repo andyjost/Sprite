@@ -6,13 +6,15 @@ Unreleased
 ==========
 
 The front-end build recipe is now ``curry-frontend`` 3.1.0.post3, a minimal
-patch-carrying fork of 3.1.0. Decimal float literals round once (#475,
+patch-carrying fork of 3.1.0. Decimal float literals use Haskell's ``read``
+through the lexer hunks of
+`upstream #155 <https://github.com/cau-placc/curry-frontend/pull/155>`_ (#475,
 `upstream #154 <https://github.com/cau-placc/curry-frontend/issues/154>`_),
 and list literals collect type predicates once (#477). ``pi`` is
 ``3.141592653589793`` where PAKCS 3.10.0 gives ``3.1415926535897927``.
 Overflow remains
 infinity. Sprite reads non-finite FlatCurry and ICurry literals and invalidates
-user products after a compiler upgrade. Each patch is to be offered upstream.
+user products after a compiler upgrade. The list patch is to be offered upstream.
 The published front-end package remains 3.1.0.post2 until the release workflow
 is dispatched.
 Wheels now include containers 3.0.0 (``Data.Map`` and ``Data.Set``); a project's own copy takes precedence.

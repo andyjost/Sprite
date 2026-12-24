@@ -1662,9 +1662,10 @@ Carried front-end patches
 
 ``frontend/build.sh`` builds the pinned upstream 3.1.0 source with the two
 patches under ``frontend/patches/3.1.0``. The post3 recipe corrects decimal
-rounding (#475, upstream curry-frontend#154) and repeated list-predicate
+rounding with Haskell's ``read`` (the lexer hunks of upstream
+curry-frontend#155, fixing #475 and curry-frontend#154) and repeated list-predicate
 collection (#477); it retains infinity on overflow. The fork stays minimal,
-and each patch is to be offered upstream separately. Patch hashes accompany
+and the list patch is to be offered upstream. Patch hashes accompany
 the wheel in ``build-info.json``. See ``frontend/README.md`` for the local
 regression command and CI controls. The published revision is still post2
 until the owner dispatches the release workflow.

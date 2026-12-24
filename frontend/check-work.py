@@ -2,8 +2,9 @@
 """Extract the carried source branches into a deterministic work-count harness.
 
 Run from the built source's Stack environment; no source is modified.
-Counts cover calls to a mock fromRational and the list arm's accumulated
-predicate inputs, not real rounding, substitution chains or Integer arithmetic.
+Counts cover the list arm's accumulated predicate inputs, not substitution
+chains or real predicate deduplication. Float conversion is checked by values
+in check-patches.py; this harness does not model Haskell's read.
 """
 import argparse
 import os
@@ -14,20 +15,6 @@ HARNESS = r'''
 import Control.Monad (forM_, unless)
 import Control.Monad.State.Strict
 import Data.List (nub)
-import Curry.Base.LexComb (convertFloating)
-
-newtype Rounded = Rounded Int deriving (Eq, Show)
-instance Num Rounded where
-  Rounded a + Rounded b = Rounded (a+b+1)
-  Rounded a * Rounded b = Rounded (a+b+1)
-  negate (Rounded a) = Rounded (a+1)
-  abs = id
-  signum = id
-  fromInteger _ = Rounded 1
-instance Fractional Rounded where
-  Rounded a / Rounded b = Rounded (a+b+1)
-  fromRational _ = Rounded 1
-
 data Expr = List () Int [Expr] | Element Int deriving Show
 freshTypeVar :: State (Int, Int) Int
 freshTypeVar = return (0 :: Int)
@@ -52,19 +39,17 @@ tcExpr _ = error "unexpected element"
 
 main :: IO ()
 main = do
-  putStrLn "SCOPE: mock fromRational calls only; its rational argument is not evaluated."
   putStrLn "SCOPE: tcArg calls and accumulated predicate inputs; substitution is mocked."
-  putStrLn "NOT MEASURED: Integer arithmetic, real rounding, substitution chains, shared types or real predicate deduplication."
+  putStrLn "NOT MEASURED: float conversion, substitution chains, shared types or real predicate deduplication."
   forM_ [256,512] check
 
 check :: Int -> IO ()
 check n = do
-  let Rounded rounds = convertFloating (replicate n '9') "" (negate n)
-      ((predicates, _, _), (calls, volume)) =
+  let ((predicates, _, _), (calls, volume)) =
         runState (tcExpr (List () 0 (map Element [1..n]))) (0,0)
-  unless (rounds == 1 && calls == n && volume == 0 && predicates == [0]) $
-    error (show (n, rounds, calls, volume, predicates))
-  putStrLn ("PASS: n=" ++ show n ++ " mock-fromRational-calls=1 elements=" ++ show calls ++
+  unless (calls == n && volume == 0 && predicates == [0]) $
+    error (show (n, calls, volume, predicates))
+  putStrLn ("PASS: n=" ++ show n ++ " elements=" ++ show calls ++
             " accumulated-predicate-inputs=0")
 '''
 

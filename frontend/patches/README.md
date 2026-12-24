@@ -57,18 +57,17 @@ results; both native source builds and parity still require CI dispatch.
 The minimal fork carries these patches in 3.1.0/, applied in name order with
 zero fuzz. The checksum-pinned upstream archive is unchanged.
 
-- 0001-round-float-literals-once.patch fixes #475 (upstream
-  https://github.com/cau-placc/curry-frontend/issues/154). It accumulates and
-  scales in Rational before rounding to Double. Decimal range guards avoid
-  enormous powers for short literals with extreme exponents. Overflow keeps
-  infinity, matching the unpatched front end. The Show Double writer stays.
+- 0001-lex-float-literals-with-read.patch fixes #475 (upstream
+  https://github.com/cau-placc/curry-frontend/issues/154). It carries only the
+  Lexer.hs hunks of https://github.com/cau-placc/curry-frontend/pull/155,
+  against v3.1.0 (00f7cb8): Haskell's read converts the literal text to Double.
+  Overflow keeps infinity. The Show Double writer stays unchanged.
 - 0002-collect-list-predicates-once.patch fixes #477. It preserves inference
   order, collects each element's predicates once, then substitutes and
   deduplicates once. Substitution chains and final nub can still cost
   quadratically; the patch removes the repeated cubic union path.
 
-Each change is to be offered upstream separately with built regression
-results. The float report exists above; an upstream report for the list fix
+The float fix comes from upstream; an upstream report for the list fix
 is still pending. No submission or publication occurs in this task. Remove
 carried patches when their fixes are present in a newly pinned upstream.
 The let-pattern sharing candidate is deliberately excluded because it changes
@@ -79,11 +78,10 @@ list scaling in CI.
 
 ## Known limits
 
-The upstream digit-at-a-time integer conversion still takes quadratic work
-for a 100,000-digit coefficient (for example, 100,000 ones followed by
-`.0e-99999`) or a 100,000-digit exponent, before the range guard can help.
-The float patch corrects rounding without fixing this limit, and the
-`check-work.py` mock does not evaluate the rational or count integer arithmetic.
+The old float patch's digit-at-a-time conversion limit no longer applies.
+The coordinator's check of the upstream lexer patch compiled a 100,000-digit
+mantissa and a 100,000-digit exponent in about 0.1 s each on a local system;
+this measurement is not an asymptotic bound on Haskell's read.
 
 List inference still follows substitution chains without memoization or path
 compression, reaching billions of link visits for a 100,000-element numeric
