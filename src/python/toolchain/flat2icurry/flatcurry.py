@@ -120,7 +120,7 @@ def prelude(name):
 # ==========
 def read(text):
   '''Reads a FlatCurry program (or interface) from .fcy text.'''
-  return decode(rc.parse(text))
+  return decode(rc.parse(text, nonfinite=True))
 
 def load(filename):
   '''Reads a FlatCurry program (or interface) from a file.'''

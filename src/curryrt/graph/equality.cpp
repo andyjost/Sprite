@@ -1,5 +1,6 @@
 #include "curryrt/bigint.hpp"
 #include "curryrt/graph/equality.hpp"
+#include "curryrt/graph/forward.hpp"
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/inspect.hpp"
 #include <unordered_map>
@@ -19,6 +20,7 @@ namespace
     // The memo is keyed by the addresses of the nodes: no node may move
     // while the comparison runs.
     GcClamp gc_clamp;
+    ForwardMemo forwards;
     std::unordered_map<void *, std::unordered_set<void *>> memo;
 
     using pending_type = std::vector<std::pair<Cursor, Cursor>>;
@@ -47,8 +49,8 @@ namespace
     {
       if(sharing)
       {
-        lhs = inspect::fwd_chain_target(lhs);
-        rhs = inspect::fwd_chain_target(rhs);
+        lhs = forwards.resolve(lhs);
+        rhs = forwards.resolve(rhs);
       }
       if(sharing && lhs.kind == 'p' && rhs.kind == 'p')
       {
@@ -88,8 +90,8 @@ namespace
         Cursor r = rhs->successor(i);
         if(skipfwd)
         {
-          l = inspect::fwd_chain_target(l);
-          r = inspect::fwd_chain_target(r);
+          l = forwards.resolve(l);
+          r = forwards.resolve(r);
         }
         pending.emplace_back(l, r);
       }
@@ -100,9 +102,13 @@ namespace
 
 namespace curryrt
 {
-  bool graph_equal(Cursor lhs, Cursor rhs)
+  bool graph_equal(Cursor lhs, Cursor rhs, size_t * forward_reads)
   {
-    return GraphEquality(true, true).apply(lhs, rhs);
+    GraphEquality equality(true, true);
+    bool result = equality.apply(lhs, rhs);
+    if(forward_reads)
+      *forward_reads += equality.forwards.reads;
+    return result;
   }
 
   bool equal(Cursor lhs, Cursor rhs, bool skipfwd)

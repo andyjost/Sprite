@@ -125,7 +125,9 @@ def is_sign(text, i, iend, prev):
     return False
   return prev is None or (isinstance(prev, DelimiterToken) and prev in '([,')
 
-def tokenize(text):
+NONFINITE = re.compile(r'-?(?:Infinity|NaN)(?![\w\'])')
+
+def tokenize(text, *, nonfinite=False):
   i = 0
   iend = len(text)
   prev = None
@@ -141,6 +143,9 @@ def tokenize(text):
       i, tok = tokenize_quoted(text, i, iend, CharToken, "'")
     elif c == '"':
       i, tok = tokenize_quoted(text, i, iend, StringToken, '"')
+    elif nonfinite and (match := NONFINITE.match(text, i)):
+      tok = NumberToken(match.group())
+      i = match.end()
     elif c.isdigit() or (c == '-' and is_sign(text, i, iend, prev)):
       i, tok = tokenize_number(text, i, iend)
     else:
