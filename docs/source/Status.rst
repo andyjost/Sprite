@@ -96,6 +96,18 @@ Known limits
 * Arithmetic on a free variable of a built-in type suspends the
   evaluation; ``==`` on such a variable in a required position binds it
   through the binding optimization and ``=:=`` always does, as in PAKCS.
+* A strict equation ``x =:= x`` of an unbound variable succeeds at once,
+  leaving ``x`` free. This is correct at every type with a finite value.
+  At a type without a finite value, the theory gives no answer; Sprite
+  keeps the shortcut and answers ``True`` in this example:
+
+  .. code-block:: haskell
+
+      data Loop = Loop Loop
+
+      g :: Bool
+      g = let x free in (x =:= (x :: Loop)) &> True   -- Sprite: True
+
 * There is no debugger for a nondeterministic computation.
   :doc:`DevelopmentVariables` lists the trace build and runtime counters.
 * A value built by a functional pattern stays narrowed. Every later

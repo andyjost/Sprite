@@ -11,7 +11,7 @@ P['not'] True -> False
 Lookup.twice 4 -> 8
 Lookup.helper (private) 1 2 -> 3
 sorted(curry.info(Lookup).symbols) -> ['+++', 'A', 'B', 'helper', 'twice']
-dir(Lookup) -> ['+++', '.backend_handle', '.icurry', '.info', '.interp', '.session', '.source_mtime', '.symbols', '.types', '.version', 'A', 'B', '__doc__', '__file__', '__loader__', '__name__', '__package__', '__spec__', 'twice']
+dir(Lookup) -> ['+++', '.backend_handle', '.icurry', '.info', '.interp', '.public_symbols', '.session', '.source_mtime', '.symbols', '.types', '.version', 'A', 'B', '__doc__', '__file__', '__loader__', '__name__', '__package__', '__spec__', 'twice']
 P['+'] 1 2 -> 3
 import_('Data.List').nub [1, 1, 2] -> [1, 2]
 import_('Data.Char').toUpper 'a' -> A

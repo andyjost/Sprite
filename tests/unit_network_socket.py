@@ -771,6 +771,7 @@ class TestSocketReview(SocketFixture):
   def test_retired_listener_descriptors(self): self.check('retired_descriptors')
   def test_shutdown_buffer(self): self.check('shutdown_memory')
   def test_exit_interpreter(self): self.check('exit_interpreter')
+  @cytest.skipUnlessObjectsLoad('the saved program loads compiled objects')
   def test_exit_saved(self): self.check('exit_saved')
   @cytest.posix_only('SIGINT and an idle POSIX command pipe')
   def test_mixed_worker_cancellation(self): self.check('mixed_worker')
