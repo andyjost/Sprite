@@ -1,0 +1,844 @@
+{
+  "Anonymous": {
+    "status": "tested",
+    "probes": [
+      "anonymous"
+    ]
+  },
+  "Anonymous.__repr__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Answer": {
+    "status": "tested",
+    "probes": [
+      "answer-text"
+    ]
+  },
+  "Answer.__str__": {
+    "status": "tested",
+    "probes": [
+      "answer-text"
+    ]
+  },
+  "Answer.bindings": {
+    "status": "tested",
+    "probes": [
+      "answer-text"
+    ]
+  },
+  "Answer.value": {
+    "status": "tested",
+    "probes": [
+      "answer-text"
+    ]
+  },
+  "ArityError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Bindings": {
+    "status": "tested",
+    "probes": [
+      "bindings-text",
+      "bindings-hash"
+    ]
+  },
+  "Bindings.__getitem__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Bindings.__hash__": {
+    "status": "tested",
+    "probes": [
+      "bindings-hash"
+    ]
+  },
+  "Bindings.__iter__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Bindings.__len__": {
+    "status": "tested",
+    "probes": [
+      "answer-text"
+    ]
+  },
+  "Bindings.__str__": {
+    "status": "tested",
+    "probes": [
+      "bindings-text"
+    ]
+  },
+  "Char": {
+    "status": "tested",
+    "probes": [
+      "char"
+    ]
+  },
+  "Char.__new__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "CompileError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CompileError.column": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "CompileError.line": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "CompileError.report": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "ConstructorClass": {
+    "status": "tested",
+    "probes": [
+      "constructor-scalar",
+      "constructor-dag"
+    ]
+  },
+  "ConstructorClass.__match_args__": {
+    "status": "exempt",
+    "reason": "Type alias or static protocol metadata, not a growing operation."
+  },
+  "ConstructorClass.datatype": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "ConstructorClass.symbol": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "ConversionError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Convertible": {
+    "status": "exempt",
+    "reason": "Type alias or static protocol metadata, not a growing operation."
+  },
+  "CurryError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CurryFileNotFoundError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CurryIOError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CurryIndexError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CurryTypeError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "CurryWarning": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Data": {
+    "status": "tested",
+    "probes": [
+      "dag-hash"
+    ]
+  },
+  "Data.__bool__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.__ge__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.__gt__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.__le__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.__lt__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.__match_args__": {
+    "status": "exempt",
+    "reason": "Type alias or static protocol metadata, not a growing operation."
+  },
+  "Data.args": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Data.symbol": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataClass": {
+    "status": "tested",
+    "probes": [
+      "instance-check"
+    ]
+  },
+  "DataType": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataType.cls": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataType.constructors": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataType.fullname": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataType.module": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DataType.name": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "DefaultingError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "DivisionByZeroError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "EvaluationError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "EvaluationTimeout": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "FlagError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "ForkError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Function": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Function.__bool__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Function.args": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Function.symbol": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "InstantiationError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "IntOverflowError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "InterfaceError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "LoadError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "ManyValuesError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "MismatchError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Module": {
+    "status": "tested",
+    "probes": [
+      "module-attribute"
+    ]
+  },
+  "Module.__dir__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Module.__getattr__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Module.__getitem__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "ModuleExistsError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "ModuleLookupError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "NoInstanceError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "NoValueError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "NondetError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "NotConstructorError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "PrerequisiteError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "PyValue": {
+    "status": "exempt",
+    "reason": "Type alias or static protocol metadata, not a growing operation."
+  },
+  "ReentrancyError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Reference": {
+    "status": "tested",
+    "probes": [
+      "references",
+      "cyclic-let"
+    ]
+  },
+  "Results": {
+    "status": "tested",
+    "probes": [
+      "early-close",
+      "held-eval"
+    ]
+  },
+  "Results.__enter__": {
+    "status": "tested",
+    "probes": [
+      "early-close"
+    ]
+  },
+  "Results.__exit__": {
+    "status": "tested",
+    "probes": [
+      "early-close"
+    ]
+  },
+  "Results.__iter__": {
+    "status": "tested",
+    "probes": [
+      "early-close"
+    ]
+  },
+  "Results.__next__": {
+    "status": "tested",
+    "probes": [
+      "early-close"
+    ]
+  },
+  "Results.close": {
+    "status": "tested",
+    "probes": [
+      "early-close"
+    ]
+  },
+  "Results.one": {
+    "status": "tested",
+    "probes": [
+      "held-eval"
+    ]
+  },
+  "StackLimitError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "StaleError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Stream": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "Stream.__iter__": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "Stream.__next__": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "Stream.close": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "Stream.result": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "SuspensionError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Symbol": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.arity": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.fields": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.fixity": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.fullname": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.kind": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.module": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.name": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.public": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Symbol.signature": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "SymbolLookupError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Term": {
+    "status": "tested",
+    "probes": [
+      "goal-list"
+    ]
+  },
+  "Term.__add__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__and__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__bool__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__call__": {
+    "status": "tested",
+    "probes": [
+      "held-application"
+    ]
+  },
+  "Term.__choice__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__eq__": {
+    "status": "tested",
+    "probes": [
+      "shared-equality"
+    ]
+  },
+  "Term.__floordiv__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__hash__": {
+    "status": "tested",
+    "probes": [
+      "shared-hash"
+    ]
+  },
+  "Term.__infix__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__match_args__": {
+    "status": "exempt",
+    "reason": "Type alias or static protocol metadata, not a growing operation."
+  },
+  "Term.__mod__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__mul__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__neg__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__radd__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__rand__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__rchoice__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__repr__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__rfloordiv__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__rinfix__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__rmod__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__rmul__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__rsub__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__rtruediv__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__str__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.__sub__": {
+    "status": "tested",
+    "probes": [
+      "arithmetic"
+    ]
+  },
+  "Term.__truediv__": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Term.args": {
+    "status": "tested",
+    "probes": [
+      "term-properties"
+    ]
+  },
+  "Term.free_vars": {
+    "status": "tested",
+    "probes": [
+      "term-properties"
+    ]
+  },
+  "Term.symbol": {
+    "status": "tested",
+    "probes": [
+      "term-properties"
+    ]
+  },
+  "TypeLookupError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "TypeSyntaxError": {
+    "status": "exempt",
+    "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "Values": {
+    "status": "tested",
+    "probes": [
+      "values-equality",
+      "values-iterate"
+    ]
+  },
+  "Values.__bool__": {
+    "status": "tested",
+    "probes": [
+      "values-iterate"
+    ]
+  },
+  "Values.__contains__": {
+    "status": "tested",
+    "probes": [
+      "values-iterate"
+    ]
+  },
+  "Values.__iter__": {
+    "status": "tested",
+    "probes": [
+      "values-iterate"
+    ]
+  },
+  "Values.__len__": {
+    "status": "tested",
+    "probes": [
+      "values-iterate"
+    ]
+  },
+  "Var": {
+    "status": "tested",
+    "probes": [
+      "free",
+      "held-solve"
+    ]
+  },
+  "Var.args": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Var.name": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "Var.symbol": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "anonymous": {
+    "status": "tested",
+    "probes": [
+      "anonymous"
+    ]
+  },
+  "choice": {
+    "status": "tested",
+    "probes": [
+      "choice"
+    ]
+  },
+  "compile": {
+    "status": "tested",
+    "probes": [
+      "compile"
+    ]
+  },
+  "cpm_path": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "eval": {
+    "status": "tested",
+    "probes": [
+      "held-eval",
+      "dag-conversion",
+      "shared-records",
+      "fresh-records"
+    ]
+  },
+  "flags": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "free": {
+    "status": "tested",
+    "probes": [
+      "free"
+    ]
+  },
+  "import_": {
+    "status": "tested",
+    "probes": [
+      "import-loaded"
+    ]
+  },
+  "info": {
+    "status": "tested",
+    "probes": [
+      "metadata"
+    ]
+  },
+  "let": {
+    "status": "tested",
+    "probes": [
+      "cyclic-let"
+    ]
+  },
+  "load": {
+    "status": "tested",
+    "probes": [
+      "load"
+    ]
+  },
+  "modules": {
+    "status": "tested",
+    "probes": [
+      "modules"
+    ]
+  },
+  "parse": {
+    "status": "tested",
+    "probes": [
+      "parse-list"
+    ]
+  },
+  "path": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "program_arguments": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "program_name": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "ref": {
+    "status": "tested",
+    "probes": [
+      "references"
+    ]
+  },
+  "reset": {
+    "status": "tested",
+    "probes": [
+      "reset"
+    ]
+  },
+  "save": {
+    "status": "tested",
+    "probes": [
+      "save"
+    ]
+  },
+  "show": {
+    "status": "tested",
+    "probes": [
+      "show-list"
+    ]
+  },
+  "solve": {
+    "status": "tested",
+    "probes": [
+      "held-solve"
+    ]
+  },
+  "stats": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  },
+  "stream": {
+    "status": "tested",
+    "probes": [
+      "stream"
+    ]
+  },
+  "symbol": {
+    "status": "tested",
+    "probes": [
+      "metadata"
+    ]
+  },
+  "term": {
+    "status": "tested",
+    "probes": [
+      "term-scalar",
+      "anonymous"
+    ]
+  },
+  "type": {
+    "status": "tested",
+    "probes": [
+      "metadata"
+    ]
+  },
+  "typeof": {
+    "status": "tested",
+    "probes": [
+      "typeof-defaulted"
+    ]
+  },
+  "wait": {
+    "status": "deferred",
+    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+  }
+}

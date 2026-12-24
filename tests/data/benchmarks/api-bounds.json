@@ -1,0 +1,175 @@
+{
+  "held-eval": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 476
+  },
+  "held-solve": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 476
+  },
+  "parse-list": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 477
+  },
+  "constructor-scalar": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 478
+  },
+  "term-scalar": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 478
+  },
+  "goal-list": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 479
+  },
+  "module-attribute": {
+    "bound": "O(1)",
+    "status": "known",
+    "issue": 480
+  },
+  "instance-check": {
+    "bound": "O(1)",
+    "status": "known",
+    "issue": 480
+  },
+  "held-application": {
+    "bound": "O(1)",
+    "status": "known",
+    "issue": 481
+  },
+  "shared-hash": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 482
+  },
+  "shared-equality": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 482
+  },
+  "values-equality": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 483
+  },
+  "constructor-dag": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "dag-conversion": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "dag-hash": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "shared-records": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "fresh-records": {
+    "bound": "O(n log n)",
+    "status": "known",
+    "issue": 474
+  },
+  "choice": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "cyclic-let": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "references": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "stream": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "early-close": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "answer-text": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "bindings-text": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "bindings-hash": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "typeof-defaulted": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "arithmetic": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "values-iterate": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "char": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "show-list": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "term-properties": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "free": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "anonymous": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "metadata": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "modules": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "import-loaded": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "compile": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "save": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "load": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "reset": {
+    "bound": "O(n)",
+    "status": "met"
+  }
+}
