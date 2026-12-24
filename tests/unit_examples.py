@@ -63,6 +63,7 @@ EXAMPLES = [
   , '23-cxx-types-layout'
   , '24-build-system'
   , '25-perfect-hash'
+  , '27-accumulation'
   ]
 
 # Directories with a run script that the test does not run, and why.  Every

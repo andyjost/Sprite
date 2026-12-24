@@ -32,6 +32,19 @@ The text shim in `oracle/Sprite/Stream.curry` gives PAKCS and KiCS2 the
 same module name and signature for stream programs. Put `oracle/` first
 on their Curry path. Sprite uses the runtime primitive under `lib/`.
 
+Bundled containers
+------------------
+
+`containers/` holds the unmodified `src/Data/Map.curry`, `src/Data/Set.curry`,
+`LICENSE`, `README.md` and `package.json` of containers 3.0.0.
+`containers/NOTICE` records the origin and the omitted test suite. The shipped
+modules need only base; the manifest's random dependency is used by the
+excluded tests. Sprite ships neither those tests nor random.
+`make stage` installs this directory beside `lib/` and compiles both modules
+with the same pin, image and native-object steps as base. The Curry path puts
+`containers/src/` after `lib/`, after CURRYPATH and local CPM sources, so a
+project's own copy wins module by module. Neither module is reserved.
+
 Pinned build products
 ---------------------
 
@@ -145,6 +158,9 @@ products. The independent outputs of `icurry` 3.3.0 are the 30 library
 oracles in `tests/overlay/overlay-pakcs-3.10.0.tgz`;
 `func_flat2icurry.py::test_library` checks the port's compatibility mode
 against those oracles. The installed pins are not compatibility-mode oracles.
+For containers, the corresponding source and stage paths are
+`containers/src/` and `stage/curry/containers/src/`; copy the same seven
+products back under `containers/src/Data/.curry/sprite-pakcs-3.10.0/`.
 A build with front end 2.0.0 never uses the current pair's pins.
 As with other source modules, an incremental stage keeps valid products.
 

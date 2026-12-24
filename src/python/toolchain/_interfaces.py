@@ -23,7 +23,7 @@ def search_path(filename, currypath=()):
   if _installed_library_file(filename):
     from ..utility import curryname
     return curryname.makeCurryPath(list(currypath or ()) +
-                                  config.system_curry_path().split(os.pathsep))
+                                  config.installed_curry_paths())
   return _frontend.searchdirs(filename, currypath or ())
 
 def interface_file(name, searchdirs, frontend=False):
