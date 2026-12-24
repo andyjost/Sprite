@@ -295,7 +295,7 @@
         "duration_s": 1.0,
         "failures": 0,
         "peak_rss_mb": 128,
-        "tests": 12
+        "tests": 18
       }
     },
     "unit_benchmarks.py": {

@@ -6,7 +6,8 @@ from pathlib import Path
 import unittest
 import curry
 from benchmarks import api, records, run, suites
-from benchmarks.api_probe import PROBES
+from benchmarks.api_probe import PROBES, next_batch, sample_floor, measure_point
+from unittest.mock import patch
 
 
 class TestApiSweep(unittest.TestCase):
@@ -20,7 +21,8 @@ class TestApiSweep(unittest.TestCase):
       api.exponent([1, 2], [0, 2])
 
   def points(self, ns, values):
-    return [dict(size=n, median=v) for n, v in zip(ns, values)]
+    return [dict(size=n, median=v, batch_samples=[0.001], timer_resolution=1e-9)
+            for n, v in zip(ns, values)]
 
   def test_flag(self):
     ns = [16, 32, 64, 128]
@@ -36,7 +38,9 @@ class TestApiSweep(unittest.TestCase):
     self.assertFalse(api.analyze(self.points(ns, times), 'O(n log n)')['flagged'])
 
   def test_output_sensitive(self):
-    points = [dict(size=n, output_size=2**n, median=2**n) for n in (1,2,4,8)]
+    points = self.points((1,2,4,8), (2,4,16,256))
+    for point in points:
+      point['output_size'] = point['median']
     result = api.analyze(points, 'output-sensitive')
     self.assertFalse(result['flagged'])
     self.assertAlmostEqual(result['exponent'], 1)
@@ -45,9 +49,13 @@ class TestApiSweep(unittest.TestCase):
     stub = Path(curry.__file__).with_name('__init__.pyi').read_text()
     inventory = json.loads((api.DATA / 'api-inventory.json').read_text())
     api.check_inventory(stub, inventory)
+    reasons = [v['reason'] for v in inventory.values() if v['status'] == 'deferred']
+    self.assertEqual(len(reasons), len(set(reasons)))
     del inventory['eval']
     with self.assertRaisesRegex(ValueError, 'missing: eval'):
       api.check_inventory(stub, inventory)
+    reasons = [v['reason'] for v in inventory.values() if v['status'] == 'deferred']
+    self.assertEqual(len(reasons), len(set(reasons)))
 
   def test_inventory_new_signature(self):
     stub = "__all__ = ['Thing']\nclass Thing:\n  def new(self): ...\n"
@@ -64,11 +72,69 @@ class TestApiSweep(unittest.TestCase):
   def test_confirmation(self):
     yes, no = {'flagged':True}, {'flagged':False}
     known, met = {'status':'known', 'issue':476}, {'status':'met'}
-    self.assertEqual(api.verdict(yes, no, [1], known), 'not-repeated')
-    self.assertEqual(api.verdict(yes, yes, [], known), 'candidate')
+    self.assertEqual(api.verdict(yes, no, [1], known), 'unreproduced')
+    self.assertEqual(api.verdict(yes, yes, [], known), 'unreproduced')
     self.assertEqual(api.verdict(yes, yes, [1], known), 'known')
     self.assertEqual(api.verdict(yes, yes, [1], met), 'new-defect')
-    self.assertEqual(api.verdict(no, None, [], known), 'met')
+    self.assertEqual(api.verdict(no, None, [], known), 'stale')
+
+  def test_parser_windows(self):
+    probe = next(p for p in PROBES if p.name == 'parse-list')
+    self.assertEqual(api.size_windows(probe, False)[1], (128,256,512,1024))
+    self.assertEqual(api.size_windows(probe, True), ((64,128,256,512), (80,160,320,640)))
+
+  def test_ratio_rule(self):
+    points = self.points([8,16,32,64], [800,1600,3200,6400])
+    for p in points:
+      p['control'] = self.points([p['size']], [p['median'] / 100])[0]
+    self.assertTrue(api.analyze(points, 'O(n)', 2)['flagged'])
+    self.assertFalse(api.analyze(points, 'O(n)', 100)['flagged'])
+    # Only the largest size decides the paired gate, even for a flat curve.
+    points[-1]['control']['median'] = points[-1]['median']
+    self.assertFalse(api.analyze(points, 'O(n)', 2)['flagged'])
+
+  def test_strict_known(self):
+    self.assertFalse(api.fails('stale'))
+    self.assertTrue(api.fails('stale', True))
+    self.assertFalse(api.fails('unreproduced', True))
+    self.assertTrue(api.fails('new-defect'))
+    self.assertTrue(api.fails('error'))
+    self.assertTrue(run.parse_args(['-s', 'api', '--strict-known']).strict_known)
+
+  def test_quantized_sample(self):
+    points = self.points([1,2,4,8], [1,2,4,8])
+    points[0]['batch_samples'] = [0.000001]
+    with self.assertRaisesRegex(ValueError, 'quantized'):
+      api.analyze(points, 'O(n)')
+    points[0]['batch_samples'] = [0.001]
+    points[0]['timer_resolution'] = 0.001
+    with self.assertRaisesRegex(ValueError, 'quantized'):
+      api.analyze(points, 'O(n)')
+    del points[0]['batch_samples']
+    with self.assertRaisesRegex(ValueError, 'timer-resolution'):
+      api.analyze(points, 'O(n)')
+
+  def test_adaptive_batch(self):
+    self.assertEqual(sample_floor(1e-9), 0.0002)
+    self.assertGreaterEqual(next_batch(1, 0.000002, 0.0002), 200)
+    # Synthetic calibration and sample durations; no wall-clock assertion.
+    batches = []
+    durations = iter([0.00001, 0.0008, 0.0001, 0.0008, 0.0009])
+    def timed(factory, batch):
+      batches.append(batch)
+      return next(durations), None, {'size':1}
+    with patch('benchmarks.api_probe.timed_batch', timed):
+      point, _ = measure_point(None, 1, 2, 0, 1e-9)
+    self.assertGreater(batches[1], batches[0])
+    self.assertGreater(batches[3], batches[2])
+    self.assertEqual(point['batch_samples'], [0.0008, 0.0009])
+    self.assertTrue(point['calibration'][-1]['rejected'])
+
+  def test_ratio_work(self):
+    work = [dict(size=n, runs=[dict(calls={'f':n}, steps=0)] * 2) for n in (64,128)]
+    control = [dict(size=n, runs=[dict(calls={}, steps=0)] * 2) for n in (64,128)]
+    self.assertTrue(api.ratio_evidence(work, control))
+    self.assertFalse(api.ratio_evidence(work, work))
 
   def test_work_counts(self):
     def point(n, a, b):
@@ -104,6 +170,9 @@ class TestApiSweep(unittest.TestCase):
                 api_toolchain={'frontend_version':'3.1', 'compiler':'compiler 1'})
     first = dict(suite='api', program='p', backend='cxx', variant='v', meta=meta)
     first['meta']['api_identity'] = api.identity(meta, {'sizes':[1,2,4,8]})
+    second = copy.deepcopy(first)
+    second['meta']['api_workload']['cache'] = {'icurry_enabled':False}
+    self.assertNotEqual(records.key(first), records.key(second))
     second = copy.deepcopy(first)
     second['meta']['cores'] = 8
     self.assertNotEqual(records.key(first), records.key(second))

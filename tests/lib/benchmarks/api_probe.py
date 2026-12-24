@@ -9,6 +9,8 @@ import argparse
 import cProfile
 from dataclasses import dataclass
 import json
+import math
+import inspect
 import os
 from pathlib import Path
 import statistics
@@ -25,6 +27,9 @@ class Probe:
   bound: str = 'O(n)'
   output: str = ''
   batch: int = 1
+  ratio_limit: float = 0
+  control: str = ""
+  cache: str = "inherited"
 
   def prepare(self, size, context):
     return prepare(self.name, size, context)
@@ -33,7 +38,14 @@ class Probe:
 PROBES = [
     Probe('held-eval', 'eval', 'V'),
     Probe('held-solve', 'solve', 'V'),
-    Probe('parse-list', 'parse', 'L', (64, 128, 256, 512)),
+    Probe('parse-list', 'parse', 'L', (64, 128, 256, 512), cache='disabled; fresh unannotated literal'),
+    Probe('parse-list-warm', 'parse', 'L', (64, 128, 256, 512), cache='enabled; repeated annotated literal'),
+    Probe('constructor-ratio', 'ConstructorClass', 'R', ratio_limit=625,
+          control='Python dataclass with Int and Float fields; 30 us / 48 ns measured reference'),
+    Probe('goal-list-ratio', 'Term', 'L', (64, 128, 256, 512), ratio_limit=1250,
+          control='Python list copy; 2 us per element / 1.6 ns measured reference'),
+    Probe('qualified-traversal', 'Module', 'L', (32, 64, 128, 256), ratio_limit=2,
+          control='identical match traversal with constructor names bound once'),
     Probe('constructor-scalar', 'ConstructorClass', 'R'),
     Probe('term-scalar', 'term', 'R'),
     Probe('goal-list', 'Term', 'L'),
@@ -62,6 +74,7 @@ PROBES = [
     Probe('arithmetic', 'Term', 'R'),
     Probe('values-iterate', 'Values', 'A'),
     Probe('char', 'Char', 'R'),
+    Probe('term-str', 'Term', 'L', bound='output-sensitive', output='rendered characters'),
     Probe('show-list', 'show', 'L', bound='output-sensitive',
           output='rendered characters'),
     Probe('term-properties', 'Term', 'V'),
@@ -80,6 +93,8 @@ BY_NAME = {p.name: p for p in PROBES}
 SOURCE = r'''
 import Sprite.Stream
 import Control.SetFunctions
+data Formula = T | F | Not Formula | And Formula Formula | Or Formula Formula
+data P = P Int Float
 data Tree = Leaf Int | Fork Tree Tree
 data Row = Row Int String [Int]
 tower :: Int -> Tree
@@ -96,6 +111,8 @@ revbag :: Int -> Values Tree
 revbag n = set0 (Leaf (pick (reverse [1..n])))
 lenInt :: [Int] -> Int
 lenInt xs = length xs
+lenFloat :: [Float] -> Int
+lenFloat xs = length xs
 pick :: [a] -> a
 pick (x:xs) = x ? pick xs
 '''
@@ -109,6 +126,7 @@ class Context:
     self.directory = Path(directory)
     self._module = None
     self.population = {}
+    self.literal_serial = 0
     self.flags = {k: curry.flags[k] for k in
                   ('interpret', 'jit', 'jit_backend', 'rotation', 'inline_budget')}
 
@@ -155,8 +173,14 @@ def prepare(name, n, ctx):
         call = lambda: str(answer.bindings)
       else:
         call = lambda: hash(answer.bindings)
-  elif name == 'parse-list':
-    source = '[' + ','.join(map(str, range(n))) + '] :: [Int]'
+  elif name in ('parse-list', 'parse-list-warm'):
+    values = list(range(n))
+    if name == 'parse-list':
+      ctx.literal_serial += 1
+      values[-1] = 100000000 + ctx.literal_serial
+    source = '[' + ','.join(map(str, values)) + ']'
+    if name == 'parse-list-warm':
+      source += ' :: [Int]'
     shape['source_bytes'] = len(source)
     call = lambda: c.parse(source)
   elif name in ('constructor-scalar', 'term-scalar', 'char', 'free', 'references'):
@@ -169,6 +193,14 @@ def prepare(name, n, ctx):
   elif name == 'anonymous':
     values = [c.anonymous] * n
     call = lambda: c.term(values, type='[Int]')
+  elif name == 'constructor-ratio':
+    constructor = ctx.module.P
+    call = lambda: [constructor(1, 1.0) for _ in range(n)]
+  elif name == 'goal-list-ratio':
+    values, goal = [float(i) for i in range(n)], ctx.module.lenFloat
+    call = lambda: goal(values)
+  elif name == 'qualified-traversal':
+    call, check = traversal(n, ctx, qualified=True)
   elif name == 'goal-list':
     values, goal = list(range(n)), ctx.module.lenInt
     call = lambda: goal(values)
@@ -243,10 +275,10 @@ def prepare(name, n, ctx):
         with result:
           require(next(result) in (1, 2))
     check = lambda result: require(all(list(r) == [] for r in results))
-  elif name in ('typeof-defaulted', 'show-list'):
+  elif name in ('typeof-defaulted', 'show-list', 'term-str'):
     value = c.term(list(range(n)))
     call = (lambda: c.typeof(value, defaulted=True)) if name == 'typeof-defaulted' \
-           else (lambda: c.show(value))
+           else (lambda: str(value)) if name == 'term-str' else (lambda: c.show(value))
   elif name == 'arithmetic':
     value = c.term(7, type='Int')
     call = lambda: repeat(n, lambda: (value + 1, 1 + value, value - 1,
@@ -290,6 +322,101 @@ def prepare(name, n, ctx):
   return call, check, shape
 
 
+@dataclass
+class PlainRecord:
+  integer: int
+  floating: float
+
+
+def traversal(n, ctx, qualified):
+  m = ctx.module
+  Not, And, Or, T = m.Not, m.And, m.Or, m.T
+  def build(k):
+    return T if k == 1 else And(build(k // 2), build(k - k // 2))
+  value = ctx.c.eval(build(n)).one()
+  def count_q(v):
+    match v:
+      case m.Not(x): return 1 + count_q(x)
+      case m.And(x, y): return 1 + count_q(x) + count_q(y)
+      case m.Or(x, y): return 1 + count_q(x) + count_q(y)
+      case _: return 1
+  def count_c(v):
+    match v:
+      case Not(x): return 1 + count_c(x)
+      case And(x, y): return 1 + count_c(x) + count_c(y)
+      case Or(x, y): return 1 + count_c(x) + count_c(y)
+      case _: return 1
+  count = count_q if qualified else count_c
+  return lambda: count(value), lambda result: require(result == 2 * n - 1)
+
+
+def prepare_control(probe, n, ctx):
+  if probe.name == 'constructor-ratio':
+    return lambda: [PlainRecord(1, 1.0) for _ in range(n)], lambda r: require(len(r) == n), {}
+  if probe.name == 'goal-list-ratio':
+    values = [float(i) for i in range(n)]
+    return lambda: values.copy(), lambda r: require(r == values), {}
+  if probe.name == 'qualified-traversal':
+    call, check = traversal(n, ctx, qualified=False)
+    return call, check, {}
+  raise ValueError('no control: ' + probe.name)
+
+
+MIN_SAMPLE_SECONDS = 0.0002
+
+
+def sample_floor(resolution):
+  return max(MIN_SAMPLE_SECONDS, 100 * resolution)
+
+
+def next_batch(batch, elapsed, floor):
+  # Calibrate for twice the floor, leaving room for ordinary timing variation.
+  return max(batch + 1, math.ceil(batch * 2 * floor / max(elapsed, 1e-12)))
+
+
+def timed_batch(factory, batch):
+  calls = [factory() for _ in range(batch)]
+  start = time.perf_counter()
+  results = [call() for call, _, _ in calls]
+  elapsed = time.perf_counter() - start
+  for value, (_, check, shape) in zip(results, calls):
+    check(value)
+  return elapsed, results[-1], shape
+
+
+def measure_point(factory, initial_batch, repeat_count, warmup, resolution):
+  floor = sample_floor(resolution)
+  batch = initial_batch
+  calibration = []
+  while True:
+    elapsed, _, _ = timed_batch(factory, batch)
+    calibration.append(dict(batch=batch, elapsed=elapsed))
+    if elapsed >= 2 * floor:
+      break
+    batch = next_batch(batch, elapsed, floor)
+    if batch > 1000000:
+      raise ValueError('timer calibration exceeded batch limit')
+  raw, warm = [], []
+  # A fast sample is rejected, never fitted; recalibrate and restart the point.
+  for attempt in range(4):
+    raw, warm = [], []
+    for i in range(warmup + repeat_count):
+      elapsed, result, shape = timed_batch(factory, batch)
+      if elapsed < floor:
+        calibration.append(dict(batch=batch, elapsed=elapsed, rejected=True))
+        batch = next_batch(batch, elapsed, floor)
+        break
+      (warm if i < warmup else raw).append(elapsed)
+    else:
+      samples = [t / batch for t in raw]
+      return dict(shape, samples=samples, median=statistics.median(samples),
+                  first=calibration[0]['elapsed'] / calibration[0]['batch'],
+                  warmup=[t / batch for t in warm], batch=batch,
+                  batch_samples=raw, timer_resolution=resolution,
+                  sample_floor=floor, calibration=calibration), result
+  raise ValueError('quantized sample after calibration')
+
+
 def require(condition):
   if not condition:
     raise AssertionError('API probe result check failed')
@@ -306,13 +433,29 @@ def label(code):
          str(code.co_firstlineno) + ':' + code.co_name
 
 
-def profile(probe, n, ctx):
+def profile(probe, n, ctx, control=False):
   runs = []
   for _ in range(2):
-    call, check, _ = probe.prepare(n, ctx)
+    call, check, _ = prepare_control(probe, n, ctx) if control else probe.prepare(n, ctx)
     profiler = cProfile.Profile()
     before = dict(ctx.c.stats()).get('steps', 0)
-    value = profiler.runcall(call)
+    # Count actual suffix bytes copied by this lexer path, not just calls.
+    # Instrument only the untimed confirmation and restore on every exit.
+    from curry.utility.readcurry import lex
+    original = lex.tokenize_number
+    suffix_bytes = 0
+    counts_suffix = 're.match(NUMBER, text[i:])' in inspect.getsource(original)
+    def counted_number(text, i, iend):
+      nonlocal suffix_bytes
+      if counts_suffix:
+        suffix_bytes += len(text) - i
+      return original(text, i, iend)
+    if probe.name == 'parse-list':
+      lex.tokenize_number = counted_number
+    try:
+      value = profiler.runcall(call)
+    finally:
+      lex.tokenize_number = original
     after = dict(ctx.c.stats()).get('steps', 0)
     check(value)
     calls = {}
@@ -320,6 +463,8 @@ def profile(probe, n, ctx):
       key = label(entry.code)
       if key:
         calls[key] = calls.get(key, 0) + entry.callcount
+    if suffix_bytes:
+      calls[label(original.__code__) + ':suffix-bytes'] = suffix_bytes
     runs.append({'calls': calls, 'steps': after - before})
   result = {'size': n, 'runs': runs}
   if probe.output:
@@ -358,35 +503,36 @@ def main(argv=None):
   sizes = tuple(map(int, args.sizes.split(','))) if args.sizes else probe.sizes
   if args.repeat < 1 or args.warmup < 0 or len(sizes) < 2 or min(sizes) < 1:
     parser.error('use positive sizes and repeats, and nonnegative warm-up')
+  if probe.name == 'parse-list':
+    os.environ['SPRITE_CACHE_FILE'] = ''
   with tempfile.TemporaryDirectory(prefix='api-sweep-') as directory:
     ctx = Context(directory)
     report = {'mode': mode(ctx), 'points': [], 'work': []}
+    resolution = time.get_clock_info('perf_counter').resolution
+    report['cache'] = dict(policy=probe.cache,
+                           icurry_enabled=bool(os.environ.get('SPRITE_CACHE_FILE')))
     for n in sizes:
-      samples, warm, populations = [], [], []
-      shape = {}
-      # Each invocation gets fresh input, including warm-up and profiling.
-      for i in range(1 + args.warmup + args.repeat):
-        calls = [probe.prepare(n, ctx) for _ in range(probe.batch)]
-        population_before = len(ctx.c.modules)
-        start = time.perf_counter()
-        results = [call() for call, _, _ in calls]
-        elapsed = (time.perf_counter() - start) / probe.batch
-        for value, (_, check, shape) in zip(results, calls):
-          check(value)
-        if probe.output:
-          shape['output_size'] = len(results[-1])
-        if i == 0:
-          first = elapsed
-        elif i <= args.warmup:
-          warm.append(elapsed)
-        else:
-          samples.append(elapsed)
-          populations.append([population_before, len(ctx.c.modules)])
-      report['points'].append(dict(shape, samples=samples,
-          median=statistics.median(samples), first=first, warmup=warm,
-          batch=probe.batch, module_populations=populations))
+      population_before = len(ctx.c.modules)
+      factory = lambda: probe.prepare(n, ctx)
+      control_factory = lambda: prepare_control(probe, n, ctx)
+      # Alternate side order across sizes to avoid always favoring one side.
+      control = None
+      if probe.ratio_limit and sizes.index(n) % 2:
+        control, _ = measure_point(control_factory, 1, args.repeat, args.warmup, resolution)
+      point, result = measure_point(factory, probe.batch, args.repeat, args.warmup, resolution)
+      point['module_populations'] = [population_before, len(ctx.c.modules)]
+      if probe.output:
+        point['output_size'] = len(result)
+      if probe.ratio_limit:
+        if control is None:
+          control, _ = measure_point(control_factory, 1, args.repeat, args.warmup, resolution)
+        point['control'] = control
+        point['comparison_ratio'] = point['median'] / control['median']
+      report['points'].append(point)
     if args.profile:
       report['work'] = [profile(probe, n, ctx) for n in sizes[-2:]]
+      if probe.ratio_limit:
+        report['control_work'] = [profile(probe, n, ctx, True) for n in sizes[-2:]]
     print(json.dumps(report))
   return 0
 

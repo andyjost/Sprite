@@ -171,5 +171,41 @@
   "reset": {
     "bound": "O(n)",
     "status": "met"
+  },
+  "parse-list-warm": {
+    "bound": "O(n)",
+    "status": "met",
+    "issue": 477,
+    "evidence": "Annotated repeated-text control only; does not verify #477."
+  },
+  "constructor-ratio": {
+    "bound": "O(n)",
+    "ratio_limit": 625,
+    "status": "known",
+    "issue": 478,
+    "reference_control_seconds": 4.8e-08,
+    "target_seconds": 3e-05,
+    "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
+  },
+  "goal-list-ratio": {
+    "bound": "O(n)",
+    "ratio_limit": 1250,
+    "status": "known",
+    "issue": 479,
+    "reference_control_seconds": 1.6e-09,
+    "target_seconds": 2e-06,
+    "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
+  },
+  "qualified-traversal": {
+    "bound": "O(n)",
+    "ratio_limit": 2,
+    "status": "known",
+    "issue": 480
+  },
+  "term-str": {
+    "bound": "output-sensitive",
+    "status": "met",
+    "issue": 394,
+    "evidence": "List-output scaling only; historical latency criterion is not measured."
   }
 }

@@ -145,9 +145,13 @@ def parse_args(argv):
     )
   parser.add_argument('--strict-inline-budget', action='store_true',
       help='fail a run when a loaded AOT budget differs or is unknown')
+  parser.add_argument('--strict-known', action='store_true',
+      help='api suite: fail when a known entry meets its measured bound')
   parser.add_argument('--quick', action='store_true',
       help='api suite: smaller sizes, three samples, under two minutes')
   args = parser.parse_args(argv)
+  if args.strict_known and args.suite != 'api':
+    parser.error('--strict-known is only for the api suite')
   if args.quick and args.suite != 'api':
     parser.error('--quick is only for the api suite')
   if args.backend is None:

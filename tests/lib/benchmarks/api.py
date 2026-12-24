@@ -15,7 +15,7 @@ import sys
 import time
 
 from . import ROOTDIR, TESTDIR, measure, records
-from .api_probe import PROBES, BY_NAME
+from .api_probe import PROBES, BY_NAME, sample_floor
 
 DATA = Path(TESTDIR) / 'data' / 'benchmarks'
 CHILD = Path(__file__).with_name('api_probe.py')
@@ -44,7 +44,20 @@ def expected(bound, n):
   raise ValueError('unknown bound: ' + bound)
 
 
-def analyze(points, bound):
+def check_samples(point):
+  if 'batch_samples' not in point:
+    raise ValueError('missing timer-resolution evidence')
+  floor = sample_floor(point['timer_resolution'])
+  if (not point['batch_samples'] or
+      any(t < floor or not math.isfinite(t) for t in point['batch_samples'])):
+    raise ValueError('refusing fit over a quantized sample')
+  if 'control' in point:
+    check_samples(point['control'])
+
+
+def analyze(points, bound, ratio_limit=0):
+  for point in points:
+    check_samples(point)
   sizes = [p['size'] for p in points]
   values = [p['median'] for p in points]
   # For output-sensitive probes fit against the measured output volume.
@@ -54,9 +67,14 @@ def analyze(points, bound):
   limit = exponent(axis, allowed)
   ratios = [b / a for a, b in zip(values, values[1:])]
   allowance = allowed[-1] / allowed[-2]
+  if ratio_limit:
+    exponent(sizes, [point['control']['median'] for point in points])
+  comparison = [point['median'] / point['control']['median'] for point in points] if ratio_limit else []
+  flagged = comparison[-1] > ratio_limit if ratio_limit else p > limit + 0.2 or ratios[-1] > 2 * allowance
   return dict(exponent=p, bound_exponent=limit, ratios=ratios,
+              comparison_ratios=comparison, ratio_limit=ratio_limit,
               last_allowed_ratio=allowance, fit_sizes=axis,
-              flagged=p > limit + 0.2 or ratios[-1] > 2 * allowance)
+              flagged=flagged)
 
 
 def public_names(stub):
@@ -110,6 +128,8 @@ def check_bounds(table):
   for name, row in table.items():
     if row.get('bound') != BY_NAME[name].bound:
       raise ValueError('bound differs from declaration: ' + name)
+    if row.get('ratio_limit', 0) != BY_NAME[name].ratio_limit:
+      raise ValueError('ratio bound differs from declaration: ' + name)
     if row.get('status') not in ('met', 'known'):
       raise ValueError('invalid bound status: ' + name)
     if row['status'] == 'known' and (type(row.get('issue')) is not int or row['issue'] <= 0):
@@ -150,14 +170,39 @@ def work_evidence(work, bound):
   return sorted(evidence, key=lambda e: (-e['ratio'], -e['counts'][1][0]))
 
 
+def ratio_evidence(work, controls):
+  """Repeatable excess calls on the paired paths, not a complexity claim."""
+  evidence = []
+  if len(work) != 2 or len(controls) != 2:
+    return evidence
+  for point, control in zip(work, controls):
+    if point['size'] != control['size']:
+      return []
+    for function in set.intersection(*(set(r['calls']) for r in point['runs'])):
+      counts = [r['calls'][function] for r in point['runs']]
+      reference = [r['calls'].get(function, 0) for r in control['runs']]
+      if (min(counts) >= 64 and max(counts) <= 1.05 * min(counts)
+          and max(reference) <= 1.05 * min(reference)
+          and min(counts) > max(reference)):
+        evidence.append(dict(function=function, size=point['size'],
+                             counts=counts, control_counts=reference,
+                             kind='paired excess calls'))
+  return sorted(evidence, key=lambda e: (-e['size'], -e['counts'][0]))
+
+
 def verdict(first, second, evidence, row):
+  known = row['status'] == 'known'
   if not first['flagged']:
-    return 'met'
+    return 'stale' if known else 'met'
   if second is None or not second['flagged']:
-    return 'not-repeated'
+    return 'unreproduced' if known else 'not-repeated'
   if not evidence:
-    return 'candidate'
-  return 'known' if row['status'] == 'known' else 'new-defect'
+    return 'unreproduced' if known else 'candidate'
+  return 'known' if known else 'new-defect'
+
+
+def fails(state, strict_known=False):
+  return state in ('error', 'new-defect') or strict_known and state == 'stale'
 
 
 def identity(meta, workload):
@@ -178,6 +223,17 @@ def toolchain(home, compiler):
       raise ValueError('empty API toolchain setting: ' + name)
     result[name] = value
   return result
+
+
+def size_windows(probe, quick):
+  first = probe.sizes
+  if quick and first[0] > 1 and probe.name != 'parse-list':
+    first = tuple(n // 2 for n in first)
+  # Cold parsing grows sharply: a 25% shift reproduces the slope in quick
+  # mode while leaving room for the rest of the suite's two-minute budget.
+  second = tuple(5 * n // 4 if quick and probe.name == 'parse-list' else 2 * n
+                 for n in first)
+  return first, second
 
 
 def run(args, settings, programs):
@@ -213,7 +269,7 @@ def run(args, settings, programs):
   try:
     for index, name in enumerate(programs):
       probe, row = BY_NAME[name], bounds[name]
-      sizes = tuple(max(1, n // 2) for n in probe.sizes) if args.quick and probe.sizes[0] > 1 else probe.sizes
+      sizes, confirmation_sizes = size_windows(probe, args.quick)
       count = min(args.repeat, 3) if args.quick else args.repeat
       samples, windows = [], []
       def window(ns, profiling=False):
@@ -235,14 +291,15 @@ def run(args, settings, programs):
         sample['extra']['api'] = report
         sample['eval_wall'] = report['points'][-1]['median']
         sample['eval_wall_clock'] = 'wall'
-        report['analysis'] = analyze(report['points'], probe.bound)
+        report['analysis'] = analyze(report['points'], probe.bound, probe.ratio_limit)
         windows.append(report)
         return report
       error = None
       try:
         first = window(sizes)
-        second = window(tuple(2 * n for n in sizes), True) if first['analysis']['flagged'] else None
-        evidence = work_evidence(second['work'], probe.bound) if second else []
+        second = window(confirmation_sizes, True) if first['analysis']['flagged'] else None
+        evidence = (ratio_evidence(second['work'], second['control_work']) if probe.ratio_limit
+                    else work_evidence(second['work'], probe.bound)) if second else []
         state = verdict(first['analysis'], second['analysis'] if second else None, evidence, row)
       except (ValueError, TimeoutError) as exc:
         error, state, evidence = str(exc), 'error', []
@@ -255,7 +312,7 @@ def run(args, settings, programs):
         if windows:
           item_meta['api_mode'] = windows[0]['mode']
           workload = dict(probe=asdict(probe), sizes=sizes, repeat=count,
-                          warmup=args.warmup, driver=hashlib.sha256(CHILD.read_bytes()).hexdigest())
+                          warmup=args.warmup, cache=windows[0]['cache'], driver=hashlib.sha256(CHILD.read_bytes()).hexdigest())
           item_meta['api_workload'] = workload
           item_meta['api_identity'] = identity(item_meta, workload)
         record = records.summarize('api', name, 'cxx',
@@ -269,18 +326,24 @@ def run(args, settings, programs):
                            evidence=evidence, bound_record=row,
                            confirmation_processes=samples[1:],
                            reproducer='tests/lib/benchmarks/api_probe.py ' + name +
-                           ' --sizes ' + ','.join(map(str, (2 * n for n in sizes))) +
+                           ' --sizes ' + ','.join(map(str, confirmation_sizes)) +
                            ' --repeat ' + str(count) + ' --warmup ' + str(args.warmup) +
                            ' --profile')
-      if error or state == 'new-defect':
-        record.update(status='fail', error=error or 'new API scaling defect')
+      if fails(state, args.strict_known):
+        record.update(status='fail', error=error or ('stale known entry' if state == 'stale' else 'new API defect'))
         failed += 1
+      if state in ('stale', 'unreproduced'):
+        warning = '%s: known #%s %s; review bounds entry, not evidence of a fix' % (name, row['issue'], state)
+        record.setdefault('warnings', []).append(warning)
+        log.write('WARNING: ' + warning + '\n')
       # A surviving candidate without work evidence remains explicitly unresolved.
       record['meta']['load_end'] = list(os.getloadavg()) if hasattr(os, 'getloadavg') else None
       records.write(out, record)
       out.flush()
       curves = '; '.join('p=%.3f last=%.2fx' % (w['analysis']['exponent'],
-                            w['analysis']['ratios'][-1]) for w in windows)
+                            w['analysis']['ratios'][-1]) +
+                            (' pair=%.2fx/%.2fx' % (w['analysis']['comparison_ratios'][-1], probe.ratio_limit)
+                             if probe.ratio_limit else '') for w in windows)
       log.write('%-22s %-13s %s%s\n' % (name, state, curves, ': ' + error if error else ''))
       log.flush()
   finally:

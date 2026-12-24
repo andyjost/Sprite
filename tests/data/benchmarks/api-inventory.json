@@ -7,7 +7,7 @@
   },
   "Anonymous.__repr__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Singleton display has no size axis; a repeated diagnostic-format workload is deferred."
   },
   "Answer": {
     "status": "tested",
@@ -46,7 +46,7 @@
   },
   "Bindings.__getitem__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Lookup needs varying name length and alias-group sizes; held-solve measures assembly, not lookup."
   },
   "Bindings.__hash__": {
     "status": "tested",
@@ -56,7 +56,7 @@
   },
   "Bindings.__iter__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Iteration needs a separate retained-answer family to isolate name enumeration from solve and rendering."
   },
   "Bindings.__len__": {
     "status": "tested",
@@ -77,8 +77,10 @@
     ]
   },
   "Char.__new__": {
-    "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "status": "tested",
+    "probes": [
+      "char"
+    ]
   },
   "CompileError": {
     "status": "exempt",
@@ -86,21 +88,22 @@
   },
   "CompileError.column": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Column extraction needs malformed sources with varying line width; successful compile probes cannot exercise it."
   },
   "CompileError.line": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Line extraction needs malformed sources at varying line positions; no error-family probe is included."
   },
   "CompileError.report": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Diagnostic rendering needs varying error and source volumes with frontend-specific expected output."
   },
   "ConstructorClass": {
     "status": "tested",
     "probes": [
       "constructor-scalar",
-      "constructor-dag"
+      "constructor-dag",
+      "constructor-ratio"
     ]
   },
   "ConstructorClass.__match_args__": {
@@ -109,11 +112,11 @@
   },
   "ConstructorClass.datatype": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Datatype metadata reads need a repeated-read control; constructor calls do not isolate this property."
   },
   "ConstructorClass.symbol": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Constructor symbol reads need a repeated-read control distinct from invoking the constructor."
   },
   "ConversionError": {
     "status": "exempt",
@@ -155,23 +158,23 @@
   },
   "Data.__bool__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Truth testing requires distinct Boolean constructors and rejected non-Boolean data; conversion alone is not coverage."
   },
   "Data.__ge__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Greater-or-equal needs equal prefixes and mismatch positions; the sweep only measures equality and hash."
   },
   "Data.__gt__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Greater-than needs differing ordered values and mismatch positions, absent from the shared-DAG family."
   },
   "Data.__le__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Less-or-equal needs equal and unequal ordered graphs; no ordered comparison workload is included."
   },
   "Data.__lt__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Less-than needs adversarial prefix lengths and mismatch positions rather than identical shared graphs."
   },
   "Data.__match_args__": {
     "status": "exempt",
@@ -179,11 +182,11 @@
   },
   "Data.args": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Converted-data field access needs arity scaling; term-properties measures held Term fields only."
   },
   "Data.symbol": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Converted-data symbol reads need repeated property access isolated from normal-form conversion."
   },
   "DataClass": {
     "status": "tested",
@@ -193,27 +196,27 @@
   },
   "DataType": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Type lookup returns this metadata object, but constructor population and individual properties are not measured."
   },
   "DataType.cls": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Class retrieval needs varying datatype population and repeated reads; metadata currently only returns the type object."
   },
   "DataType.constructors": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Constructor enumeration needs a datatype with growing constructor count; current datatypes have fixed arity and count."
   },
   "DataType.fullname": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Fully qualified datatype names need a name-length family, absent from the metadata lookup batch."
   },
   "DataType.module": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Owning-module retrieval needs an isolated repeated-read workload; metadata lookup does not inspect this field."
   },
   "DataType.name": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Datatype name access needs varying name length and a property-read control."
   },
   "DefaultingError": {
     "status": "exempt",
@@ -241,19 +244,19 @@
   },
   "Function": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Function objects are used as goals, but partial application and Function-specific property protocols need their own family."
   },
   "Function.__bool__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Rejected Boolean coercion needs an exception-path workload with controlled diagnostic size."
   },
   "Function.args": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Function argument enumeration needs varying partial-application arity; current goals are saturated."
   },
   "Function.symbol": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Function symbol access needs isolated repeated reads; callable goal construction does not time this property."
   },
   "InstantiationError": {
     "status": "exempt",
@@ -282,20 +285,24 @@
   "Module": {
     "status": "tested",
     "probes": [
-      "module-attribute"
+      "module-attribute",
+      "qualified-traversal"
     ]
   },
   "Module.__dir__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Module name enumeration needs growing exported symbol populations; attribute lookup does not enumerate names."
   },
   "Module.__getattr__": {
-    "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "status": "tested",
+    "probes": [
+      "module-attribute",
+      "qualified-traversal"
+    ]
   },
   "Module.__getitem__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Item lookup needs a paired attribute/item probe with varying qualified-name lengths."
   },
   "ModuleExistsError": {
     "status": "exempt",
@@ -427,43 +434,43 @@
   },
   "Symbol": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Symbol lookup is covered, but metadata construction and the individual Symbol properties are not isolated."
   },
   "Symbol.arity": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Arity metadata needs varying function arities; the metadata workload only returns the symbol."
   },
   "Symbol.fields": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Field-name enumeration needs constructors of increasing width; existing constructors have fixed fields."
   },
   "Symbol.fixity": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Fixity reads need infix symbols with varied declarations; no operator metadata family is included."
   },
   "Symbol.fullname": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Qualified symbol text needs growing name lengths; current metadata workload uses one fixed name."
   },
   "Symbol.kind": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Symbol-kind dispatch needs constructors, functions and other supported kinds; one Leaf lookup does not cover it."
   },
   "Symbol.module": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Symbol owner access needs isolated repeated property reads across module populations."
   },
   "Symbol.name": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Unqualified symbol names need a length axis; lookup currently uses one constant symbol name."
   },
   "Symbol.public": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Visibility reads need public and private symbols; successful lookup of Leaf exercises neither branch independently."
   },
   "Symbol.signature": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Signature rendering needs growing types and constraints; lookup returns the Symbol without reading its signature."
   },
   "SymbolLookupError": {
     "status": "exempt",
@@ -472,7 +479,8 @@
   "Term": {
     "status": "tested",
     "probes": [
-      "goal-list"
+      "goal-list",
+      "goal-list-ratio"
     ]
   },
   "Term.__add__": {
@@ -483,11 +491,11 @@
   },
   "Term.__and__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Conjunction needs constraint-bearing terms and sharing controls; integer arithmetic does not cover it."
   },
   "Term.__bool__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Term truth rejection needs an exception workload; ordinary construction and evaluation do not coerce Term to bool."
   },
   "Term.__call__": {
     "status": "tested",
@@ -497,7 +505,7 @@
   },
   "Term.__choice__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "The choice hook needs operator dispatch and alternative-sharing controls beyond direct curry.choice calls."
   },
   "Term.__eq__": {
     "status": "tested",
@@ -519,7 +527,7 @@
   },
   "Term.__infix__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Infix dispatch needs varying operators and application shapes; fixed arithmetic dunders do not isolate this hook."
   },
   "Term.__match_args__": {
     "status": "exempt",
@@ -551,15 +559,15 @@
   },
   "Term.__rand__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Reflected conjunction needs reversed operand and constraint families, absent from the integer arithmetic batch."
   },
   "Term.__rchoice__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Reflected choice needs reversed mixed operands; the direct choice builder does not exercise the hook."
   },
   "Term.__repr__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Representation needs reducible, cyclic and shared graphs; term-str covers string rendering only. Related read cost: #394."
   },
   "Term.__rfloordiv__": {
     "status": "tested",
@@ -569,7 +577,7 @@
   },
   "Term.__rinfix__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Reflected infix dispatch needs right-operand operator resolution and partial applications."
   },
   "Term.__rmod__": {
     "status": "tested",
@@ -591,11 +599,13 @@
   },
   "Term.__rtruediv__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Reflected division needs Fractional defaults and a Python numerator; the current arithmetic family is integral."
   },
   "Term.__str__": {
-    "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "status": "tested",
+    "probes": [
+      "term-str"
+    ]
   },
   "Term.__sub__": {
     "status": "tested",
@@ -605,7 +615,7 @@
   },
   "Term.__truediv__": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "True division needs Fractional dictionaries and typed denominator families, outside the integral dunder batch."
   },
   "Term.args": {
     "status": "tested",
@@ -673,15 +683,15 @@
   },
   "Var.args": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Variable argument reads need an isolated constant-work control; free-variable discovery measures the enclosing Term."
   },
   "Var.name": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Variable name reads need increasing name lengths; held-variable workloads use short generated names."
   },
   "Var.symbol": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Variable symbol reads need a property-specific control distinct from Term.symbol on a list."
   },
   "anonymous": {
     "status": "tested",
@@ -703,7 +713,7 @@
   },
   "cpm_path": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Package discovery needs controlled temporary package installations and package-count scaling."
   },
   "eval": {
     "status": "tested",
@@ -716,7 +726,7 @@
   },
   "flags": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Flag read and mutation costs need interpreter lifecycle isolation and separate per-flag semantics."
   },
   "free": {
     "status": "tested",
@@ -757,20 +767,21 @@
   "parse": {
     "status": "tested",
     "probes": [
-      "parse-list"
+      "parse-list",
+      "parse-list-warm"
     ]
   },
   "path": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Path mutation and discovery need controlled directory populations; current imports use the existing path."
   },
   "program_arguments": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Argument transfer needs a controlled IO goal and varying argument count and byte volume."
   },
   "program_name": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Program-name transfer needs a controlled IO goal and varying text length at the IO boundary."
   },
   "ref": {
     "status": "tested",
@@ -804,7 +815,7 @@
   },
   "stats": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Counter snapshots are used outside timing; isolated snapshot cost needs varying pending compilation and runtime state."
   },
   "stream": {
     "status": "tested",
@@ -839,6 +850,6 @@
   },
   "wait": {
     "status": "deferred",
-    "reason": "No isolated probe in this bounded first sweep; functional surface tests remain separate."
+    "reason": "Waiting needs controlled pending compilation jobs and cancellation; no deterministic pending-work family is included."
   }
 }
