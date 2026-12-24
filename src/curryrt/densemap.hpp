@@ -4,6 +4,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace curryrt
@@ -20,6 +21,10 @@ namespace curryrt
     size_t union_hops = 0;
   };
   extern CURRYRT_DATA StoreCounters store_counters;
+
+  // A scan owns its memo. Blocks and store handles must remain alive and
+  // structurally unchanged until the scan ends; relocation is permitted.
+  using StoreScanMemo = std::unordered_set<void const *>;
 
   // Sparse radix tree, with sixteen words (or fixed-size records) per leaf.
   // A copy holds one more reference to the root; a write detaches only its
@@ -169,6 +174,36 @@ namespace curryrt
       return nullptr;
     }
 
+    // Prune shared subtrees before descent, including shared branches of
+    // different versions. Count attempted visits so a repeated walk cannot
+    // hide behind a deduplicated leaf callback. The fixed fanout makes a
+    // scan of many handles O(distinct blocks + handles), expected, with
+    // O(distinct blocks) memo space and O(height) stack.
+    template<bool Mutable, class Visitor>
+    static bool scan_blocks(Block * p, unsigned h, StoreScanMemo & memo,
+                            Visitor & visit)
+    {
+      if(!p) return true;
+      ++store_counters.iterated_blocks;
+      if(!memo.insert(p).second) return true;
+      if(h)
+      {
+        for(Block * child: static_cast<Branch *>(p)->next)
+          if(!scan_blocks<Mutable>(child, h - 1, memo, visit)) return false;
+      }
+      else
+      {
+        auto leaf = static_cast<Leaf *>(p);
+        for(unsigned i = 0; i < WIDTH; ++i)
+          if(leaf->used & (1u << i))
+          {
+            using Reference = std::conditional_t<Mutable, Entry &, Entry const &>;
+            if(!visit(static_cast<Reference>(leaf->entries[i]))) return false;
+          }
+      }
+      return true;
+    }
+
   public:
     DenseMap() = default;
     DenseMap(DenseMap const & other)
@@ -275,6 +310,15 @@ namespace curryrt
       Iterator<true> end() const { return {&map, nullptr, 0}; }
     };
     GcEntries gc_entries() { return {*this}; }
+
+    // A false callback aborts the scan. Discard the memo before retrying:
+    // an interrupted subtree can contain entries not visited yet.
+    template<class Visitor>
+    bool scan(StoreScanMemo & memo, Visitor visit) const
+      { return scan_blocks<false>(tree, height, memo, visit); }
+    template<class Visitor>
+    bool gc_scan(StoreScanMemo & memo, Visitor visit)
+      { return scan_blocks<true>(tree, height, memo, visit); }
   };
 
   // Append-only log on the same blocks. Keys are positions, so duplicates
@@ -305,5 +349,8 @@ namespace curryrt
     };
     iterator begin() const { return {entries.begin()}; }
     iterator end() const { return {entries.end()}; }
+    template<class Visitor>
+    bool scan(StoreScanMemo & memo, Visitor visit) const
+      { return entries.scan(memo, [&](auto const & pair) { return visit(pair.second); }); }
   };
 }

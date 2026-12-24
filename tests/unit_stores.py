@@ -120,6 +120,67 @@ void run(size_t n)
   CHECK(released == store_counters.allocated_blocks - before.allocated_blocks);
   CHECK(released <= n);
 
+  // Retain every root: most subtrees are shared even though the roots
+  // differ. A memo of map objects or roots alone cannot bound this walk.
+  before = store_counters;
+  DenseMap<xid_type> versions;
+  for(size_t i=0; i<n; ++i) versions[i] = i;
+  std::vector<DenseMap<xid_type>> history;
+  for(size_t i=0; i<n; ++i)
+  {
+    history.push_back(versions);
+    versions[i] = n+i;
+  }
+  history.push_back(versions);
+  size_t const blocks = store_counters.allocated_blocks - before.allocated_blocks;
+  StoreScanMemo memo;
+  size_t entries = 0;
+  before = store_counters;
+  for(auto & version: history)
+    CHECK(version.gc_scan(memo, [&](auto & pair)
+      { ++entries; ++pair.second; return true; }));
+  size_t const scanned = store_counters.iterated_blocks - before.iterated_blocks;
+  CHECK(memo.size() == blocks);
+  CHECK(scanned <= 16*blocks + history.size());
+  CHECK(entries <= 16*blocks);
+  for(size_t k=0; k<=n; ++k)
+    for(size_t i: {size_t(0), n/2, n-1})
+      CHECK(history[k].at(i) == (i < k ? n+i : i)+1);
+  // A failed moving scan discards its memo. A fresh invocation must see
+  // every leaf again, including a partially visited one.
+  StoreScanMemo interrupted;
+  size_t attempts = 0;
+  CHECK(!versions.gc_scan(interrupted, [&](auto &)
+    { return ++attempts != n/2+1; }));
+  StoreScanMemo retry;
+  size_t retried = 0;
+  CHECK(versions.scan(retry, [&](auto const &) { ++retried; return true; }));
+  CHECK(retried == n);
+  CHECK(versions.scan(retry, [&](auto const &) { CHECK(false); return true; }));
+
+  StoreLog endpoints;
+  for(size_t i=0; i<n; ++i) endpoints.push_back(i);
+  std::vector<StoreLog> logs;
+  before = store_counters;
+  for(size_t i=0; i<n; ++i)
+  {
+    logs.push_back(endpoints);
+    endpoints.push_back(n+i);
+  }
+  logs.push_back(endpoints);
+  StoreScanMemo logged;
+  std::vector<bool> seen(2*n, false);
+  size_t logged_entries = 0;
+  for(auto const & log: logs)
+    CHECK(log.scan(logged, [&](xid_type id)
+      { CHECK(id < 2*n); seen[id] = true; ++logged_entries; return true; }));
+  size_t const log_scans = store_counters.iterated_blocks - before.iterated_blocks;
+  for(bool value: seen) CHECK(value);
+  CHECK(log_scans <= 16*logged.size() + logs.size());
+  CHECK(logged_entries <= 16*logged.size());
+  std::printf("%zu scan_blocks=%zu scan_visits=%zu log_blocks=%zu log_visits=%zu\n",
+              n, blocks, scanned, logged.size(), log_scans);
+
   UnionFind uf; Model model;
   auto unite = [&](xid_type a, xid_type b)
   {
@@ -230,18 +291,70 @@ print(json.dumps(rows))
   def test_escaped_choice_work(self):
     self.check_work('escape', 10, 11, 3)
 
+  def test_collection_shared_stores_work(self):
+    rows = json.loads(self.child('''
+from curry import expressions as e
+rows = []
+for n, depth in ((1024, 10), (2048, 11)):
+    curry.reset(interpret='all', jit='off', rotation='steps:65536')
+    interp = curry._interpreter_
+    prelude = interp.prelude
+    guard = getattr(prelude, '&>')
+    true = e.raw_expr(interp, True)
+    goal = true
+    for k in range(depth):
+        goal = e.raw_expr(interp, e.choice(n+k, goal, goal))
+    for k in range(n):
+        var = e.raw_expr(interp, e.free(k))
+        goal = rt.make_node(guard, rt.make_node(prelude.nonstrictEq, var, true), goal)
+    state = rt.RuntimeState(interp, goal)
+    assert str(state.next()) == 'True'
+    assert state.queue_size == n-1
+    steps, forks = state.steps_total, state.forks_total
+    work = rt.store_counters()
+    rt.gc_collect()
+    end = rt.store_counters()
+    assert (state.steps_total, state.forks_total) == (steps, forks)
+    rows.append([n, end['iterated_blocks']-work['iterated_blocks']])
+    assert [str(v) for v in state.generate_values()] == ['True']*(n-1)
+    assert state.forks_total == n-1
+    state.close()
+    del state, goal, var, true
+    rt.gc_collect()
+print(json.dumps(rows))
+'''))
+    print('shared collection', rows, flush=True)
+    for n, visits in rows:
+      self.assertGreater(visits, 0)
+      self.assertLessEqual(visits, 4*n)
+    self.assertLess(rows[1][1], 3*rows[0][1])
+
   def test_large_fork_isolation(self):
     for size in (128, 1024):
-      values = json.loads(self.child(
-          'print(json.dumps(list(curry.eval(M.forked(%d)))))' % size))
+      values, steps, forks = json.loads(self.child('''
+goal = M.forked(%d)
+before = curry.stats()
+values = list(curry.eval(goal))
+after = curry.stats()
+print(json.dumps([values, after['steps']-before['steps'],
+    after['forks']-before['forks']]))
+''' % size))
       self.assertEqual(values, [True, False])
+      self.assertEqual(steps, 20*size + 15)
+      self.assertEqual(forks, 2*size + 2)
 
   def test_capsule_bindings(self):
     self.assertEqual(json.loads(self.child('''
 existing = curry.import_('SetFunctionsBindings')
-print(json.dumps([list(curry.eval(M.outside)),
-    list(curry.eval(existing.sharedNested))]))
-''')), [[[False, True]], [[0, 1], [0, 2]]])
+rows = []
+for goal in (M.outside, existing.sharedNested):
+    before = curry.stats()
+    values = list(curry.eval(goal))
+    after = curry.stats()
+    rows.append([values, after['steps']-before['steps'],
+        after['forks']-before['forks']])
+print(json.dumps(rows))
+''')), [[[[False, True]], 28, 1], [[[0, 1], [0, 2]], 67, 2]])
 
   @unittest.skipIf(config.cxx_tool() is None, 'no C++ compiler is installed')
   def test_00_native_stores(self):

@@ -369,13 +369,6 @@ namespace curryrt
     g_bigints.resize(kept);
   }
 
-  // The strict constraints read in this collection.  The configurations of
-  // a fork share them (copy on write), so each table is read once; the
-  // last one seen is kept apart, because the configurations of one queue
-  // mostly share one table, and the check then costs no load from it.
-  static std::unordered_set<void const *> g_visited_tables;
-  static UnionFind const * g_last_constraints = nullptr;
-
   // The ids pushed by push_freevar in this collection, in a direct-mapped
   // cache: the configurations of one queue name the same few variables, so
   // most ids repeat, and a repeated id costs no lookup in the tables.  An
@@ -412,28 +405,26 @@ namespace curryrt
   // value of each configuration, and the free variables it names by id: its
   // residuals, the keys of its bindings, and the ids in its strict
   // constraints.  See the header of this file.
-  static void push_queue_roots(std::vector<Node *> & stack, Queue * Q)
+  static void push_queue_roots(std::vector<Node *> & stack, Queue * Q,
+                               StoreScanMemo & stores)
   {
     auto const start = gc_clock::now();
     // The bindings the queue absorbed (Queue::absorbed) are state of its
     // configurations, read as their own.
-    for(auto & pair: Q->absorbed)
+    auto binding = [&](auto const & pair)
     {
       if(pair.second)
         stack.push_back(pair.second);
       push_freevar(stack, pair.first);
-    }
+      return true;
+    };
+    Q->absorbed.scan(stores, binding);
     for(auto * C: *Q)
     {
       ++g_last.configurations_pushed;
       if(C->root_storage)
         stack.push_back(C->root_storage);
-      for(auto & pair: *C->bindings)
-      {
-        if(pair.second)
-          stack.push_back(pair.second);
-        push_freevar(stack, pair.first);
-      }
+      C->bindings->scan(stores, binding);
       if(C->error.first)
         stack.push_back(C->error.first);
       for(auto const & residual: C->residuals)
@@ -441,14 +432,8 @@ namespace curryrt
       UnionFind const * constraints = C->strict_constraints.get();
       // Real union endpoints include every member of every non-singleton
       // class, including roots kept in the sparse parent table.
-      if(constraints != g_last_constraints)
-      {
-        g_last_constraints = constraints;
-        if(!constraints->united.empty()
-            && g_visited_tables.insert(constraints).second)
-          for(xid_type vid: constraints->united)
-            push_freevar(stack, vid);
-      }
+      constraints->united.scan(stores, [&](xid_type vid)
+        { push_freevar(stack, vid); return true; });
     }
     g_last.roots_seconds += seconds_since(start);
   }
@@ -474,7 +459,8 @@ namespace curryrt
   }
 
   // Marks a queue read from a SetEval node and pushes its roots.
-  static inline void mark_queue(std::vector<Node *> & stack, Queue * queue)
+  static inline void mark_queue(std::vector<Node *> & stack, Queue * queue,
+                                StoreScanMemo & stores)
   {
     if(!queue)
       return;
@@ -485,7 +471,7 @@ namespace curryrt
       g_last_queue = queue;
     }
     queue->marked = true;
-    push_queue_roots(stack, queue);
+    push_queue_roots(stack, queue, stores);
   }
 
   // The end of the forward chain that starts at ``node``: the first node of
@@ -522,15 +508,14 @@ namespace curryrt
     stack.reserve(100000);
     g_last_queue = nullptr;
     g_last_set = nullptr;
-    g_visited_tables.clear();
-    g_last_constraints = nullptr;
+    StoreScanMemo stores;
     clear_pushed();
     for(auto * rts: g_rtslist)
     {
       for(auto * Q: rts->qstack)
       {
         Q->marked = true;
-        push_queue_roots(stack, Q);
+        push_queue_roots(stack, Q, stores);
       }
     }
     auto const start = gc_clock::now();
@@ -583,7 +568,7 @@ namespace curryrt
       if(info == &SetEval_Info)
       {
         SetEvalNode * seteval = NodeU{node}.seteval;
-        mark_queue(stack, seteval->queue);
+        mark_queue(stack, seteval->queue, stores);
         mark_set(seteval->set);
       }
       else if(info->tag == T_SETGRD)
