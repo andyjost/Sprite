@@ -25,13 +25,9 @@ def letters(n):
           for i in range(n)]
 
 
-def calls(stats, callee, caller=None):
-  return sum(
-      value[1] if caller is None else sum(
-          count[1] for site, count in value[4].items() if site[2] == caller
-        )
-      for site, value in stats.items() if site[2] == callee
-    )
+def calls(stats, callee):
+  # Count the operation, regardless of comprehension or generator frames.
+  return sum(value[1] for site, value in stats.items() if site[2] == callee)
 
 
 class TestFixType(cytest.TestCase):
@@ -47,12 +43,21 @@ class TestFixType(cytest.TestCase):
         nonlocal comparisons
         comparisons += 1
         return original_eq(lhs, rhs)
-      with mock.patch.object(instances.Pred, '__eq__', pred_eq):
-        with cProfile.Profile() as profile:
-          term = curry.term(value)
-      stats = pstats.Stats(profile).stats
-      grouping = calls(stats, 'zonk', 'simplify') + calls(stats, '__ne__', 'simplify')
-      searches = calls(stats, '_head_var', '_apply_table') + comparisons
+      # Patch the callee: simplify's zonk calls sit in a comprehension,
+      # which has its own frame before Python 3.12. The engine's imported
+      # zonk alias is deliberately outside this grouping counter.
+      with (
+          mock.patch.object(instances.Pred, '__eq__', pred_eq),
+          mock.patch.object(terms, 'zonk', wraps=terms.zonk) as normalize,
+          mock.patch.object(fc.Term, '__ne__', autospec=True,
+                            side_effect=fc.Term.__ne__) as compare,
+          mock.patch.object(engine.Problem, '_head_var', autospec=True,
+                            side_effect=engine.Problem._head_var) as head
+      ):
+        term = curry.term(value)
+      grouping = normalize.call_count + compare.call_count
+      # Include both ambiguity defaulting and the REPL table's searches.
+      searches = head.call_count + comparisons
       self.assertGreaterEqual(grouping, n)
       self.assertLessEqual(grouping, 8 * n)
       self.assertGreaterEqual(searches, n)
@@ -215,7 +220,7 @@ class TestFixType(cytest.TestCase):
         with cProfile.Profile() as profile:
           result = env.simplify(preds)
       stats = pstats.Stats(profile).stats
-      work = visits + calls(stats, '__ne__', 'simplify')
+      work = visits + calls(stats, '__ne__')
       print('compound grouping:', n, work, len(result))
       self.assertEqual(result, preds)
       self.assertGreaterEqual(work, n)
