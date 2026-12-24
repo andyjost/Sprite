@@ -235,10 +235,18 @@ class TestStagedLibrary(cytest.TestCase):
       for name in ('Prelude.curry', 'LICENSE', 'NOTICE'):
         shutil.copy2(Path(SOURCE_ROOT) / 'curry/lib' / name, lib / name)
       shutil.copytree(Path(SOURCE_ROOT) / 'curry/lib/.curry', lib / '.curry')
+      # The stage also builds containers, whose sources need Data.Maybe.
+      (lib / 'Data').mkdir()
+      shutil.copy2(Path(SOURCE_ROOT) / 'curry/lib/Data/Maybe.curry', lib / 'Data/Maybe.curry')
+      pins = lib / 'Data/.curry/sprite-pakcs-3.10.0'
+      pins.mkdir(parents=True)
+      for product in (Path(SOURCE_ROOT) / 'curry/lib/Data/.curry/sprite-pakcs-3.10.0').glob('Maybe.*'):
+        shutil.copy2(product, pins / product.name)
+      shutil.copytree(Path(SOURCE_ROOT) / 'curry/containers', source / 'curry/containers')
       (lib / 'A.curry').write_text(
           'module A where\nf :: Int\nf = 1\noldExport :: Int\noldExport = 0\n')
       (lib / 'B.curry').write_text('module B where\nimport A\nmain :: Int\nmain = f\n')
-      (prefix / 'sysconfig/currylib_module_names').write_text('Prelude A B\n')
+      (prefix / 'sysconfig/currylib_module_names').write_text('Prelude Data.Maybe A B\n')
       (prefix / 'sysconfig/currylib_unsupported_modules').write_text('')
       # Start with no library products, including in the build's own prefix.
       # An incremental stage can hide private publication of missing objects.

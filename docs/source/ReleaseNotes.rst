@@ -5,6 +5,8 @@ Release Notes
 Unreleased
 ==========
 
+Wheels now include containers 3.0.0 (``Data.Map`` and ``Data.Set``); a project's own copy takes precedence.
+
 The six primitives of ``Network.Socket`` now support IPv4 listeners, timed
 accepts and connections through Python sockets and duplex ``System.IO`` handles.
 
