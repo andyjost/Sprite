@@ -35,4 +35,4 @@ for name, build in [('chain', chain), ('balanced', balanced)]:
         accumulated, acc_steps = measure(A.renderAcc, formula)
         assert text == accumulated
         print(f'{name:8}  {2 * leaves:5}  {steps:12}  {acc_steps:15}')
-print('Both renderers agree on every formula.')
+print('Both renderers agree on all five inputs.')

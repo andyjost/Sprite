@@ -1,6 +1,7 @@
 # Accumulation
 
-Doubling a chain of Boolean formulas almost quadruples the work of the
+Doubling the size of a left-nested chain of `And` and `Or` formulas almost
+quadruples the rewrite steps of the
 [introductory renderer](../../README.md#getting-started). You can build
 the same text in one pass by giving each recursive call the text that
 comes after it. Python still builds the formula and receives a string.
@@ -77,8 +78,9 @@ version is often enough. The introductory `render` is right as it is;
 accumulation is useful when repeated copying becomes a cost you need to
 remove.
 
-With a staged checkout, run `./run` here. With `pip install --pre curry`,
-run `python go.py`; [expected.out](expected.out) records the output.
+With a staged checkout, run `./run` here. After `pip install --pre curry`,
+run `python go.py` from this directory. The file [expected.out](expected.out)
+records `./run`, including its `% python go.py` heading.
 Continue with [trees](../05-trees/README.md) or
 [functional-pattern parsing](../14-parser-functional-patterns/README.md).
 The [Quickstart](../../docs/source/Quickstart.rst) takes you through your
