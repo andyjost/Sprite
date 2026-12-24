@@ -8,6 +8,7 @@
 #include <limits>
 #include <string>
 #include <array>
+#include <vector>
 
 // This is the only translation unit that includes the vendored implementation.
 // XXH_INLINE_ALL gives every xxHash function internal linkage.
@@ -52,16 +53,6 @@ namespace
     return integer(std::to_string(value).c_str());
   }
 
-  // Extend the path in place, as the registered Python bridge does. Copying
-  // the whole Variable at each cons cell would make the walk quadratic.
-  void descend(Variable & value, Cursor parent, index_type index)
-  {
-    auto child = parent[index];
-    value.target = child.target;
-    value.realpath.append(child.realpath.begin(), child.realpath.end());
-    value.guards.append(child.guards.begin(), child.guards.end());
-  }
-
   std::string rejected_word(Node * node)
   {
     static Node * const zero = literal_node(&Int_Info, Arg(unboxed_int_type(0)));
@@ -72,44 +63,34 @@ namespace
     return "positive integer with more than 64 bits";
   }
 
-  tag_type hash_normal_words(RuntimeState * rts, Configuration * C)
+  // The prefix contains only checked integer values, in reverse order.
+  // It is immutable graph data: pull-tabs share it safely, and the collector
+  // sees it through the continuation. No native state survives a step.
+  tag_type hash_finish(Cursor root, Node * prefix)
   {
-    Cursor root = C->cursor();
-    Variable value = root[0];
+    std::vector<uint64_t> words;
+    for(Node * cell = prefix; cell->info->tag != T_NIL;
+        cell = NodeU{cell}.cons->tail)
+    {
+      uint64_t bits;
+      bool const valid = word(NodeU{cell}.cons->head, bits, true);
+      assert(valid);
+      (void) valid;
+      words.push_back(bits);
+    }
     XXH3_state_t state;
     XXH3_128bits_reset(&state);
     std::array<unsigned char, 1024> bytes;
     size_t used = 0;
-    size_t index = 0;
-    for(;; ++index)
+    for(auto it = words.rbegin(); it != words.rend(); ++it)
     {
-      auto tag = rts->hnf(C, &value);
-      if(tag < T_CTOR) return tag;
-      if(tag == T_NIL) break;
-      Cursor cell = value.target;
-      auto path_size = value.realpath.size();
-      auto guards_size = value.guards.size();
-      descend(value, cell, 0);
-      tag = rts->hnf(C, &value);
-      if(tag < T_CTOR) return tag;
-      uint64_t bits;
-      if(!word(value.target, bits, true))
-      {
-        C->set_error("Data.Hash.xxh3_128Words: element at index "
-            + std::to_string(index) + " outside [-2^63, 2^64-1]: "
-            + rejected_word(value.target));
-        return E_ERROR;
-      }
       for(unsigned shift = 0; shift < 64; shift += 8)
-        bytes[used++] = static_cast<unsigned char>(bits >> shift);
+        bytes[used++] = static_cast<unsigned char>(*it >> shift);
       if(used == bytes.size())
       {
         XXH3_128bits_update(&state, bytes.data(), used);
         used = 0;
       }
-      value.realpath.resize(path_size);
-      value.guards.resize(guards_size);
-      descend(value, cell, 1);
     }
     XXH3_128bits_update(&state, bytes.data(), used);
     auto hash = XXH3_128bits_digest(&state);
@@ -120,20 +101,50 @@ namespace
     return T_FWD;
   }
 
-  InfoTable const hash_normal_info {T_FUNC, 1, sizeof(Node1), F_STATIC_OBJECT,
-      "xxh3_128Words.normal", "p", hash_normal_words, nullptr};
+  extern InfoTable const hash_next_info;
 
-  tag_type hash_words(RuntimeState *, Configuration * C)
+  tag_type hash_next(RuntimeState * rts, Configuration * C)
   {
     Cursor root = C->cursor();
-    // Let procN keep its scan position while reducing the lazy spine and
-    // elements. Calling hnf down an ever-growing path would rescan each
-    // prefix. The continuation lives in the graph, not in a raw-pointer
-    // local across a scheduler/collector safepoint. ($!!) leaves free cells
-    // for the native walk to demand, retaining ordinary suspension behavior.
-    static Node * const finish = partial_node(&hash_normal_info, 1);
-    root->forward_to(Node::create(&applynf_Info, finish, root[0]));
-    return T_FWD;
+    for(;;)
+    {
+      Variable list = root[0];
+      auto tag = rts->hnf(C, &list);
+      if(tag < T_CTOR) return tag;
+      Node * prefix = root->successors()[1].node;
+      if(tag == T_NIL) return hash_finish(root, prefix);
+      Variable head = list[0];
+      tag = rts->hnf(C, &head);
+      if(tag < T_CTOR) return tag;
+      auto index = root->successors()[2].cid;
+      uint64_t bits;
+      if(!word(head.target, bits, true))
+      {
+        C->set_error("Data.Hash.xxh3_128Words: element at index "
+            + std::to_string(index) + " outside [-2^63, 2^64-1]: "
+            + rejected_word(head.target));
+        return E_ERROR;
+      }
+      // Advance only after checking the head. Tail guards are preserved by
+      // successor_node; hnf alone handles choices, failure and free cells.
+      // Publish the progress before the next demand can interrupt this step.
+      root->rewrite(&hash_next_info, list.successor_node(1),
+          cons(head.target, prefix), index + 1);
+    }
+  }
+
+  InfoTable const hash_next_info {T_FUNC, 3, sizeof(Node3), F_STATIC_OBJECT,
+      "xxh3_128Words.next", "ppi", hash_next, nullptr};
+
+  tag_type hash_words(RuntimeState * rts, Configuration * C)
+  {
+    Cursor root = C->cursor();
+    root->forward_to(Node::create(&hash_next_info,
+        root->successor_node(0), nil(), xid_type(0)));
+    // Enter the continuation in this same step: a ground call still takes
+    // one rewrite, and introduces no rotation between already-ground words.
+    compress_fwd_chain(root);
+    return hash_next(rts, C);
   }
 
   tag_type float_to_bits(RuntimeState * rts, Configuration * C)

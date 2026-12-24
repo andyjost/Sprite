@@ -166,6 +166,45 @@ class TestHashPrimitives(cytest.TestCase):
             (n, steps, elapsed))
     self.assertLess(abs(counts[1] - 2 * counts[0]), 100)
 
+  @cytest.with_flags(interpret='new', jit='off', rotation='steps:64')
+  def test_interrupted_lazy_lists(self):
+    H, _ = self.modules()
+    P = curry.import_('Prelude')
+    for n in (10000, 20000):
+      goal = curry.choice(
+          H.xxh3_128Words(P.map(P.id, P.replicate(n, 0))),
+          H.xxh3_128Words(P.map(P.id, P.replicate(n, 1))))
+      evaluation = curry.eval(goal)
+      before = curry.stats()['steps']
+      start = time.perf_counter()
+      answers = list(evaluation)
+      print('hashprim interrupted: words=%d answers=%d steps=%d seconds=%.6f' %
+            (n, len(answers), curry.stats()['steps'] - before,
+             time.perf_counter() - start))
+      self.assertEqual(answers, [curry.eval(H.xxh3_128Words([i] * n)).one()
+                                 for i in (0, 1)])
+
+  @cytest.with_flags(interpret='new', jit='off')
+  def test_demand_order(self):
+    H, _ = self.modules()
+    P = curry.import_('Prelude')
+    for text, index in [('18446744073709551616 : failed', 0),
+                        ('0 : 18446744073709551616 : failed', 1),
+                        ('(-9223372036854775809) : failed', 0)]:
+      with self.subTest(text=text):
+        goal = curry.parse('xxh3_128Words (' + text + ')', imports=[H])
+        with self.assertRaisesRegex(curry.EvaluationError, 'index %d' % index):
+          list(curry.eval(goal))
+    for suffix in (P.failed, curry.free(type='[Int]')):
+      with self.subTest(suffix=str(suffix)):
+        with self.assertRaisesRegex(curry.EvaluationError, 'index 0'):
+          list(curry.eval(H.xxh3_128Words(P[':'](1 << 64, suffix))))
+    for words in ([curry.free(type='Int'), P.failed],
+                  P[':'](curry.free(type='Int'), P.failed)):
+      with self.subTest(words=str(words)):
+        with self.assertRaises(curry.SuspensionError):
+          list(curry.eval(H.xxh3_128Words(words)))
+
   def test_measurements(self):
     # One evaluation per batch of 1,000 distinct lists. Exclude construction
     # and evaluation setup; take three batches after a warm-up batch.
@@ -205,7 +244,7 @@ class TestHashPrimitives(cytest.TestCase):
       before = curry.stats()['steps']
       self.assertEqual(curry.eval(goal).one(), VECTORS[-2][1])
       steps = curry.stats()['steps'] - before
-      self.assertEqual(steps, 4)
+      self.assertEqual(steps, 1)
       print('hashprim 12 ground words: %d rewrite step; constructor demands '
             'perform no rewrites' % steps)
 
@@ -217,6 +256,38 @@ class TestHashPrimitives(cytest.TestCase):
     from curry.backends.cxx import toolchain
     with tempfile.TemporaryDirectory(prefix='sprite-hash-cost-') as tmp:
       source = Path(tmp) / 'hash_cost.cpp'
+      # Instrument the real normalizer in a private copy of strict apply.
+      # This also catches a regression back to ($!!), on Windows as well as
+      # ELF platforms: it does not rely on DLL symbol interposition.
+      fair = (root / 'src/curryrt/fairscheme.cpp').read_text()
+      begin = fair.index('  tag_type RuntimeState::procN(')
+      end = fair.index('  tag_type RuntimeState::procS(', begin)
+      normalizer = fair[begin:end].replace(
+          'RuntimeState::procN(Configuration * C, Cursor root)',
+          'count_normalize(RuntimeState * rts, Configuration * C, Cursor root)')
+      normalizer = normalizer.replace('this->', 'rts->')
+      visit = '\n      tag = inspect::tag_of(scan->cursor());'
+      self.assertEqual(normalizer.count(visit), 1)
+      normalizer = normalizer.replace(visit, '\n      ++normalization_visits;' + visit)
+      apply = (root / 'src/curryrt/currylib/prelude/apply.cpp').read_text()
+      call = 'rts->procN(C, var->target)'
+      self.assertEqual(apply.count(call), 1)
+      apply = apply.replace(call, 'count_normalize(rts, C, var->target)')
+      names = ('apply_Info', 'applygnf_Info', 'applyhnf_Info', 'applynf_Info',
+               'cond_Info', 'ensureNotFree_Info')
+      for name in names:
+        apply = apply.replace(name, 'probe_' + name)
+      declarations = '\n'.join('extern "C" InfoTable const probe_' + name + ';'
+                               for name in names)
+      (Path(tmp) / 'hash_normalizer.hpp').write_text(
+          '#include "curryrt/checker.hpp"\n#include "curryrt/inspect.hpp"\n' +
+          declarations + '\n' +
+          normalizer + apply, encoding='ascii')
+      implementation = (root / 'src/curryrt/currylib/hash.cpp').read_text()
+      entry = 'bool word(Node * node, uint64_t & value, bool allow_signed)\n  {'
+      self.assertEqual(implementation.count(entry), 1)
+      implementation = implementation.replace(entry, entry + '\n    ++word_visits;')
+      (Path(tmp) / 'hash_impl.hpp').write_text(implementation, encoding='ascii')
       source.write_text(COST_PROBE, encoding='ascii')
       exe = str(Path(tmp) / 'hash_cost')
       libdir = config.installed_path('lib')
@@ -240,7 +311,7 @@ class TestHashPrimitives(cytest.TestCase):
     code = '''
 import cytest, curry
 from curry.backends.cxx import curryrtbindings as rt
-curry.reset(interpret='all', jit='off')
+curry.reset(interpret='all', jit='off', checker=True)
 H = curry.import_('Data.Hash')
 P = curry.import_('Prelude')
 expected = curry.eval(H.xxh3_128Words([0] * 200)).one()
@@ -248,7 +319,15 @@ goal = H.xxh3_128Words(P.map(P.id, P.replicate(200, 0)))
 before = rt.gc_collections()
 assert curry.eval(goal).one() == expected
 assert rt.gc_collections() > before
-print('hashprim lazy collection: value preserved across collection safepoints')
+for n in (20, 40):
+    expected = [curry.eval(H.xxh3_128Words([0] * n + [i, i])).one()
+                for i in (1, 2)]
+    text = ("let h = xxh3_128Words (replicate %d 0 ++ [x,x]) in "
+            "((h >= 0) & (x =:= (1 ? 2))) &> h where x free") % n
+    before = rt.gc_collections()
+    assert list(curry.eval(curry.parse(text, imports=[H]))) == expected
+    assert rt.gc_collections() > before
+print('hashprim lazy collection: lazy tail and shared suspended hash survive GC')
 '''
     result = subprocess.run([sys.executable, '-c', code], capture_output=True,
                             text=True, timeout=120,
@@ -271,10 +350,13 @@ using namespace curryrt;
 
 #define CHECK(x) do { if(!(x)) { std::fprintf(stderr, "failed: %s at %d\n", \
     #x, __LINE__); std::exit(1); } } while(0)
-static size_t demand_paths, decimal_calls, comparisons, encoded_bytes;
+static size_t demand_paths, demand_visits, normalization_visits, word_visits;
+static size_t decimal_calls, comparisons, encoded_bytes;
+#include "hash_normalizer.hpp"
 static bool forbid_decimal = false;
 static Variable * count_demand(Variable * var)
 {
+  ++demand_visits;
   // Scan::push visits this many entries when hnf demands a function.
   if(var->target->info->tag == T_FUNC)
     demand_paths += var->realpath.size();
@@ -296,13 +378,15 @@ static XXH_errorcode count_update(XXH3_state_t * state, void const * data, size_
   encoded_bytes += n;
   return XXH3_128bits_update(state, data, n);
 }
+#undef applynf_Info
+#define applynf_Info probe_applynf_Info
 #define hnf(C, V) hnf(C, count_demand(V))
 #define integer_string count_decimal
 #define integer_compare count_compare
 #undef XXH3_128bits_update
 #define XXH3_128bits_update count_update
 #define register_primitive(name, info) register_primitive("HashCost." name, info)
-#include "curryrt/currylib/hash.cpp"
+#include "hash_impl.hpp"
 #undef register_primitive
 #undef XXH3_128bits_update
 #undef integer_compare
@@ -350,14 +434,15 @@ int main()
   for(size_t n: {0u, 127u, 128u, 129u, 5000u, 10000u})
   {
     Node * goal = Node::create(&hash_info, Node::create(&lazy_info, int_(n)));
-    demand_paths = decimal_calls = comparisons = encoded_bytes = 0;
+    demand_paths = decimal_calls = comparisons = encoded_bytes = word_visits = 0;
     RuntimeState rts(istate, goal, false, DEFAULT_STACK_LIMIT, 65536);
     Expr result = rts.procD();
     CHECK(result);
-    CHECK(demand_paths <= 4 * n);
+    CHECK(demand_paths <= 3 * n + 1);
     CHECK(encoded_bytes == 8 * n);
     CHECK(decimal_calls == 0);
-    CHECK(rts.steps_total == 2 * n + 5);
+    CHECK(rts.steps_total <= 3 * n + 8);
+    CHECK(n <= word_visits && word_visits <= 2 * n);
     std::printf("native lazy n=%zu steps=%zu demanded_path_entries=%zu bytes=%zu\n",
         n, rts.steps_total, demand_paths, encoded_bytes);
     // Independent one-shot reference, including either side of the stream
@@ -371,6 +456,27 @@ int main()
         integer_binary('*', box_word(reference.high64), power_of_two(64)));
     CHECK(integer_compare(result.arg.node, expected) == 0);
   }
+  bool linear = true;
+  for(size_t n: {5000u, 10000u})
+  {
+    Node * lhs = Node::create(&hash_info, Node::create(&lazy_info, int_(n)));
+    Node * rhs = Node::create(&hash_info, Node::create(&lazy_info, int_(n)));
+    Node * goal = choice(istate.xidfactory++, lhs, rhs);
+    normalization_visits = demand_visits = demand_paths = encoded_bytes = word_visits = 0;
+    RuntimeState rts(istate, goal, false, DEFAULT_STACK_LIMIT, 64);
+    size_t answers = 0;
+    while(rts.procD()) ++answers;
+    std::printf("interrupted n=%zu answers=%zu normalizer_visits=%zu "
+        "demand_visits=%zu path_entries=%zu word_visits=%zu bytes=%zu\n",
+        n, answers, normalization_visits, demand_visits, demand_paths,
+        word_visits, encoded_bytes);
+    std::fflush(stdout);
+    CHECK(answers == 2);
+    linear &= normalization_visits + demand_visits + demand_paths + word_visits <= 40 * n + 100;
+    CHECK(encoded_bytes == 16 * n);
+    CHECK(2 * n <= word_visits && word_visits <= 4 * n);
+  }
+  CHECK(linear);
   for(size_t bits: {500000u, 1000000u})
   {
     // Construct in binary through arithmetic, outside the rejection counters;
