@@ -155,8 +155,18 @@ class _View:
       locations[relative] = group
 
 
+def _view_path(path, root):
+  # Strip the private root so keys survive relocation. Normalize the '..'
+  # components of an output directory against the view's padding.
+  try:
+    path = path.relative_to(root)
+  except ValueError:
+    pass # A path on another drive keeps its absolute spelling.
+  return os.path.normpath(path)
+
+
 def _path_key(path, root):
-  relative = os.path.relpath(path, root)
+  relative = _view_path(path, root)
   # Filesystem identity distinguishes files with the same folded spelling.
   return relative, relative.casefold()
 
@@ -276,7 +286,7 @@ def _view(outdir, loaded_only, sources=False):
         groups, conflicts = state.conflicts(paths, keep_live=True)
         dirty.update(conflicts)
         for target in paths:
-          group = groups.get(os.path.relpath(target, state.root))
+          group = groups.get(_view_path(target, state.root))
           if group is not None and group.rows:
             continue # The sorted rewrite will replace this surviving file.
           _unlink(target)
@@ -302,13 +312,13 @@ def _view(outdir, loaded_only, sources=False):
         if isinstance(product, bytes):
           target.write_bytes(product)
         else:
-          shutil.copy2(product, target)
+          shutil.copy2(product, str(target))
         if suffix == '.curry':
           os.utime(target, (0, 0))
         for nested in paths[1:]:
           nested.parent.mkdir(parents=True, exist_ok=True)
           _unlink(nested)
-          shutil.copy2(target, nested)
+          shutil.copy2(target, str(nested))
         state.record(row, paths, previous_groups)
       state.products = current
       _views[key] = stamp, str(state.library), state

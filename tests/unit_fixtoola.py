@@ -4,7 +4,8 @@ import curry
 from curry import cache, config, icurry
 from curry.backends.cxx import bytecode, image
 from curry.toolchain import _findcurry, _interfaceview
-from pathlib import Path
+from contextlib import contextmanager
+from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
 from unittest import mock
 import hashlib
@@ -14,6 +15,25 @@ import stat
 import sys
 import tempfile
 import unittest
+
+
+@contextmanager
+def _view_installation(*syslibs, library=None):
+  # The bundled containers are looked up independently of syslibs. Give
+  # them a private root so only the fixture's products enter the counts.
+  installed_path = config.installed_path
+  with tempfile.TemporaryDirectory() as directory:
+    containers = Path(directory, 'curry', 'containers', 'src')
+    containers.mkdir(parents=True)
+    def installed(*parts):
+      if parts == ('curry', 'containers', 'src'):
+        return str(containers)
+      if library is not None and parts == ('curry', 'lib'):
+        return str(library)
+      return installed_path(*parts)
+    with mock.patch.object(config, 'syslibs', return_value=list(syslibs)), \
+         mock.patch.object(config, 'installed_path', installed):
+      yield
 
 
 class TestFixToola(cytest.TestCase):
@@ -42,7 +62,7 @@ class TestFixToola(cytest.TestCase):
     try:
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=['Library']), \
+           _view_installation('Library'), \
            mock.patch.object(os, 'link', limited):
         for number in range(257):
           generations['B'] = SimpleNamespace(texts={
@@ -62,13 +82,41 @@ class TestFixToola(cytest.TestCase):
     generation = SimpleNamespace(texts={'.fint': b'interface'})
     interp = SimpleNamespace(modules={'Unsupported': None})
     with _findcurry.resolving(interp), \
-         mock.patch.object(_findcurry, 'loaded_generation', return_value=generation), \
-         mock.patch.object(config, 'syslibs', return_value=[]), \
+         mock.patch.object(_findcurry, 'loaded_generation', {'Unsupported': generation}.get), \
+         _view_installation(), \
          mock.patch.object(os, 'link', side_effect=OSError(errno.EPERM, 'links unsupported')):
       with _interfaceview.interface_view('.curry/frontend') as library:
         self.assertEqual((Path(library) / 'Unsupported.fint').read_bytes(), b'interface')
         self.assertEqual((Path(library) / '.curry/frontend/Unsupported.fint').read_bytes(),
                          b'interface')
+
+  def test_a_cross_drive_view_work(self):
+    for size in (8, 16):
+      with self.subTest(size=size), tempfile.TemporaryDirectory() as directory:
+        _interfaceview._views.clear()
+        products = Path(directory, '.curry', config.intermediate_subdir())
+        products.mkdir(parents=True)
+        interp = SimpleNamespace(modules={'Drive%d' % n: None for n in range(size)})
+        for name in interp.modules:
+          (products / (name + '.fint')).write_bytes(name.encode('ascii'))
+        with _findcurry.resolving(interp), _view_installation(library=directory), \
+             mock.patch.object(os.path, 'relpath', side_effect=ValueError('different drives')), \
+             mock.patch.object(_interfaceview, '_path_key', wraps=_interfaceview._path_key) as keys, \
+             mock.patch.object(_interfaceview.shutil, 'copy2', wraps=_interfaceview.shutil.copy2) as copies:
+          with _interfaceview.interface_view('out') as library:
+            for name in interp.modules:
+              for root in (Path(library), Path(library, 'out')):
+                self.assertEqual((root / (name + '.fint')).read_bytes(), name.encode('ascii'))
+          interp.modules.clear()
+          with _interfaceview.interface_view('out') as empty:
+            self.assertEqual(list(Path(empty).iterdir()), [])
+        self.assertEqual(keys.call_count, 6 * size) # conflict, record, removal for both paths
+        self.assertEqual(copies.call_count, 2 * size)
+        for call in copies.call_args_list:
+          self.assertIsInstance(call.args[1], str)
+    path = PureWindowsPath('D:/out/M.fint')
+    self.assertEqual(_interfaceview._path_key(path, PureWindowsPath('C:/view')),
+                     (str(path), str(path).casefold()))
 
   @unittest.expectedFailure # F1: no registry delta or source-validation decision.
   def test_b_interface_metadata_growth(self):
@@ -96,7 +144,7 @@ class TestFixToola(cytest.TestCase):
         return link(source, target)
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]), \
+           _view_installation(), \
            mock.patch.object(hashlib, 'sha256', digest), \
            mock.patch.object(os, 'link', linked):
         for number in range(size):
@@ -124,7 +172,7 @@ class TestFixToola(cytest.TestCase):
       interp = SimpleNamespace(modules={'Versioned': None})
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]):
+           _view_installation():
         for number in range(size):
           text = str(number).encode('ascii')
           generations['Versioned'] = SimpleNamespace(texts={'.fint': text, '.icurry': text})
@@ -169,7 +217,7 @@ class TestFixToola(cytest.TestCase):
         return unlink(path, *args, **kwds)
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]), \
+           _view_installation(), \
            mock.patch.object(os, 'link', side_effect=OSError(errno.EPERM, 'links unsupported')), \
            mock.patch.object(Path, 'write_bytes', write), \
            mock.patch.object(Path, 'mkdir', directory), \
@@ -199,7 +247,7 @@ class TestFixToola(cytest.TestCase):
     interp = SimpleNamespace(modules={'Nested.A': None})
     with _findcurry.resolving(interp), \
          mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-         mock.patch.object(config, 'syslibs', return_value=[]):
+         _view_installation():
       with _interfaceview.interface_view('.curry/frontend') as first:
         generations['Nested.A'] = SimpleNamespace(texts={'.fint': b'second'})
         with _interfaceview.interface_view('.curry/frontend') as second:
@@ -227,7 +275,7 @@ class TestFixToola(cytest.TestCase):
       interp = SimpleNamespace(modules=dict.fromkeys(generations))
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]):
+           _view_installation():
         with _interfaceview.interface_view('.curry/frontend'):
           pass
         interp.modules.clear()
@@ -288,7 +336,7 @@ class TestFixToola(cytest.TestCase):
       try:
         with _findcurry.resolving(interp), \
              mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-             mock.patch.object(config, 'syslibs', return_value=[]), \
+             _view_installation(), \
              mock.patch.object(_interfaceview, '_paths', folded), \
              mock.patch.object(Path, 'write_bytes', write):
           for phase in ('initial', 'update', 'remove'):
@@ -336,7 +384,7 @@ class TestFixToola(cytest.TestCase):
         return stat_path(path, *args, **kwds)
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]), \
+           _view_installation(), \
            mock.patch.object(_interfaceview, '_paths', distinct), \
            mock.patch.object(_interfaceview, '_path_key', collision), \
            mock.patch.object(Path, 'samefile', compared), \
@@ -383,7 +431,7 @@ class TestFixToola(cytest.TestCase):
         return stat_path(path, *args, **kwds)
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]), \
+           _view_installation(), \
            mock.patch.object(_interfaceview, '_paths', folded), \
            mock.patch.object(Path, 'samefile', compared), \
            mock.patch.object(Path, 'stat', inspected):
@@ -457,7 +505,7 @@ class TestFixToola(cytest.TestCase):
       phases = []
       with _findcurry.resolving(interp), \
            mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-           mock.patch.object(config, 'syslibs', return_value=[]), \
+           _view_installation(), \
            mock.patch.object(_interfaceview, '_paths', folded), \
            mock.patch.object(_interfaceview, '_path_key', keyed), \
            mock.patch.object(_interfaceview._Writers, 'add', added), \
@@ -529,8 +577,7 @@ class TestFixToola(cytest.TestCase):
       try:
         with _findcurry.resolving(interp), \
              mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-             mock.patch.object(config, 'syslibs', return_value=['Readonly']), \
-             mock.patch.object(config, 'installed_path', return_value=str(root)), \
+             _view_installation('Readonly', library=root), \
              mock.patch.object(Path, 'unlink', windows_unlink):
           with _interfaceview.interface_view('.curry/frontend') as first:
             self.assertEqual((Path(first) / 'Readonly.fint').read_bytes(), b'old')
@@ -664,7 +711,7 @@ class TestFixToola(cytest.TestCase):
         previous = []
         with _findcurry.resolving(interp), \
              mock.patch.object(_findcurry, 'loaded_generation', generations.get), \
-             mock.patch.object(config, 'syslibs', return_value=[]), \
+             _view_installation(), \
              mock.patch.object(Path, 'write_bytes', write):
           for index in range(size):
             name = 'ViewSource%d' % index
