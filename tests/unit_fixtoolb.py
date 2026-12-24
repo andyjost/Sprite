@@ -8,7 +8,7 @@ from curry.toolchain.flat2icurry import casecompletion, caselifting, compiler
 from curry.toolchain.flat2icurry import flatcurry as fc, icurrytypes as ic
 from types import SimpleNamespace
 from unittest.mock import patch
-import collections, copy, cProfile, curry, sys, unittest
+import collections, copy, cProfile, curry, unittest
 
 
 def function(name, expr, arity=0):
@@ -289,6 +289,7 @@ class TestMonadic(cytest.TestCase):
       passes, remainder = divmod(work[1], n + 1)
       self.assertEqual(remainder, 0)
       self.assertIn(passes, (1, 2) if mode == 'off' else (1,))
+      self.assertGreaterEqual(work[0], n)
       self.assertLessEqual(work[0], passes * 6 * n + 2)
       self.assertEqual(list(curry.eval(module.f00000(7))), [7])
       counts.append(work)
@@ -301,30 +302,32 @@ class TestMonadic(cytest.TestCase):
     counts, depths = [], []
     for n in (4096, 8192):
       module = chain(n)
-      count, depth = 0, 0
-      def profile(frame, event, arg):
-        nonlocal count, depth
-        if event == 'call' and frame.f_code is monadic._lookupfunction.__code__:
-          count += 1
-          d = 0
-          while frame:
-            d += 1
-            frame = frame.f_back
-          depth = max(depth, d)
-      sys.setprofile(profile)
-      try:
+      active, depth = 0, 0
+      analyze = monadic.set_monadic_metadata
+      def counted_analysis(*args):
+        nonlocal active, depth
+        active += 1
+        depth = max(depth, active)
+        try:
+          return analyze(*args)
+        finally:
+          active -= 1
+      # Measure analysis nesting, independent of comprehension/helper frames.
+      with patch.object(monadic, 'set_monadic_metadata', counted_analysis), \
+           patch.object(monadic, '_lookupfunction', wraps=monadic._lookupfunction) as lookup:
         for f in module.functions.values():
           self.assertFalse(monadic.set_monadic_metadata(f, {'M': module}))
-      finally:
-        sys.setprofile(None)
+      count = lookup.call_count
       self.assertEqual(count, n)
+      self.assertEqual(active, 0)
+      self.assertEqual(depth, 1)
       self.assertTrue(all(f.metadata['all.monadic'] is False
                           for f in module.functions.values()))
       counts.append(count)
       depths.append(depth)
     self.assertEqual(counts[1], 2 * counts[0])
     self.assertEqual(depths[0], depths[1])
-    print('498 call edges:', counts, 'Python stack depths:', depths)
+    print('498 call edges:', counts, 'active analysis calls:', depths)
 
   def test_monadic_and_unsafe_and_cycles(self):
     for n in (32, 64):
@@ -409,6 +412,7 @@ class TestCaseCompletion(cytest.TestCase):
       count = sum(s.callcount for s in profile.getstats()
                   if s.code is fc.Branch.pattern.fget.__code__)
       self.assertEqual(result.branches, list(reversed(case.branches)))
+      self.assertGreaterEqual(count, n)
       self.assertLess(count, 40 * n)
       counts.append(count)
     self.assertLessEqual(counts[1], 2 * counts[0] + 4)
@@ -467,22 +471,22 @@ class TestVariablePaths(cytest.TestCase):
         expr = ic.IVar(7) if variable else ic.ICCall(('M', 'Z', 0), [])
         for _ in range(n):
           expr = ic.ICCall(('M', 'S', 1), [expr])
-        appends = 0
-        def profile(frame, event, arg):
-          nonlocal appends
-          if (event == 'c_call' and frame.f_code is compiler.var_pos.__code__
-              and getattr(arg, '__name__', '') == 'append'):
-            appends += 1
         CountedPath.entries = 0
+        profile = cProfile.Profile()
         with patch.object(compiler, 'list', CountedPath, create=True):
-          sys.setprofile(profile)
+          profile.enable()
           try:
             result = compiler.var_pos([], expr)
           finally:
-            sys.setprofile(None)
+            profile.disable()
+        # Count Python getters, not specialized builtin append events or
+        # their caller frames. The shared code includes the leaf's var read.
+        reads = sum(s.callcount for s in profile.getstats()
+                    if s.code is ic.ICCall.args.fget.__code__)
+        self.assertEqual(reads, n + 1)
         self.assertEqual(result, [(7, [0] * n)] if variable else [])
         self.assertEqual(CountedPath.entries, n if variable else 0)
-        work = appends + CountedPath.entries
+        work = reads + CountedPath.entries
         self.assertLessEqual(work, 4 * n + 3)
         counts.append(work)
       self.assertLessEqual(counts[1], 2 * counts[0] + 1)
@@ -588,6 +592,8 @@ class TestSharedExpressions(cytest.TestCase):
                         if s.code is ic.ICCall.args.fget.__code__))
       self.assertEqual(result, [])
     print('H2 variable-free DAG argument reads:', counts)
+    self.assertGreaterEqual(counts[0], 13)
+    self.assertGreaterEqual(counts[1], 15)
     self.assertLessEqual(counts[0], 10 * 13)
     self.assertLessEqual(counts[1], 2 * counts[0])
 
@@ -610,17 +616,17 @@ class TestSharedExpressions(cytest.TestCase):
       expr = fc.Comb(fc.ConsCall, ('M', 'Z'), [])
       for _ in range(n):
         expr = fc.Comb(fc.ConsCall, ('M', 'Pair'), [expr, expr])
-      profile = cProfile.Profile()
-      profile.enable()
-      result = casecompletion.complete_exp([], expr)
-      profile.disable()
-      counts.append(sum(s.callcount for s in profile.getstats()
-                        if s.code is casecompletion._complete.__code__))
+      # Count requested nodes, including memo hits, rather than profiler
+      # call events for generator entry/resumption.
+      with patch.object(casecompletion, '_complete', wraps=casecompletion._complete) as complete:
+        result = casecompletion.complete_exp([], expr)
+      counts.append(complete.call_count)
+      self.assertEqual(counts[-1], 2 * n + 1)
       for _ in range(n):
         self.assertEqual(result.name, ('M', 'Pair'))
         result = result.args[0]
       self.assertEqual(result.name, ('M', 'Z'))
-    print('H2 completion DAG generator resumes:', counts)
+    print('H2 completion DAG node requests:', counts)
     self.assertLessEqual(counts[0], 10 * 13)
     self.assertLessEqual(counts[1], 2 * counts[0])
 
