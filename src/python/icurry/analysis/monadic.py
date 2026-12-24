@@ -4,8 +4,6 @@ from .aliases import lookup_function
 
 __all__ = ['set_monadic_metadata']
 
-class TRUE(BaseException): pass
-
 def set_monadic_metadata(ifun, modules):
   '''
   Determines whether an ICurry function is monadic.
@@ -21,33 +19,44 @@ def set_monadic_metadata(ifun, modules):
   then it is determined to be monadic.  The unsafe primitive runs that
   argument as an I/O action itself; its caller produces a pure value.
   '''
-  if isinstance(ifun, types.IFunction):
+  if not isinstance(ifun, types.IFunction):
+    return False
+  root = ifun
+  pending = []
+  while True:
     if 'all.monadic' not in ifun.metadata:
       flags = ifun.metadata.get('all.flags', 0)
-      if flags & F_MONADIC:
-        ifun.update_metadata({'all.monadic': True})
-      else:
-        ifun.update_metadata({'all.monadic': False})
-        visitor = lambda iobj, **kwds: _checkmonadic(iobj, modules, **kwds)
-        try:
-          _visit_calls(visitor, ifun.body)
-        except TRUE:
-          ifun.update_metadata({
-              'all.flags': flags | F_MONADIC
-            , 'all.monadic': True
-            })
-          return True
-    return ifun.metadata['all.monadic']
-  else:
-    return False
+      # Keep the original DFS cycle marker and visitation order. An active
+      # function reads as False until a monadic call is found below it.
+      ifun.update_metadata({'all.monadic': bool(flags & F_MONADIC)})
+      if not flags & F_MONADIC:
+        pending.append((ifun, flags, iter(_visit_calls(ifun.body))))
+    if ifun.metadata['all.monadic']:
+      for caller, flags, _ in pending:
+        caller.update_metadata({
+            'all.flags': flags | F_MONADIC, 'all.monadic': True})
+      return True
+    while pending:
+      _, _, calls = pending[-1]
+      call = next(calls, None)
+      if call is None:
+        pending.pop()
+        continue
+      callee = _lookupfunction(call.symbolname, modules)
+      if isinstance(callee, types.IFunction):
+        ifun = callee
+        break
+    else:
+      return root.metadata['all.monadic']
 
-def _visit_calls(visitor, body):
+def _visit_calls(body):
   # Keep the walk iterative, as in visit.visit: literal strings may be deep.
   pending = [(body, False)]
   while pending:
     iobj, expanded = pending.pop()
     if expanded:
-      visitor(iobj)
+      if isinstance(iobj, types.ICall):
+        yield iobj
       continue
     if isinstance(iobj, types.ICall) and \
         iobj.symbolname == 'System.IO.Unsafe.unsafePerformIO':
@@ -71,10 +80,3 @@ def _lookupfunction(symbolname, modules):
   # set_monadic_metadata=True set).  interp.symbol cannot, of course, be used
   # before the symbol tables are generated.
   return lookup_function(symbolname, modules)
-
-def _checkmonadic(iobj, modules, **kwds):
-  if isinstance(iobj, types.ICall):
-    ifun = _lookupfunction(iobj.symbolname, modules)
-    if ifun is not None:
-      if set_monadic_metadata(ifun, modules):
-        raise TRUE()

@@ -214,10 +214,10 @@ def recursive_assigns(bindings):
   later one is assigned after the fact.
   '''
   out = []
+  last_binding = {v: i for i, (v, _) in enumerate(bindings)}
   for i, (v, be) in enumerate(bindings):
-    later = set(w for w, _ in bindings[i:])
     for w, path in var_pos([], be):
-      if w in later:
+      if last_binding.get(w, -1) >= i:
         out.append(ic.INodeAssign(v, path, ic.IVar(w)))
   return out
 
@@ -307,22 +307,29 @@ def var_pos(rpos, e):
   '''
   The variables of an ICurry expression with their positions, in the order
   of the expression.  The walk keeps its own stack, so a nested application
-  of any depth needs no recursion.
+  of any depth needs no recursion. Parent links share path prefixes; only
+  a returned variable position materializes a path.
   '''
   out = []
-  stack = [(list(rpos), e)]
+  prefix = list(rpos)
+  stack = [(None, e)]
   while stack:
-    rpos, e = stack.pop()
+    position, e = stack.pop()
     if isinstance(e, ic.IVar):
-      out.append((e.var, rpos))
+      path = []
+      while position is not None:
+        position, i = position
+        path.append(i)
+      path.reverse()
+      out.append((e.var, prefix + path))
     elif isinstance(e, (ic.IVarAccess, ic.ILit)):
       pass
     elif isinstance(e, (ic.IFCall, ic.ICCall, ic.IFPCall, ic.ICPCall)):
       for i in reversed(range(len(e.args))):
-        stack.append((rpos + [i], e.args[i]))
+        stack.append(((position, i), e.args[i]))
     elif isinstance(e, ic.IOr):
-      stack.append((rpos + [1], e.rhs))
-      stack.append((rpos + [0], e.lhs))
+      stack.append(((position, 1), e.rhs))
+      stack.append(((position, 0), e.lhs))
     else:
       raise TypeError('not an ICurry expression: %r' % (e,))
   return out

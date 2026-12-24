@@ -9,11 +9,15 @@ keys of the passes that ran on it in its metadata and is not optimized again.
 from ..icurry import analysis, types, visit
 from ..icurry.analysis.inlining import constant_dictionary
 from ..icurry.analysis.literals import literal_switches
+from ..icurry.analysis.aliases import _AliasResolver
 from .. import common, inspect, utility
 from ..utility.trampoline import trampoline
 import copy, sys
 
 __all__ = ['inline_aliases', 'inline_calls', 'optimize', 'saturate_applies']
+
+def _inline_alias_pass(interp, ifun, imodule):
+  inline_aliases(interp, ifun, imodule)
 
 # Each optimizer is called once per function of the module, as
 # optimizer(interp, ifun, imodule), in this order. Literal recovery runs last.
@@ -40,7 +44,7 @@ default_optimizers = [
         , lambda interp, ifun, imodule: inline_calls(interp, ifun, imodule)
         )
   , ('%s.opt.inline_aliases'
-        , lambda interp, ifun, imodule: inline_aliases(interp, ifun, imodule)
+        , _inline_alias_pass
         )
   , ('%s.opt.literal_switches'
         , lambda interp, ifun, imodule: literal_switches(ifun, interp.modules, imodule)
@@ -87,13 +91,20 @@ def optimize(interp, imodule, optimizers=default_optimizers):
           imodule._literal_fallbacks = names
         index = 0
         functions = list(imodule.functions.values())
+        resolve = (_AliasResolver(interp.modules)
+                   if optimizer in (inline_aliases, _inline_alias_pass) else None)
         # Dictionary specialization may append a local function.  It gets
         # this pass too, and all the following passes.
         while index < len(functions):
           ifun = functions[index]
-          optimizer(interp, ifun, imodule)
-          if len(imodule.functions) > len(functions):
-            functions.extend(list(imodule.functions.values())[len(functions):])
+          if resolve is None:
+            optimizer(interp, ifun, imodule)
+          else:
+            _inline_aliases(interp, ifun, imodule, resolve)
+          added = len(imodule.functions) - len(functions)
+          if added > 0:
+            newest = reversed(imodule.functions.values())
+            functions.extend(reversed([next(newest) for _ in range(added)]))
           index += 1
         imodule.update_metadata({optkey: True})
         if hasattr(imodule, '_literal_bodies'):
@@ -379,13 +390,15 @@ def inline_aliases(interp, ifun, imodule):
   is recorded under analysis.ALIAS_KEY.  So a module loaded from its compiled
   form still tells its aliases to the modules that import it.
   '''
+  _inline_aliases(interp, ifun, imodule, _AliasResolver(interp.modules))
+
+
+def _inline_aliases(interp, ifun, imodule, resolve):
   modules = interp.modules
   imports = set(imodule.imports)
   def visitor(iobj, **kwds):
     if type(iobj) is types.IFCall:
-      target = analysis.resolve_alias(
-          iobj.symbolname, modules, len(iobj.exprs)
-        )
+      target = resolve(iobj.symbolname, len(iobj.exprs))
       if target != iobj.symbolname:
         iobj.symbolname = target
         modulename = analysis.lookup_function(target, modules).modulename

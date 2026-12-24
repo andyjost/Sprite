@@ -126,17 +126,50 @@ def resolve_alias(symbolname, modules, nargs):
   before a target that is not loaded or that has another arity.  A chain that
   closes on itself (aliases of each other) leaves the call alone.
   '''
-  ifun = lookup_function(symbolname, modules)
-  if ifun is None or ifun.arity != nargs:
-    return symbolname
-  seen = [symbolname]
-  while True:
-    target = alias_target(ifun)
-    if target is None:
-      return seen[-1]
-    if target in seen:
-      return symbolname
-    ifun = lookup_function(target, modules)
+  return _AliasResolver(modules)(symbolname, nargs)
+
+
+class _AliasResolver:
+  '''Resolution memo for one pass over an unchanged module registry.
+
+  Alias replacement may shorten a chain during the pass, but cannot change
+  its endpoint. Do not retain this memo across other rewrites or imports.
+  None records a chain reaching a cycle: every caller keeps its own name.
+  '''
+
+  def __init__(self, modules):
+    self.modules = modules
+    self.functions = {}
+    self.resolved = {}
+
+  def lookup(self, name):
+    if name not in self.functions:
+      self.functions[name] = lookup_function(name, self.modules)
+    return self.functions[name]
+
+  def __call__(self, symbolname, nargs):
+    ifun = self.lookup(symbolname)
     if ifun is None or ifun.arity != nargs:
-      return seen[-1]
-    seen.append(target)
+      return symbolname
+    name = symbolname
+    path, seen = [], set()
+    while (name, nargs) not in self.resolved:
+      if name in seen:
+        target = None
+        break
+      seen.add(name)
+      path.append(name)
+      target = alias_target(ifun)
+      if target is None:
+        target = name
+        break
+      ifun = self.lookup(target)
+      if ifun is None or ifun.arity != nargs:
+        target = name
+        break
+      name = target
+    else:
+      target = self.resolved[name, nargs]
+    for name in path:
+      self.resolved[name, nargs] = target
+    return symbolname if target is None else target
