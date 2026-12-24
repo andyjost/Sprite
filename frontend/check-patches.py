@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 LITERALS = [
     '2.2250738585072014e-308', '1.2345678901234567e200',
     '9.999999999999999e-200', '4.9e-320', '1.7976931348623157e300',
-    '1.7976931348623157e308', '5.0e-324', '1.0e309',
+    '1.7976931348623157e308', '5.0e-324', '5e-324', '1.0e309',
+    '2.2250738585072011e-308', '123456789012345678901234567890.0',
     '1.00000000000000011102230246251565404236316680908203125',
     '1.00000000000000033306690738754696212708950042724609375',
     '2.4703282292062327e-324', '2.4703282292062328e-324',
@@ -33,10 +34,28 @@ explicit a b c d = ([a, 1, a+2], b == b, c <= c, show d)
 inferred a b c d = ([a, 1, a+2], b == b, c <= c, show d)
 reordered d c b a = (show d, c <= c, b == b, [a, 1, a+2])
 nested a b = [[a,1], [b,2]]
+listExplicit :: (Num a, Eq b, Show c) => a -> b -> c -> [(a, Bool, String)]
+listExplicit x y z = [(x+1,y==y,show z),(x,y==y,show z)]
+listInferred x y z = [(x+1,y==y,show z),(x,y==y,show z)]
+listReordered x y z = [(show z,y==y,x+1),(show z,y==y,x)]
 '''
+CASES = {
+    'Constraints': (CONSTRAINTS, None),
+    'DefaultInt': ('''module DefaultInt where
+default (Int)
+value = [show (1+2), show (3+4)]
+''', None),
+    'DefaultFloat': ('''module DefaultFloat where
+default (Float)
+value = [show (1+2), show (3+4)]
+''', None),
+    'Ambiguous': ('''module Ambiguous where
+value = [show failed, show failed]
+''', 'Ambiguous type variable'),
+}
 
 
-def compile_module(binary, source, library):
+def compile_module(binary, source, library, expected_error=None):
   command = [str(binary), '--flat', '--acy', '--extended', '-D__PAKCS__=310',
       '--force', '-o', '.curry/pakcs-3.10.0', '-i', str(library), source.stem]
   start = time.perf_counter()
@@ -44,7 +63,10 @@ def compile_module(binary, source, library):
       stderr=subprocess.STDOUT, timeout=300)
   elapsed = time.perf_counter() - start
   source.with_suffix('.log').write_bytes(result.stdout)
-  if result.returncode:
+  if expected_error is not None:
+    assert result.returncode != 0, 'Expected rejection: ' + source.name
+    assert expected_error.encode() in result.stdout, (source.name, result.stdout)
+  elif result.returncode:
     raise RuntimeError(source.name + ': ' + result.stdout.decode(errors='replace'))
   return elapsed
 
@@ -100,13 +122,21 @@ def main():
           # The list patch must preserve every byte, independent of pins.
           baseline_source = roots['baseline'] / 'lib' / source.relative_to(library)
           equal(product(baseline_source, suffix), product(source, suffix))
-    source = root / 'Constraints.curry'
-    source.write_text(CONSTRAINTS)
-    compile_module(binary, source, library)
     roots[label] = root
-    if label != 'baseline':
-      for suffix in ('.fcy', '.fint', '.acy', '.icurry'):
-        equal(product(roots['baseline'] / source.name, suffix), product(source, suffix))
+    for name, (text, expected_error) in CASES.items():
+      source = root / (name + '.curry')
+      source.write_text(text)
+      # Identical relative paths keep progress lines comparable too; retain
+      # every diagnostic byte, including constraint order and source spans.
+      compile_module(binary, source, library.relative_to(root), expected_error)
+      if label != 'baseline':
+        baseline_source = roots['baseline'] / source.name
+        equal(baseline_source.with_suffix('.log'), source.with_suffix('.log'))
+        if expected_error is None:
+          for suffix in ('.fcy', '.fint', '.acy', '.icurry'):
+            equal(product(baseline_source, suffix), product(source, suffix))
+      print('PASS: %s %s %s' %
+            (label, name, 'rejected' if expected_error else 'compiled'), flush=True)
     if label in ('float', 'combined'):
       for index, literal in enumerate(LITERALS):
         source = root / ('Float%d.curry' % index)
@@ -117,6 +147,8 @@ def main():
         assert values, 'No Floatc for ' + literal
         assert all(struct.pack('!d', float(v)) == struct.pack('!d', float(literal))
                    for v in values), (literal, values)
+        print('PASS: %s literal %s bits=%s' %
+              (label, literal, struct.pack('!d', float(literal)).hex()), flush=True)
     if label in ('list', 'combined'):
       timings = {}
       for size in (256, 512, 1024):
@@ -127,7 +159,7 @@ def main():
       ratio = timings[1024] / timings[512]
       (root / 'timings.json').write_text(json.dumps(dict(seconds=timings, ratio=ratio), indent=2))
       assert ratio < 3, (label, timings, ratio)  # timing-ok: list compilation scaling
-  print('PASS: library pins, constraint order, float rounding, and list scaling')
+  print('PASS: library pins, constraint products/diagnostics, defaulting, float rounding, and list scaling')
 
 
 if __name__ == '__main__':

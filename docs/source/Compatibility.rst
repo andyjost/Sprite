@@ -101,7 +101,10 @@ What runs with a different result
 These programs are valid input to both systems, but Sprite and PAKCS
 3.10.0 produce different output when they run.
 
-Float literals are rounded once, so ``pi`` is ``3.141592653589793`` where PAKCS 3.10.0 gives ``3.1415926535897927`` (`cau-placc/curry-frontend#154 <https://github.com/cau-placc/curry-frontend/issues/154>`_).
+Float literals in a user's module are rounded once with the post3 front end.
+The pinned Prelude carries the corrected ``pi``, ``3.141592653589793``, with
+either post2 or post3, where PAKCS 3.10.0 gives ``3.1415926535897927``
+(`cau-placc/curry-frontend#154 <https://github.com/cau-placc/curry-frontend/issues/154>`_).
 
 Ground normalization of function values
 ---------------------------------------

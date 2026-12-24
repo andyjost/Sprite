@@ -76,3 +76,18 @@ interfaces of otherwise correct programs. check-patches.py gates library
 byte identity for the list patch, the sole Prelude.pi correction for the
 float patch (curry-frontend#154), independent constraint order, rounding and
 list scaling in CI.
+
+## Known limits
+
+The upstream digit-at-a-time integer conversion still takes quadratic work
+for a 100,000-digit coefficient (for example, 100,000 ones followed by
+`.0e-99999`) or a 100,000-digit exponent, before the range guard can help.
+The float patch corrects rounding without fixing this limit, and the
+`check-work.py` mock does not evaluate the rational or count integer arithmetic.
+
+List inference still follows substitution chains without memoization or path
+compression, reaching billions of link visits for a 100,000-element numeric
+list; final predicate deduplication can also be quadratic in the predicate count.
+The list patch removes the cubic repeated-union term, while the
+`check-work.py` mock replaces each predicate with zero and does not measure
+these remaining costs or repeated visits to shared type structure.

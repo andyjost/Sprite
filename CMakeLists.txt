@@ -108,7 +108,7 @@ if(WITH_CURRY_FRONTEND STREQUAL "AUTO")
     endif()
     sprite_find_versioned_tool(WITH_CURRY_FRONTEND "${expected_frontend}"
       NAMES pakcs-frontend curry-frontend
-      HINTS "${pakcs_bin}" "${CMAKE_SOURCE_DIR}/install/tools")
+      HINTS "${CMAKE_SOURCE_DIR}/install/tools" "${pakcs_bin}")
   endif()
 endif()
 foreach(tool WITH_PAKCS WITH_CURRY_FRONTEND WITH_ICURRY WITH_CXX_POSTINSTALL)
