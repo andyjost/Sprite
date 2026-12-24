@@ -144,15 +144,20 @@ def application(info, args, pieces=None):
   if scheme is not None:
     context = _CONTEXT.get()
     cache = context.arities if context is not None else {}
-    cached = cache.get(id(scheme))
-    if cached is None:
-      t, arrows = scheme.typeexpr, 0
-      while isinstance(t, fc.FuncType):
-        arrows += 1
-        t = t.range
-      cache[id(scheme)] = scheme, arrows
-    else:
-      arrows = cached[1]
+    t, arrows = scheme.typeexpr, 0
+    path = []
+    # Distinct schemes can share a range chain. Retain each type node and
+    # its suffix count for this print, including intermediate entry points.
+    while isinstance(t, fc.FuncType):
+      cached = cache.get(id(t))
+      if cached is not None:
+        arrows = cached[1]
+        break
+      path.append(t)
+      t = t.range
+    for node in reversed(path):
+      arrows += 1
+      cache[id(node)] = node, arrows
     arity = max(arity, arrows)
   direct, extra = pieces[:arity], pieces[arity:]
   operator = name and not (name[0].isalnum() or name[0] == '_' or name[0] in '([')

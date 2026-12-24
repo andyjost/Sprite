@@ -1,5 +1,6 @@
 '''Scaling regressions for term metadata, printing and alias resolution.'''
 import cytest # from ./lib; must be first
+import copy
 import cProfile
 import pstats
 import sys
@@ -341,6 +342,44 @@ class TestReviewRegressions(cytest.TestCase):
       print('scheme uses=%d line_work=%d' % (n, work[0]))
     self.assertGreater(counts[0], 0)
     self.assertLessEqual(counts[1], 2.2 * counts[0])
+
+  def test_shared_type_chain_arrow_work(self):
+    info = _raw_symbol(curry.import_('Prelude'), 'id')
+    original = type(info)._get_scheme
+    class CountedArrow(termshow.fc.FuncType):
+      @property
+      def range(self):
+        work[0] += 1
+        return super().range
+
+    for shape in ('root', 'suffix_deep_first', 'suffix_shallow_first'):
+      with self.subTest(shape=shape):
+        counts = []
+        for n in (128, 256):
+          work = [0]
+          t = termshow.fc.TVar(0)
+          chain = []
+          for _ in range(n):
+            t = CountedArrow(termshow.fc.TVar(0), t)
+            chain.append(t)
+          roots = [t] * n if shape == 'root' else chain
+          if shape == 'suffix_deep_first':
+            roots = list(reversed(roots))
+          infos = [copy.copy(info) for _ in roots]
+          schemes = {id(i): SimpleNamespace(typeexpr=t, source_arity=1)
+                     for i, t in zip(infos, roots)}
+          args = [] if shape == 'root' else [1, 2]
+          with patch.object(type(info), '_get_scheme',
+              lambda self: schemes.get(id(self)) or original(self)):
+            result = curry.show([[i, *args] for i in infos])
+          expected = ['id' if not args else
+                      'apply (id 1) 2' if t is chain[0] else 'id 1 2'
+                      for t in roots]
+          self.assertEqual(result, '[' + ','.join(expected) + ']')
+          counts.append(work[0])
+          print('shared arrows shape=%s schemes=%d range_reads=%d chars=%d'
+                % (shape, n, work[0], len(result)))
+        self.assertEqual(counts, [128, 256])
 
 
   def test_alias_cycle_entries_and_forwarding_order(self):
