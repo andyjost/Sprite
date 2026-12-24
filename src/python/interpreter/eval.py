@@ -124,7 +124,7 @@ class _Variables:
 
 def _converter(interp, typeexpr, variables):
   variables = _Variables(interp, variables)
-  to_python = conversions.ToPython(variable=variables, interp=interp, reuse=True)
+  to_python = conversions.ToPython(variable=variables, interp=interp)
   def convert(ip, value):
     variables.begin_value()
     return to_python(value, typeexpr=_under_io(typeexpr))

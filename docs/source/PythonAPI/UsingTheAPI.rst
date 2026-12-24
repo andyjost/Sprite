@@ -108,7 +108,9 @@ a returned Char is a ``Char`` equal to the same one-character string.
 
 Conversion preserves sharing in both directions within one value: repeated
 Python objects become shared Curry nodes, and shared Curry nodes become shared
-Python objects with the same type interpretation. A shared list is one Python
+Python objects with the same type interpretation. Sharing is preserved inside
+one result, and identity across results is not promised. An Answer's value and
+bindings belong to one result. A shared list is one Python
 list, so mutation through one reference is visible through the others. Two lists
 that share a tail are two Python lists with the same elements. Input
 lists are snapshots at construction; later Python mutations do not change the

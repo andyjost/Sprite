@@ -1,6 +1,7 @@
 '''Ordinary conversion preserves identity across the Python boundary.'''
 import cytest # from ./lib; must be first
 import pickle
+import statistics
 import subprocess
 import sys
 import time
@@ -31,25 +32,32 @@ class TestBoundarySharing(cytest.TestCase):
     # 1024 integers + 512 pairs + 2559 cons cells + nil = 4096 records.
     pairs = [(i + 10000, i + 20000) for i in range(512)]
     fixture = (pairs * 5)[:-1]
-    start = time.perf_counter()
-    term = curry.term(fixture)
-    inbound = time.perf_counter() - start
-    start = time.perf_counter()
-    value = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
-    outbound = time.perf_counter() - start
-    start = time.perf_counter()
-    search_value = ToPython(interp=cytest.raw.interp(), reuse=True)(
-        term._node, typeexpr=term._typeexpr)
-    search_outbound = time.perf_counter() - start
-    start = time.perf_counter()
-    payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
-    dump = time.perf_counter() - start
-    start = time.perf_counter()
-    restored = pickle.loads(payload)
-    load = time.perf_counter() - start
-    print('fixture records=4096 in_ms=%.3f out_ms=%.3f pickle_bytes=%d dump_ms=%.3f load_ms=%.3f'
-          % (1000 * inbound, 1000 * outbound, len(payload), 1000 * dump, 1000 * load), flush=True)
-    print('fixture records=4096 search_out_ms=%.3f' % (1000 * search_outbound), flush=True)
+    times = {name: [] for name in ('in', 'out', 'search_out', 'dump', 'load')}
+    original = ToPython.__call__
+    def timed(converter, *args, **kwds):
+      start = time.perf_counter()
+      result = original(converter, *args, **kwds)
+      times['search_out'].append(time.perf_counter() - start)
+      return result
+    for _ in range(7):
+      start = time.perf_counter()
+      term = curry.term(fixture)
+      times['in'].append(time.perf_counter() - start)
+      start = time.perf_counter()
+      value = ToPython(interp=cytest.raw.interp())(term._node, typeexpr=term._typeexpr)
+      times['out'].append(time.perf_counter() - start)
+      # Time only conversion, but enter it through the actual public search.
+      with patch.object(ToPython, '__call__', timed):
+        search_value = curry.eval(term).one()
+      start = time.perf_counter()
+      payload = pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+      times['dump'].append(time.perf_counter() - start)
+      start = time.perf_counter()
+      restored = pickle.loads(payload)
+      times['load'].append(time.perf_counter() - start)
+    print('fixture records=4096 runs=7 pickle_bytes=%d %s' % (len(payload),
+          ' '.join('%s_ms=%.3f' % (name, 1000 * statistics.median(samples))
+                   for name, samples in times.items())), flush=True)
     self.assertEqual(search_value, value)
     self.assertIs(search_value[0], search_value[512])
     self.assertIs(value[0], value[512])
@@ -60,27 +68,37 @@ class TestBoundarySharing(cytest.TestCase):
     # instead of exhausting the whole suite's memory or wall-clock budget.
     script = '''
 import time
+import statistics
 import cytest
 import curry
 from curry.interpreter.conversions import ToPython
+from curry.interpreter.eval import _converter
 curry.reset(interpret='all', jit='off')
 node = cytest.raw.expr(7)
 for _ in range(40): node = cytest.raw.expr((node, node))
-t0 = time.perf_counter()
-result = ToPython(interp=curry._interpreter_)(node)
-print('doubling depth=40 raw_out_ms=%.3f' % (1000*(time.perf_counter()-t0)), flush=True)
+raw = []
+for _ in range(7):
+  t0 = time.perf_counter()
+  result = ToPython(interp=curry._interpreter_)(node)
+  raw.append(time.perf_counter() - t0)
+print('doubling depth=40 runs=7 raw_out_ms=%.3f' % (1000*statistics.median(raw)), flush=True)
 for _ in range(40):
   assert result[0] is result[1]
   result = result[0]
 value = 7
 for _ in range(40): value = (value, value)
-t0 = time.perf_counter()
-term = curry.term(value)
-t1 = time.perf_counter()
-result = ToPython(interp=curry._interpreter_)(term._node, typeexpr=term._typeexpr)
-t2 = time.perf_counter()
-search_result = ToPython(interp=curry._interpreter_, reuse=True)(term._node, typeexpr=term._typeexpr)
-t3 = time.perf_counter()
+times = [[], [], []]
+for _ in range(7):
+  t0 = time.perf_counter()
+  term = curry.term(value)
+  t1 = time.perf_counter()
+  result = ToPython(interp=curry._interpreter_)(term._node, typeexpr=term._typeexpr)
+  t2 = time.perf_counter()
+  convert = _converter(curry._interpreter_, term._typeexpr, ())
+  search_result = convert(curry._interpreter_, term._node)
+  t3 = time.perf_counter()
+  for samples, elapsed in zip(times, (t1-t0, t2-t1, t3-t2)):
+    samples.append(elapsed)
 for _ in range(40):
   assert result[0] is result[1]
   result = result[0]
@@ -88,8 +106,8 @@ for _ in range(40):
   search_result = search_result[0]
 assert result == 7
 assert search_result == 7
-print('doubling depth=40 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
-      % (1000*(t1-t0), 1000*(t2-t1), 1000*(t3-t2)), flush=True)
+print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
+      % tuple(1000*statistics.median(samples) for samples in times), flush=True)
 '''
     try:
       result = subprocess.run([sys.executable, '-c', script], capture_output=True,
@@ -401,24 +419,34 @@ print('doubling depth=40 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
     self.assertIsInstance(value, type(M.End))
     self.assertEqual(restored._node.id(), term._node.id())
 
-  def test_results_share_runtime_nodes(self):
-    term = curry.term([91827])
-    converter = ToPython(interp=cytest.raw.interp(), reuse=True)
+  def test_results_have_separate_memos(self):
+    term = curry.term(([91827],) * 2)
+    converter = ToPython(interp=cytest.raw.interp())
     first = converter(term._node, typeexpr=term._typeexpr)
-    self.assertIs(first, converter(term._node, typeexpr=term._typeexpr))
-    nodes = []
-    original = ToPython.__call__
-    def convert(converter, node, *args, **kwds):
-      root = _follow(node)
-      nodes.append((root, _follow(root.successor(0))))
-      return original(converter, node, *args, **kwds)
-    with patch.object(ToPython, '__call__', convert):
-      results = list(curry.eval(curry.choice(term, term)))
-    self.assertEqual(results, [[91827], [91827]])
-    for index, values in enumerate((results, [x[0] for x in results])):
-      shared = nodes[0][index].id() == nodes[1][index].id()
-      self.assertEqual(values[0] is values[1], shared)
-      print('results component=%d runtime_shared=%s' % (index, shared))
+    first[0].append(91828)
+    second = converter(term._node, typeexpr=term._typeexpr)
+    self.assertIs(first[0], first[1])
+    self.assertIs(second[0], second[1])
+    self.assertIsNot(first[0], second[0])
+    self.assertEqual(second, ([91827], [91827]))
+    results = list(curry.eval(curry.choice(term, term)))
+    restored = pickle.loads(pickle.dumps(results))
+    self.assertEqual(restored, [([91827], [91827])] * 2)
+    for result in restored:
+      self.assertIs(result[0], result[1])
+
+  def test_held_variables_keep_search_identity(self):
+    x = curry.free('x', type='Int')
+    p = curry.import_('Prelude')
+    goal = curry.choice(p.id(x), p.id(x))
+    values = list(curry.eval(goal))
+    self.assertEqual(len(values), 2)
+    self.assertTrue(all(value is x for value in values))
+    answers = list(curry.solve(goal))
+    self.assertEqual(len(answers), 2)
+    for answer in answers:
+      self.assertIs(answer.value, x)
+      self.assertIs(answer.bindings['x'], x)
 
   def test_answer_value_and_binding_share(self):
     value = curry.free('x', type='[Int]')

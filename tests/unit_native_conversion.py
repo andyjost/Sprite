@@ -57,16 +57,44 @@ class TestNativeConversion(cytest.TestCase):
       with self.subTest(term=str(term)):
         self.parity(term)
 
-  def test_results_and_bindings_use_search_memo(self):
+  def test_search_route_work_counts(self):
     original = conversions.ToPython.__call__
-    with mock.patch.object(conversions.ToPython, '__call__', autospec=True,
-                           side_effect=original) as convert:
-      self.assertEqual(curry.eval(curry.term([1, 2])).one(), [1, 2])
-      x = curry.free('x', type='Int')
-      self.assertEqual(curry.solve(curry.import_('Prelude').id(x)).one().value, x)
-      self.assertGreaterEqual(convert.call_count, 2)
-      self.assertTrue(all(call.args[0].state is not None
-                          for call in convert.call_args_list))
+    for size in (20, 40):
+      shared = [int('91827')] * size
+      # The fixture's records are tuples. Nest lists and repeated records
+      # here so native routing alone cannot hide lost descendant sharing.
+      record = (shared, (91828, shared))
+      for kind, value in (('scalars', shared), ('nested record', [record] * size)):
+        for search in (curry.eval, curry.solve):
+          routes = []
+          def counted(converter, *args, **kwds):
+            before = tuple(converter._routes)
+            result = original(converter, *args, **kwds)
+            routes.append(tuple(a - b for a, b in zip(converter._routes, before)))
+            return result
+          term = curry.term(value)
+          with mock.patch.object(conversions.ToPython, '__call__', counted):
+            result = search(term).one()
+          if search is curry.solve:
+            result = result.value
+          self.assertEqual(result, value)
+          self.assertEqual(routes, [(1, 0)])
+          if kind == 'nested record':
+            self.assertTrue(all(item is result[0] for item in result))
+            self.assertIs(result[0][0], result[0][1][1])
+          print('search size=%d kind=%s api=%s native=1 python=0'
+                % (size, kind, search.__name__))
+
+  def test_bound_answer_uses_native_conversion(self):
+    p = curry.import_('Prelude')
+    x = curry.free('x', type='[Int]')
+    goal = p['&>'](p['=:='](x, [91827]), x)
+    # Conversion sees the whole (value, bindings) tuple in one native call.
+    with mock.patch.object(conversions.ToPython, '_python',
+                           side_effect=AssertionError('fallback')):
+      answer = curry.solve(goal).one()
+    self.assertEqual(answer.value, [91827])
+    self.assertIs(answer.value[0], answer.bindings['x'][0])
 
   def test_partial_list_and_free_variable(self):
     interp = cytest.raw.interp()

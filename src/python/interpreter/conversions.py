@@ -146,13 +146,13 @@ def _expression_symbols(interp):
         return interp._conversion_symbols
 
 class ToPython(object):
-  def __init__(self, convert_freevars=True, variable=None, interp=None, native=True,
-               reuse=False):
+  def __init__(self, convert_freevars=True, variable=None, interp=None, native=True):
     self.convert_freevars = convert_freevars
     self.variable = variable
     self.interp = interp
     self.native = native
-    self.state = (_Memo(), {}, {}) if reuse else None
+    # Private, constant-cost route counters: native entries and Python calls.
+    self._routes = [0, 0]
     self.expression_symbols = _expression_symbols(interp)
 
   def _symbol(self, info):
@@ -161,14 +161,14 @@ class ToPython(object):
   def __call__(self, value, convert_strings=True, typeexpr=None):
     '''Convert one value.'''
     value = getattr(value, 'target', value)
-    # A search owns its memo across results; a standalone conversion owns it
-    # for this call only. Nested conversions get a separate context. Native
-    # fallback calls within one conversion share the Python memo.
-    token = _conversion.set(self.state)
+    # One result (including its bindings) owns one memo. Nested conversions
+    # get a separate context; native fallback shares this call's Python memo.
+    token = _conversion.set(None)
     try:
-      if self.native and self.state is None and isinstance(value, backends.Node):
+      if self.native and isinstance(value, backends.Node):
         from ..backends.cxx import curryrtbindings as curryrt
         from ..objects.terms import Char
+        self._routes[0] += 1
         return curryrt.convert_value(value, self._python, Char,
             _native_list_type, _component_types, convert_strings, typeexpr, _TypeKeys)
       return self._python(value, convert_strings, typeexpr)
@@ -177,6 +177,7 @@ class ToPython(object):
 
   def _python(self, value, convert_strings=True, typeexpr=None):
     '''The reference conversion, also used for unsupported native subterms.'''
+    self._routes[1] += 1
     state = _conversion.get()
     if state is None:
       state = (_Memo(), {}, {})
