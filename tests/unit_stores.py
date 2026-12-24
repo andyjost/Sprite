@@ -458,6 +458,88 @@ print(json.dumps([pending, failure['configurations_pushed'],
         self.assertGreater(marked, 0)
         self.assertEqual(answer, [True])
 
+  @cytest.skipUnlessGcBackend('wdgc', 'the queue scan counters belong to wdgc')
+  @cytest.linux_only('allocation failure uses RLIMIT_AS and /proc/self/statm')
+  def test_collection_retry_after_heap_marking_work(self):
+    rows = []
+    for depth in (17, 18):
+      with self.subTest(depth=depth):
+        # The queue is reachable only through a SetEval node. Fail while
+        # pushing its roots, after the trace has marked that owning node.
+        result = cytest.run_in_subprocess('''
+import ctypes, json, os, resource
+import curry
+from curry import expressions as e
+from curry.backends.cxx import curryrtbindings as rt
+
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+curry.reset(interpret='all', jit='off', rotation='steps:65536')
+interp = curry._interpreter_
+prelude = interp.prelude
+sets = interp.import_('Control.SetFunctions')
+rt.gc_collect()
+rt.gc_set_threshold(100000000)
+goal = e.raw_expr(interp, True)
+for k in range(%d):
+    goal = e.raw_expr(interp, e.choice(200000+k, goal, goal))
+values = rt.make_node(sets.valuesOf, rt.make_node(sets.set0, goal))
+state = rt.RuntimeState(interp, rt.make_node(prelude.head, values))
+assert interp.topython(state.next()) is True
+state.close()
+del goal, state
+pending = rt.gc_configuration_count()
+before = curry.stats()
+
+ctypes.CDLL(None).malloc_trim(0)
+with open('/proc/self/statm') as stream:
+    vm = int(stream.read().split()[0]) * os.sysconf('SC_PAGE_SIZE')
+old = resource.getrlimit(resource.RLIMIT_AS)
+resource.setrlimit(resource.RLIMIT_AS, (vm, old[1]))
+failed = False
+try:
+    rt.gc_collect()
+except MemoryError:
+    failed = True
+finally:
+    resource.setrlimit(resource.RLIMIT_AS, old)
+failure = rt.gc_last_collection()
+assert failed and failure['marked'] > 0, (failed, failure)
+assert 0 < failure['configurations_pushed'] < pending, failure
+
+scans = []
+for _ in range(2):
+    rt.gc_collect()
+    retry = rt.gc_last_collection()
+    row = [pending, failure['marked'], failure['configurations_pushed'],
+        retry['marked'], retry['configurations_pushed'],
+        retry['queues_destroyed'], retry['configurations_destroyed']]
+    print(json.dumps(row), flush=True)
+    # Stop before dereferencing the freed queue on a broken collector.
+    assert retry['configurations_pushed'] == pending, row
+    assert retry['queues_destroyed'] == retry['configurations_destroyed'] == 0, row
+    scans.append(row)
+assert scans[0] == scans[1], scans
+after = curry.stats()
+assert (before['steps'], before['forks']) == (after['steps'], after['forks'])
+state = rt.RuntimeState(interp, rt.make_node(prelude.head,
+    rt.make_node(prelude.tail, values)))
+assert interp.topython(state.next()) is True
+state.close()
+''' % depth, timeout=60, address_space=2 << 30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        scans = [json.loads(line) for line in result.stdout.splitlines()]
+        print('collection retry after heap marking', scans, flush=True)
+        self.assertEqual(len(scans), 2)
+        for pending, failed_marks, failed_visits, marked, visits, queues, configs in scans:
+          self.assertEqual(pending, (1 << depth)-1)
+          self.assertGreater(failed_marks, 0)
+          self.assertEqual(visits, pending)
+          self.assertGreater(marked, 0)
+          self.assertEqual((queues, configs), (0, 0))
+        rows.append(scans[0])
+    if len(rows) == 2:
+      self.assertLess(rows[1][4], 3*rows[0][4])
+
   def test_large_fork_isolation(self):
     for size in (128, 1024):
       values, steps, forks = json.loads(self.child('''

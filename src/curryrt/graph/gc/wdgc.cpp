@@ -459,8 +459,8 @@ namespace curryrt
   }
 
   // Marks a queue from a runtime state or SetEval node. Shared queues
-  // present their roots once per mark attempt; run_mark_phase clears the
-  // marks even when the previous attempt failed before the registry sweep.
+  // present their roots once per mark attempt; run_gc clears all visitation
+  // marks together if an attempt fails before the registry sweep.
   static inline void mark_queue(std::vector<Node *> & stack, Queue * queue,
                                 StoreScanMemo & stores)
   {
@@ -505,11 +505,6 @@ namespace curryrt
 
   static void run_mark_phase(bool nested)
   {
-    // A failed collection can leave queues marked before all their roots
-    // have been pushed. Start each attempt with an empty queue memo; this
-    // registry walk neither allocates nor descends into configurations.
-    for(Queue * queue: g_queues)
-      queue->marked = false;
     // The stack keeps its room between collections: in stress mode a
     // collection runs per step.
     static std::vector<Node *> stack;
@@ -584,6 +579,25 @@ namespace curryrt
         if(info->format[i] == 'p' && data[i].node)
           stack.push_back(data[i].node);
     }
+  }
+
+  // An interrupted trace may have marked a SetEval before it could push
+  // every root of its queue. Discard both memos so a retry revisits the
+  // owning node as well as the queue. This recovery must not allocate:
+  // walk resident bitmaps and the unique registry entries, not the graph.
+  static void reset_failed_marks() noexcept
+  {
+    for(size_t k = 0; k < g_heap.nblocks; ++k)
+    {
+      Block * b = g_heap.blocks[k];
+      std::memset(b->mark, 0, sizeof(b->mark));
+    }
+    for(Queue * queue: g_queues)
+      queue->marked = false;
+    for(Set * set: g_sets)
+      set->marked = false;
+    g_last_queue = nullptr;
+    g_last_set = nullptr;
   }
 
   // Drops the entries of the free-variable tables whose node the mark phase
@@ -777,7 +791,15 @@ namespace curryrt
     g_last.old_slot_writes = g_old_slot_writes;
     g_old_redexes = g_old_slot_writes = 0;
     auto const mark_start = gc_clock::now();
-    run_mark_phase(nested);
+    try
+    {
+      run_mark_phase(nested);
+    }
+    catch(...)
+    {
+      reset_failed_marks();
+      throw;
+    }
     // The roots pushed inside the trace (the queue of a SetEval node) are
     // in roots_seconds; the rest of the mark phase is the trace.
     g_last.trace_seconds = seconds_since(mark_start) - g_last.roots_seconds;
