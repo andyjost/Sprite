@@ -40,19 +40,20 @@ def _view(outdir, loaded_only, sources=False):
   products = []
   from ._findcurry import _translation_interp, loaded_source, loaded_generation
   interp = _translation_interp.get()
-  names = set() if loaded_only else set(config.syslibs())
+  names = set() if loaded_only else set(config.syslibs()) | {'Data.Map', 'Data.Set'}
   if interp is not None:
     names.update(interp.modules.copy())
   for name in sorted(names):
     parts = name.split('.')
     generation = loaded_generation(name)
+    installed = (config.installed_path('curry', 'containers', 'src')
+                 if name in ('Data.Map', 'Data.Set') else config.installed_path('curry', 'lib'))
     if sources:
       # Legacy FlatCurry.Files searches all source roots before looking for
       # interfaces. A private source anchors its lookup at these interfaces
       # instead of the external translator's own installed library.
       sourcefile = (generation.source if generation is not None else
-                    loaded_source(name) or config.installed_path('curry', 'lib',
-                        os.path.join(*parts) + '.curry'))
+                    loaded_source(name) or os.path.join(installed, *parts) + '.curry')
       if sourcefile and Path(sourcefile).is_file():
         data = Path(sourcefile).read_bytes()
         if generation is not None and generation.source_info is not None and \
@@ -70,7 +71,7 @@ def _view(outdir, loaded_only, sources=False):
       from ._filenames import icurryfilename
       source = Path(icurryfilename(loaded)).with_suffix('')
     else:
-      source = Path(config.installed_path('curry', 'lib')).joinpath(*parts[:-1],
+      source = Path(installed).joinpath(*parts[:-1],
           '.curry', config.intermediate_subdir(), parts[-1])
     for suffix in ('.fint', '.icurry'):
       product = source.with_suffix(source.suffix + suffix)
