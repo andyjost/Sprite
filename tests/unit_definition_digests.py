@@ -188,11 +188,16 @@ boolTotal xs = total xs
         curry.path.insert(0, directory)
         orphan = curry.import_('DigestOrphan')
         area = curry.import_('DigestArea')
+        self.assertIs(area.total.symbol.takes_dictionaries, True)
+        self.assertIs(area.area.symbol.takes_dictionaries, True)
+        self.assertIs(area.Circle.symbol.takes_dictionaries, False)
         def keys(module, wrapper, argument, expected):
+          self.assertIs(wrapper.symbol.takes_dictionaries, False)
           self.assertEqual(list(curry.eval(area.total(argument))), [expected])
           self.assertEqual(list(curry.eval(wrapper(argument))), [expected])
           name, = [n for n in wrapper.symbol.references if '._inst#' in n]
           dictionary = curry.info(module).definitions[name]
+          self.assertIs(dictionary.takes_dictionaries, False)
           return wrapper.symbol.closure_digest, dictionary.closure_digest
         return (area.total.symbol.closure_digest,
                 curry.info(curry.import_('Prelude')).types['Bool'].closure_digest,
@@ -209,6 +214,19 @@ boolTotal xs = total xs
                                        (orphan, remote, boolean != 10)):
           for old, new in zip(before, after):
             self.assertEqual(old != new, changed)
+
+  def test_dictionary_reads(self):
+    for size in (8, 32):
+      m = load(''.join(
+          'f%d :: (Eq a, Show a) => a -> String\nf%d x = if x == x then show x else ""\n'
+          % (i, i) for i in range(size)))
+      definitions = curry.info(m).definitions
+      with patch.object(dd, '_takes_dictionaries', wraps=dd._takes_dictionaries) as check, \
+           patch.object(dd, '_record', wraps=dd._record) as record:
+        flagged = {name for name, sym in definitions.items() if sym.takes_dictionaries}
+        self.assertEqual(flagged, {'DigestTest.f%d' % i for i in range(size)})
+        self.assertEqual(check.call_count, len(definitions))
+        record.assert_not_called()
 
   def test_compilation_and_staleness(self):
     m = load('data Token = A\nentry = A')
@@ -227,6 +245,8 @@ boolTotal xs = total xs
     before = pair(symbol)
     new = load('data Token = A | B\nentry = A')
     self.assertNotEqual(before[0], new.entry.symbol.closure_digest)
+    with self.assertRaises(curry.StaleError):
+      symbol.takes_dictionaries
     for item in (symbol, t):
       for field in ('definition_digest', 'closure_digest', 'references'):
         with self.assertRaises(curry.StaleError):
@@ -265,6 +285,14 @@ boolTotal xs = total xs
 
   def test_build_inputs_once(self):
     from curry.backends.cxx import toolchain
+    # Catch new package sources here, without scanning the installation
+    # (which may contain unrelated files) in the public API.
+    root = Path(__file__).resolve().parents[1] / 'src' / 'python'
+    sources = {p.relative_to(root).as_posix() for p in root.rglob('*.py')}
+    covered = Counter(dd._BUILD_SOURCES)
+    covered.update(Path(name).as_posix() for name, _ in toolchain.generator_files())
+    covered['backends/cxx/curryrtbindings/__init__.py'] += 1
+    self.assertEqual(covered, Counter(sources))
     self.addCleanup(dd._build_digest.cache_clear)
     def snapshot(size, bitcode='curryrt-helpers.bc', changed=None):
       dd._build_digest.cache_clear()
@@ -272,7 +300,7 @@ boolTotal xs = total xs
       def source(path, mode):
         path = Path(path)
         reads[path] += 1
-        return BytesIO((b'y' if path.name == changed else b'x') * size)
+        return BytesIO((b'y' if changed and path.match(changed) else b'x') * size)
       with patch.object(dd, 'open', source, create=True), \
            patch.object(curry.config, 'jit_bitcode', return_value=bitcode), \
            patch.object(toolchain, 'generator_digest', return_value='generator') as generator, \
@@ -291,7 +319,11 @@ boolTotal xs = total xs
     for size in (16, 64):
       build = snapshot(size)
       self.assertNotEqual(build, snapshot(size, bitcode=None))
-      for name in ('image.py', 'bytecode.py', 'llvmjit.py', 'curryrt-helpers.bc', 'strings.py'):
+      for name in ('image.py', 'bytecode.py', 'llvmjit.py', 'curryrt-helpers.bc', 'strings.py',
+                   'generic/currylib/prelude.py', 'generic/currylib/setfunctions.py',
+                   'generic/currylib/stream.py', 'generic/eval/control.py',
+                   'generic/eval/evaluator.py', 'cxx/interface.py', 'cxx/loader.py',
+                   'typecheck/defaulting.py', 'typecheck/instances.py', 'cxx/jit.py'):
         self.assertNotEqual(build, snapshot(size, changed=name))
 
   @unittest.skipUnless(curry.config.frontend_version() == '3.1.0', 'shipped Prelude')

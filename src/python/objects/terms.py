@@ -70,6 +70,7 @@ class Symbol:
   closure_digest = _definition_property('closure_digest')
   definition_digest = _definition_property('definition_digest')
   references = _definition_property('references')
+  takes_dictionaries = _definition_property('takes_dictionaries')
 
   @property
   @entry

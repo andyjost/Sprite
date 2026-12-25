@@ -456,7 +456,17 @@ answer without changing ``M.total.symbol.closure_digest``. Even the argument typ
 roll-up can miss the change: an orphan ``Area Bool`` instance lives in a
 module that defines neither ``Area`` nor ``Bool``.
 
-Choose one of two ways to include the instance:
+Check ``M.total.symbol.takes_dictionaries``. This read-only boolean is
+true when the interface type has class constraints, including those of
+a class method. It is false for constructors and for functions such as
+``Prelude.id``. An instance function counts only if it takes dictionaries
+itself, not just because it returns one. Generated helpers without a
+function signature return false. After the module's definition index is
+loaded, the check takes constant time and reads no function body.
+
+When the flag is true, key a monomorphic wrapper or add the roll-ups of
+the instances you pass. **The API does not report which instances a typed
+call supplied.**
 
 * Define a monomorphic wrapper in Curry, for example
   ``shapeTotal :: [Shape] -> Int`` with ``shapeTotal xs = total xs``.
@@ -521,27 +531,26 @@ platforms and wheels. Sprite fingerprints these installed inputs once per
 process, on first use (Python paths below are relative to ``curry``):
 
 * The runtime library, the native ``_curryrtbindings`` extension and
-  ``backends/cxx/curryrtbindings/__init__.py``.
-* The image and bytecode writers and LLVM emitter (``image.py``,
-  ``bytecode.py`` and ``llvmjit.py`` in ``backends/cxx``), and
   ``lib/curryrt-helpers.bc`` when installed.
-* Python helpers for primitive arguments, results, streams and processes:
-  ``__init__.py``, ``expressions.py``, ``interpreter/conversions.py``,
-  ``interpreter/eval.py``, ``objects/terms.py``,
-  ``toolchain/flat2icurry/flatcurry.py``, ``typecheck/builder.py``,
-  ``typecheck/sigtable.py``, ``utility/procfork.py``,
-  ``utility/strings.py`` and ``utility/windowsjob.py``.
-* The C++ generator's source fingerprint: ``compiler.py``,
+* All ``.py`` sources shipped in the Sprite Python package. These include
+  the built-in library specifications and evaluator in
+  ``backends/generic/currylib`` and ``backends/generic/eval``, the C++
+  backend interface, loader, image and bytecode writers and JIT, the
+  FlatCurry reader (``toolchain/flat2icurry/flatcurry.py``), the signature
+  table and defaulting rules (``typecheck/sigtable.py`` and
+  ``typecheck/defaulting.py``), and even the command-line tools.
+  The following subset enters through the C++ generator's source
+  fingerprint: ``compiler.py``,
   ``materialize.py`` and ``passthrough.py`` in ``backends/cxx``,
   ``compiler.py`` and ``renderer.py`` in ``backends/generic``,
   ``interpreter/optimize.py``, ``toolchain/_icurry2image.py``,
   ``toolchain/_loadcurry.py`` and the Python files directly in ``icurry``,
   ``icurry/analysis`` and ``icurry/types``.
 
-This is a fixed inventory, not a digest of all Python code, linked
-libraries, Python or LLVM versions, generated module images or objects,
-runtime registrations or external state. It assumes an unchanged installation
-for the life of the process.
+This fixed inventory excludes application and third-party Python files,
+type stubs, linked dependencies, Python and LLVM versions, generated
+module images and objects, runtime registrations and external state.
+It assumes an unchanged installation for the life of the process.
 
 ``route``, ``route_version`` and ``frontend_version`` describe the current
 configuration. ``frontend_digest`` identifies the configured translation

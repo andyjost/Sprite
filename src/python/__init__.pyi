@@ -460,6 +460,8 @@ class Symbol:
   closure_digest: str
   definition_digest: str
   references: tuple[str, ...]
+  #: Experimental: the interface declares leading class dictionary parameters.
+  takes_dictionaries: bool
 
 @final
 class DataType:

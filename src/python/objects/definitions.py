@@ -40,23 +40,38 @@ def _digest(domain, *parts):
 
 # Installed execution sources outside the C++ product cache's generator set.
 # Locate them without importing the JIT or platform-specific helpers.
-_BUILD_SOURCES = (
-    'backends/cxx/image.py',
-    'backends/cxx/bytecode.py',
-    'backends/cxx/llvmjit.py',
-    # Primitive arguments, results, streams and process handling.
-    '__init__.py',
-    'expressions.py',
-    'interpreter/conversions.py',
-    'interpreter/eval.py',
-    'objects/terms.py',
-    'toolchain/flat2icurry/flatcurry.py',
-    'typecheck/builder.py',
-    'typecheck/sigtable.py',
-    'utility/procfork.py',
-    'utility/strings.py',
-    'utility/windowsjob.py',
-)
+_BUILD_SOURCES = tuple(
+    prefix + name + '.py'
+    for prefix, names in (
+        ('', '__init__ __main__ cache common config exceptions expressions inspect show'),
+        ('backends/', '__init__ refusals'),
+        ('backends/cxx/', '__init__ bytecode elf fundamental_symbols image implementation '
+                          'interface jit llvmjit loader macho msvc pe tiered toolchain'),
+        ('backends/cxx/curryrtbindings/', 'fingerprint'),
+        ('backends/generic/', '__init__ toolchain'),
+        ('backends/generic/currylib/', '__init__ prelude setfunctions stream'),
+        ('backends/generic/eval/', '__init__ control evaluator'),
+        ('backends/generic/graph/', '__init__ equality indexing walkexpr'),
+        ('interpreter/', '__init__ compile conversions eval flags loadsave session stats'),
+        ('interpreter/import_/', '__init__ load'),
+        ('lib/', '__init__'),
+        ('objects/', '__init__ classes definitions handle results terms termshow'),
+        ('toolchain/', '__init__ _analysisproducts _curry2icurry _destination _filenames '
+                       '_findcurry _frontend _interfaces _interfaceview _makecurry _mergecurry '
+                       '_preprocessor _productcache _productlock _str2module _system plans'),
+        ('toolchain/flat2icurry/', '__init__ __main__ bindingopt casecompletion caselifting compiler '
+                                   'elimnewtype errors flatcurry icurrytypes interfaces rewrite '
+                                   'setlift terms'),
+        ('tools/', '__init__ cleancurry entrypoints evaluation make utility'),
+        ('tools/repl/', '__init__ __main__ commands options repl resolve'),
+        ('typecheck/', '__init__ builder defaulting engine errors exprtype goals instances '
+                       'serialize sigtable stream terms unify'),
+        ('utility/', '__init__ binding breakpoint curryname encoding filesys fmap formatting '
+                     'locking procfork proptree shared showflags strings trampoline unionfind '
+                     'visitation windowsjob'),
+        ('utility/readcurry/', '__init__ compare_ lex parse_ show_ types'),
+    )
+    for name in names.split())
 
 
 @cache
@@ -409,9 +424,24 @@ def _roll_up(root):
       low[parent] = min(low[parent], low[node])
 
 
+def _takes_dictionaries(signature):
+  # Only a leading (() -> _Dict#C ...) parameter counts. An instance
+  # without a context returns a dictionary but does not take one.
+  if isinstance(signature, fc.ForallType):
+    signature = signature.typeexpr
+  if not isinstance(signature, fc.FuncType):
+    return False
+  arg = signature.domain
+  return (isinstance(arg, fc.FuncType)
+          and isinstance(arg.domain, fc.TCons) and arg.domain.name == fc.prelude('()')
+          and isinstance(arg.range, fc.TCons) and arg.range.name[1].startswith('_Dict#'))
+
+
 def metadata(module, item, field, datatype):
   with _lock:
     index = _index(module)
+    if field == 'takes_dictionaries':
+      return _takes_dictionaries(index.signatures.get(item.fullname))
     node = index.datatype(item.fullname) if datatype else index.symbol(item.fullname)
     if field == 'closure_digest' and node.closure_digest is None:
       _roll_up(node)

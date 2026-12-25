@@ -152,6 +152,11 @@ class TestSurface(cytest.TestCase):
     self.assertIsInstance(info.compilation, curry.CompilationInfo)
     self.assertEqual(tuple(annotations('CompilationInfo')), curry.CompilationInfo._fields)
     self.assertIn('DefinitionUnavailableError', self.names)
+    identity = info.definitions['Prelude.id']
+    self.assertEqual(annotations('Symbol')['takes_dictionaries'], 'bool')
+    self.assertIs(identity.takes_dictionaries, False)
+    with self.assertRaises(AttributeError):
+      identity.takes_dictionaries = True
     for item in (info.definitions['Prelude.id'], info.types['Bool']):
       fields = annotations(type(item).__name__)
       for name in ('closure_digest', 'definition_digest', 'references'):
