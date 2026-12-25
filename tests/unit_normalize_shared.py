@@ -1,10 +1,15 @@
 '''Clean acyclic sharing is normalized once per invocation.'''
 import cytest
 import curry
+import os
+import subprocess
+import sys
 import time
 import unittest
+from curry.backends.cxx import curryrtbindings as rt
 
 SOURCE = '''
+import System.IO.Unsafe (isGround)
 data T = L | L2 | B T T | U T
 tree :: Int -> T
 tree n = if n == 0 then L else let t = tree (n-1) in B t t
@@ -26,6 +31,28 @@ cycleFail :: Int
 cycleFail = let t = B failed t in const 1 $!! t
 cycleChoice :: Int
 cycleChoice = let t = B (failed ? failed) t in const 1 $!! t
+k :: Int -> (Int,Int)
+k n = (0 ? 1, const 1 $!! [1..n])
+pick :: Int -> Int
+pick i = if i == 0 then 0 else i ? pick (i-1)
+siblings :: Int -> Int -> (Int,Int)
+siblings i n = (pick i, const 1 $!! [1..n])
+observe :: Int -> (Int,Bool)
+observe n = (0 ? 1, isGround (replicate n True))
+blocked :: Int -> Bool -> [Bool]
+blocked n x = replicate n True ++ (ensureNotFree x : replicate n True)
+delayWait :: Int -> Bool -> Bool
+delayWait n x = if n == 0 then ensureNotFree x else delayWait (n-1) x
+waitNF :: Int -> Bool -> Bool
+waitNF n x = (const True $!! blocked n x) & delayWait 3 x
+waitInspect :: Int -> Bool -> Bool
+waitInspect n x = isGround (blocked n x) & delayWait 3 x
+loop :: T
+loop = loop
+prefix :: Int -> T
+prefix n = if n == 0 then loop else U (prefix (n-1))
+lateFailure :: Int -> Int
+lateFailure n = let b = failed in (const 1 $!! B (prefix n) b) ? (const 2 $!! B L b)
 '''
 
 class TestNormalizeShared(cytest.TestCase):
@@ -54,11 +81,111 @@ class TestNormalizeShared(cytest.TestCase):
       with self.subTest(operation=name, depth=depth):
         self.assertLessEqual(count, 2 * depth + 4)
 
-  if cytest.GC_STRESS:
-    # Issue #525: an interrupted applynormal_step drops its scan and starts
-    # again from the argument root, so under collector stress the visits
-    # grow with the square of the depth. The linear bound stays the claim.
-    test_linear_visits = unittest.expectedFailure(test_linear_visits)
+  def test_rotation(self):
+    # In stress mode every rewrite already interrupts. Use a shorter turn
+    # there to keep the cost of the collector's own marking bounded.
+    sizes = (64, 128) if cytest.GC_STRESS else (100000, 200000)
+    period = 16 if cytest.GC_STRESS else 65536
+    curry.reset(interpret='all', jit='off', rotation='steps:%d' % period)
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    state = cytest.raw.interp()._its
+    for siblings in (1, 2, 8):
+      for n in sizes:
+        goal = m.k(n) if siblings == 1 else m.siblings(siblings, n)
+        before = state.normalization_visits
+        steps = curry.stats()['steps']
+        self.assertEqual(sorted(curry.eval(goal)), [(i, 1) for i in range(siblings + 1)])
+        visits = state.normalization_visits - before
+        turns = (curry.stats()['steps'] - steps) // period
+        print('ROTATE', siblings, n, visits, turns, flush=True)
+        # At most one pass per reader, plus a pending-field probe in
+        # the enclosing pair and in the strict argument per rotation.
+        self.assertLessEqual(visits, (siblings + 1) * (2 * n + 6) + 2 * turns)
+    for n in sizes:
+      rt._curryrtbindings._inspect_work(True)
+      try:
+        self.assertEqual(sorted(curry.eval(m.observe(n))), [(0, True), (1, True)])
+      finally:
+        work = rt._curryrtbindings._inspect_work(False)
+      print('OBSERVE', n, work, flush=True)
+      self.assertLessEqual(work['nodes'], 10 * n + 16)
+      self.assertLessEqual(work['scan_steps'], 32 * n + 32)
+
+  def test_sibling_fails_pending_field(self):
+    # The first arm enters the left field before the second fails the
+    # right one. Even a growing or looping descent must see that failure.
+    curry.reset(interpret='all', jit='off', rotation='steps:16')
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    for n in (16, 32):
+      rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(m.lateFailure, n))
+      try:
+        rts.step_limit = 32 * (n + 2)
+        self.assertEqual(list(rts.generate_values()), [])
+        print('PENDING FAILURE', n, rts.steps_total, flush=True)
+      finally:
+        rts.close()
+
+  def test_suspended_prefix(self):
+    # (&) tries the left demand again after the right makes progress.
+    # Count the prefix before waking the suspension with a private binding.
+    from curry import inspect
+    curry.reset(interpret='all', jit='off', rotation='steps:65536', checker=True)
+    m = curry.compile(SOURCE, name='NormalizeShared')
+    for name in ('waitNF', 'waitInspect'):
+      for n in (32, 64):
+        x = curry.term(curry.free('x', type='Bool'))._node
+        list(cytest.raw.values(x))
+        x = inspect.fwd_chain_target(x)
+        rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(getattr(m, name), n, x))
+        state = cytest.raw.interp()._its
+        before = state.normalization_visits
+        rt._curryrtbindings._inspect_work(True)
+        try:
+          with self.assertRaises(curry.SuspensionError):
+            next(rts.generate_values())
+          work = rt._curryrtbindings._inspect_work(False)
+          visits = state.normalization_visits - before
+          count = visits if name == 'waitNF' else work['edges']
+          print('SUSPEND', name, n, count, flush=True)
+          self.assertGreaterEqual(count, 2 * n)
+          self.assertLessEqual(count, 2 * n + 4)
+          rt.gc_collect()
+          vid = x.successors[0]
+          rt.checker_debug_bind(rts, vid, cytest.raw.expr(True))
+          rt.checker_debug_update_binding(rts, vid)
+          self.assertEqual([str(v) for v in rts.generate_values()], ['True'])
+        finally:
+          rt._curryrtbindings._inspect_work(False)
+          rts.close()
+
+  def test_collection(self):
+    code = '''
+from unit_normalize_shared import cytest, curry, rt, SOURCE
+curry.reset(interpret="all", jit="off", rotation="steps:65536")
+m = curry.compile(SOURCE, name="NormalizeShared")
+state = cytest.raw.interp()._its
+for n in (32, 64):
+    goal = m.k(n)
+    before = rt.gc_collections()
+    start = state.normalization_visits
+    assert sorted(curry.eval(goal)) == [(0, 1), (1, 1)]
+    visits = state.normalization_visits - start
+    collections = rt.gc_collections() - before
+    print("COLLECT", n, visits, collections)
+    assert collections >= n and 2*n <= visits <= 2*n + 12
+    before = rt.gc_collections()
+    rt._curryrtbindings._inspect_work(True)
+    assert sorted(curry.eval(m.observe(n))) == [(0, True), (1, True)]
+    work = rt._curryrtbindings._inspect_work(False)
+    print("COLLECT OBSERVE", n, work)
+    assert rt.gc_collections() - before >= n
+    assert work["edges"] == 4*n and work["nodes"] <= 12*n + 16
+'''
+    result = subprocess.run([sys.executable, '-c', code], capture_output=True,
+                            text=True, timeout=120,
+                            env=dict(os.environ, SPRITE_GC_STRESS='1'))
+    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    print(result.stdout, end='')
 
   def test_result_and_repeat(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')

@@ -180,8 +180,8 @@ namespace
     return finish(C, action.successor_node(0), false);
   }
 
-  tag_type inspect_term(RuntimeState *, Configuration *, Variable, bool,
-      bool &, std::unordered_set<Node *> &);
+  tag_type inspect_term(RuntimeState *, Configuration *, index_type, bool,
+      bool &, index_type count = 1);
 
   tag_type spawn_constraint(RuntimeState * rts, Configuration * C)
   {
@@ -205,12 +205,11 @@ namespace
         return tag;
       }
       bool ground = true;
-      std::unordered_set<Node *> seen;
       // Inspecting a free value removes its residual from the active set.
       // Keep the constraint's demands until both sides have suspended.
       Residuals constraint_residuals;
       C->residuals.swap(constraint_residuals);
-      tag = inspect_term(rts, C, C->cursor()[1], true, ground, seen);
+      tag = inspect_term(rts, C, 1, true, ground);
       C->residuals.merge(constraint_residuals);
       if(tag != E_RESIDUAL && tag < T_CTOR)
       {
@@ -302,12 +301,7 @@ namespace
     var.target = child.target;
   }
 
-  // Normalize with the configuration's guides, retaining free variables.
-  // The non-evaluating variant only resolves bindings in an expression.
-  // One mutable path serves the whole DFS. Frames retain lengths, not
-  // copies of the path from the redex. The caller's seen set memoizes nodes.
-  tag_type inspect_term(RuntimeState * rts, Configuration * C, Variable var,
-      bool evaluate, bool & ground, std::unordered_set<Node *> & seen)
+  struct Inspection : ScanProgress
   {
     struct Frame
     {
@@ -317,6 +311,45 @@ namespace
     };
     std::vector<Frame> stack;
     InspectionGuards guards;
+    Variable var;
+    std::unordered_set<Node *> seen;
+    index_type offset = 0;
+
+    // Guards between a frame and the next target are not themselves in
+    // seen. Pin just the newly crossed suffix for the moving collector.
+    void pin_guards(Cursor slot, size_t from)
+    {
+      #ifdef SPRITE_GC_MPS
+      for(size_t i = from; i < var.realpath.size(); ++i)
+      {
+        pin(slot);
+        slot = slot->successor(var.realpath[i]);
+      }
+      #endif
+    }
+
+    void start(Node * owner, index_type i)
+    {
+      var = Variable(owner, i);
+      pin_guards(owner->successor(i), 1);
+    }
+  };
+
+  // One mutable path serves the DFS. The scan mirrors only the prefix
+  // already demanded by hnf. A sibling discards the divergent suffix.
+  // For readsAnyTerm, keep the first argument's facts across interruptions
+  // in the second argument as well.
+  tag_type inspect_term(RuntimeState * rts, Configuration * C, index_type first,
+      bool evaluate, bool & ground, index_type count)
+  {
+    Node * owner = C->cursor();
+    auto walk = C->resume<Inspection>(owner, owner);
+    auto & var = walk->var;
+    auto & stack = walk->stack;
+    auto & guards = walk->guards;
+    auto & seen = walk->seen;
+    if(!walk->operation) walk->start(owner, first);
+    Scan::Scope scope(C->scan, walk->path, &var);
     while(true)
     {
       if(count_inspection)
@@ -327,13 +360,21 @@ namespace
         if(evaluate || tag == T_FREE)
         {
           size_t before = var.guards.size();
+          Cursor slot = var.target;
+          size_t from = var.realpath.size();
           tag = rts->hnf_or_free(C, &var, &free_in_configuration);
-          if(tag != T_FREE && tag < T_CTOR) return tag;
+          if(tag != T_FWD) walk->pin_guards(slot, from);
           guards.suffix(var, before);
+          if(tag != T_FREE && tag < T_CTOR)
+          {
+            if(tag == E_GC || tag == E_ROTATE || tag == E_RESIDUAL || tag == E_UNWIND)
+              C->pause(owner, owner, walk);
+            return tag;
+          }
         }
         if(tag == T_FREE)
         {
-          ground = false;
+          walk->read_free = true;
           auto vid = obj_id(var.target);
           auto gid = C->grp_id(vid);
           if(vid != gid)
@@ -347,12 +388,16 @@ namespace
         else
         {
           Node * node = var.target;
-          if(seen.insert(node).second && !is_bigint(node))
+          if(seen.insert(node).second)
           {
-            if(count_inspection)
-              inspection_work.frame_items += 1 +
-                  (stack.size() == stack.capacity() ? stack.size() : 0);
-            stack.push_back({node, 0, var.realpath.size(), guards.undo.size()});
+            walk->interior(node);
+            if(!is_bigint(node))
+            {
+              if(count_inspection)
+                inspection_work.frame_items += 1 +
+                    (stack.size() == stack.capacity() ? stack.size() : 0);
+              stack.push_back({node, 0, var.realpath.size(), guards.undo.size()});
+            }
           }
         }
       }
@@ -367,8 +412,19 @@ namespace
       // Resume the next pointer successor in the same left-to-right order.
       while(true)
       {
-        if(stack.empty()) return T_CTOR;
-        Frame & frame = stack.back();
+        if(stack.empty())
+        {
+          if(++walk->offset == count)
+          {
+            ground = !walk->read_free;
+            return T_CTOR;
+          }
+          walk->start(owner, first + walk->offset);
+          guards.undo.clear();
+          walk->path.truncate(0);
+          break;
+        }
+        auto & frame = stack.back();
         if(frame.next >= frame.node->info->arity)
         {
           stack.pop_back();
@@ -378,7 +434,9 @@ namespace
         if(count_inspection) ++inspection_work.edges;
         if(frame.node->info->format[i] != 'p') continue;
 
+        walk->path.truncate(frame.path_size);
         inspect_child(var, frame.node, i, frame.path_size, guards, frame.guard_mark);
+        walk->pin_guards(frame.node->successor(i), frame.path_size + 1);
         break;
       }
     }
@@ -414,10 +472,9 @@ namespace
     GcClamp clamp;
     std::string operation = C->cursor()->info->name;
     bool ground = true;
-    std::unordered_set<Node *> seen;
     index_type offset = operation == "isGround" ? 1 : 0;
-    auto tag = inspect_term(rts, C, C->cursor()[offset],
-        operation != "showAnyExpression", ground, seen);
+    auto tag = inspect_term(rts, C, offset,
+        operation != "showAnyExpression", ground);
     if(tag < T_CTOR) return tag;
     if(operation == "prim_isGround" || operation == "isGround")
       return observed(C, ground ? True : False);
@@ -944,12 +1001,8 @@ namespace
   {
     GcClamp clamp;
     bool ground = true;
-    std::unordered_set<Node *> seen;
-    for(index_type i=0; i<2; ++i)
-    {
-      auto tag = inspect_term(rts, C, C->cursor()[i], true, ground, seen);
-      if(tag < T_CTOR) return tag;
-    }
+    auto tag = inspect_term(rts, C, 0, true, ground, 2);
+    if(tag < T_CTOR) return tag;
     if(!ground) throw InstantiationError("term reader needs ground strings");
     TermReader reader{rts, {}, extract_string(C->cursor()[1].target)};
     Node * prefixes = C->cursor()[0].target;
@@ -1039,6 +1092,8 @@ namespace curryrt
   InspectWork inspect_work(bool enable)
   {
     auto result = inspection_work;
+    result.scan_steps = Scan::path_steps;
+    Scan::path_steps = 0;
     inspection_work = {};
     count_inspection = enable;
     return result;

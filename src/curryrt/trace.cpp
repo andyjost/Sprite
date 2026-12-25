@@ -129,9 +129,10 @@ namespace curryrt
   PositionKey Trace::enter_position(Queue const * Q, Scan const & scan)
   {
     assert(Q);
-    auto n = scan.size();
+    auto const & frames = scan.frames();
+    auto n = frames.size();
     assert(n>=2);
-    auto && frame = scan.frames()[n-2];
+    auto && frame = frames[n-2];
     PositionKey key(frame.cur.fwd_chain_target().id(), frame.index);
     if(this->prevpaths[Q->serial] != key)
     {

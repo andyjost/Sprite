@@ -941,6 +941,7 @@ namespace curryrt { namespace python
         result["nodes"] = work.nodes;
         result["edges"] = work.edges;
         result["path_items"] = work.path_items;
+        result["scan_steps"] = work.scan_steps;
         result["guard_items"] = work.guard_items;
         result["frame_items"] = work.frame_items;
         result["class_items"] = work.class_items;

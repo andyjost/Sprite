@@ -27,18 +27,69 @@ namespace curryrt
     }
   }
 
+  size_t Scan::path_steps = 0;
+
+  void Scan::enter(Path & path)
+  {
+    Cursor anchor = cursor();
+    if(path.levels.empty()) path.levels.push_back(Level(anchor));
+    else path.levels[0].cur = anchor;
+    callstack.push_back(0);
+    std::swap(search, path.levels);
+    path.parent = outer;
+    outer = &path;
+  }
+
+  void Scan::leave()
+  {
+    std::swap(search, outer->levels);
+    outer = outer->parent;
+    callstack.pop_back();
+  }
+
+  // Only whole-position observers (guards, checker, trace) need a flat
+  // view. The scheduler and ordinary reductions use only the active suffix.
+  Scan::Levels const & Scan::frames() const
+  {
+    if(!outer) return search;
+    auto & result = outer->joined;
+    size_t n = search.size();
+    for(auto p = outer; p; p = p->parent) n += p->levels.size() - 1;
+    result.resize(n);
+    n -= search.size();
+    std::copy(search.begin(), search.end(), result.begin() + n);
+    for(auto p = outer; p; p = p->parent)
+    {
+      n -= p->levels.size() - 1;
+      std::copy(p->levels.begin(), p->levels.end() - 1, result.begin() + n);
+    }
+    return result;
+  }
+
   void Scan::push(Variable const * inductive)
   {
     size_t ret = this->search.size();
-    for(auto pos: inductive->realpath)
+    size_t first = 0;
+    if(prepared && prepared->variable == inductive)
     {
+      enter(*prepared);
+      prepared = nullptr;
+      first = search.size() - 1;
+    }
+    else
+      this->callstack.push_back(ret);
+    auto const & path = inductive->realpath;
+    assert(first <= path.size());
+    path_steps += path.size() - first;
+    for(size_t i = first; i < path.size(); ++i)
+    {
+      auto pos = path[i];
       Level & parent = this->search.back();
       parent.index = pos;
       parent.end = pos + 1;
       Cursor succ = parent.cur->successor(pos);
       this->search.push_back(Level(succ));
     }
-    this->callstack.push_back(ret);
   }
 
   Node * Scan::copy_spine(
@@ -46,11 +97,21 @@ namespace curryrt
     )
   {
     // From the level ``start`` below the deepest one up to the root.
-    size_t const n = this->search.size();
-    assert(start <= n);
-    for(size_t i = n - start; i-- > 0;)
+    auto * levels = &search;
+    auto * prefix = outer;
+    size_t i = levels->size();
+    while(true)
     {
-      Level & level = this->search[i];
+      if(!i)
+      {
+        if(!prefix) break;
+        levels = &prefix->levels;
+        i = levels->size() - 1;
+        prefix = prefix->parent;
+        continue;
+      }
+      Level & level = (*levels)[--i];
+      if(start) { --start; continue; }
       if(cid != NOXID && level.cur.kind == 'p' && level.cur->info->tag == T_SETGRD)
         if(Set * set = NodeU{level.cur}.setgrd->set)
           set->escape_set.insert(cid);

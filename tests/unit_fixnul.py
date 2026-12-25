@@ -386,18 +386,23 @@ class TestInspection(cytest.TestCase):
     self.assertEqual(calls, [1])
 
   def test_lazy_normalization_probe(self):
-    # Report the unchanged Scan::push path cost separately. Timing is only
-    # diagnostic: the assertions concern values, never elapsed time.
+    # Include the actual Scan::push path steps, not just DFS edge counts.
     import time
+    counts = []
     for n in (8192, 16384):
       goal = self.module.lazy(n)
       before = curry.stats()['steps']
       start = time.perf_counter()
-      value = curry.eval(goal).one()
+      value, work = self.measure_goal(goal)
       elapsed = time.perf_counter() - start
       self.assertIs(value, True)
+      self.assertEqual(work['edges'], 2 * n)
+      self.assertGreaterEqual(work['scan_steps'], n)
+      self.assertLessEqual(work['scan_steps'], 16 * n + 16)
+      counts.append(work['scan_steps'])
       print('lazy normalization', n, value, 'steps', curry.stats()['steps'] - before,
-            'seconds', round(elapsed, 6), flush=True)
+            'scan steps', work['scan_steps'], 'seconds', round(elapsed, 6), flush=True)
+    self.assertLessEqual(counts[1], 2 * counts[0] + 16)
 
   def test_guard_prefix_and_normalization_suffix(self):
     # Indexing prepends a guard and hnf may append another. Both must be
