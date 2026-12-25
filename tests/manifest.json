@@ -290,6 +290,14 @@
         "tests": 16
       }
     },
+    "unit_api_sweep.py": {
+      "cxx": {
+        "duration_s": 1.0,
+        "failures": 0,
+        "peak_rss_mb": 128,
+        "tests": 18
+      }
+    },
     "unit_benchmarks.py": {
       "cxx": {
         "duration_s": 8.5,
@@ -992,6 +1000,12 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 339,
         "tests": 33
+      }
+    },
+    "unit_fixbound.py": {
+      "cxx": {
+        "duration_s": null,
+        "peak_rss_mb": null
       }
     },
     "unit_fixconv.py": {

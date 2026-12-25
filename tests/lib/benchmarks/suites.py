@@ -103,7 +103,7 @@ DEPENDENCY_CASES = ('solvable', 'unsolvable')
 OVERLOAD_CALLS = 1000
 DEFAULT_REPEAT = {
     'throughput': 5, 'compile': 3, 'import': 5, 'memory': 1, 'split': 3
-  , 'applications': 3, 'community': 5
+  , 'applications': 3, 'community': 5, 'api': 5
   }
 # The backends of a run without -b: the C++ backend, and in the
 # applications suite Sprite with the opponents that need no
@@ -196,6 +196,9 @@ def candidates(suite):
   The names a PROGRAM argument can select in ``suite``, and the names run
   without an argument.
   '''
+  if suite == 'api':
+    from .api_probe import BY_NAME
+    return list(BY_NAME), list(BY_NAME)
   if suite == 'community':
     return list(community_programs()), list(community_programs(default=True))
   if suite == 'import':
@@ -217,6 +220,8 @@ def nightly_items(suite):
   NIGHTLY programs, with the expression item in the compile suite; every
   item of the import suite; the split programs of the split suite.
   '''
+  if suite == 'api':
+    return candidates('api')[1]
   if suite == 'community':
     return [] # The performance workflow retains the dissertation baseline.
   if suite == 'import':
