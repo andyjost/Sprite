@@ -47,8 +47,14 @@ class Symbol:
 
   name = property(lambda self: self._read(lambda info: info.name))
   fullname = property(lambda self: self._read(lambda info: info.fullname))
-  module = property(lambda self: self._read(lambda info: self._module),
-      lambda self, value: setattr(self, '_module', value))
+  def _set_module(self, value):
+    previous = self._module
+    self._module = value
+    if previous is not None:
+      from . import _invalidate_module_symbols
+      _invalidate_module_symbols(previous)
+
+  module = property(lambda self: self._read(lambda info: self._module), _set_module)
   kind = property(lambda self: self._read(lambda info:
       'constructor' if info.info.tag >= T_CTOR else 'function'))
   arity = property(entry(lambda self: self._read(lambda info:

@@ -19,6 +19,14 @@ from .. import icurry
 from ..utility import locking
 import abc, os, types, weakref
 
+_constructor_meta = None
+
+
+def _set_constructor_meta(cls):
+  global _constructor_meta
+  _constructor_meta = cls
+
+
 __all__ = ['CurryModule', 'CurryPackage', 'CurryDataType', 'CurryNodeInfo']
 
 # Note: artibrary symbols imported from Curry are added to Curry modules,
@@ -44,7 +52,10 @@ class CurryModule(types.ModuleType):
   def __new__(cls, interp, imodule):
     assert not isinstance(imodule, icurry.IPackage) or cls is CurryPackage
     assert not isinstance(imodule, icurry.IModule) or cls is CurryModule
-    self = types.ModuleType.__new__(cls, imodule.name)
+    module_type = type('_CurryModule', (cls,), {
+        '__getattribute__': types.ModuleType.__getattribute__
+      })
+    self = types.ModuleType.__new__(module_type, imodule.name)
     setattr(self, '.icurry', imodule)
     setattr(self, '.symbols', {})
     # Public wrappers own their module; raw symbol metadata must stay weak.
@@ -54,6 +65,9 @@ class CurryModule(types.ModuleType):
     setattr(self, '.interp', interp)
     setattr(self, '.session', interp._session)
     setattr(self, '.version', object())
+    facades = getattr(interp, '_module_facades', None)
+    if facades is not None:
+      facades.add(self)
     from .terms import ModuleInfo
     setattr(self, '.info', ModuleInfo(self))
     return self
@@ -71,27 +85,21 @@ class CurryModule(types.ModuleType):
 
   __str__ = __repr__
 
+  def __setattr__(self, name, value):
+    object.__setattr__(self, name, value)
+    if name in ('.interp', '.session', '.retired'):
+      _invalidate_module_symbols(self)
+
+  def __delattr__(self, name):
+    object.__delattr__(self, name)
+    if name in ('.interp', '.session', '.retired'):
+      _invalidate_module_symbols(self)
+
   def __getattribute__(self, name):
     value = types.ModuleType.__getattribute__(self, name)
     if isinstance(value, CurryNodeInfo):
-      state = types.ModuleType.__getattribute__(self, '__dict__')
-      cached = state['.public_symbols'].get(value)
-      if cached is not None:
-        public, symbol, cls = cached
-        if symbol._module is self and (cls is None or cls.symbol is symbol):
-          # A reset also invalidates modules removed from the registry.
-          # Missing private state must use check_module's AttributeError,
-          # not the dictionary's KeyError. Keep stale before reentrancy.
-          try:
-            live = state['.session'] is state['.interp']._session
-          except KeyError:
-            live = False
-          if not live or state.get('.retired', False):
-            from .terms import check_module
-            check_module(self)
-          locking.check_entry()
-          return public if public is cls else _copy_module_value(public)
-      return _read_module_symbol(self, value)
+      public = _read_cached_module_symbol(self, value)
+      return _read_module_symbol(self, value) if public is _cache_miss else public
     return value
 
   def __getattr__(self, name):
@@ -104,7 +112,12 @@ class CurryModule(types.ModuleType):
       if not getattr(info.icurry, 'is_private', False):
         # Apostrophized names can use the ordinary attribute path too.
         # Store metadata so later reads still pass through the lifetime guard.
-        types.ModuleType.__getattribute__(self, '__dict__').setdefault(name, info)
+        state = types.ModuleType.__getattribute__(self, '__dict__')
+        state.setdefault(name, info)
+        fast_type = (vars(type(self)).get('__getattribute__')
+            is types.ModuleType.__getattribute__)
+        if fast_type and vars(type(self)).get(name) is None:
+          setattr(type(self), name, _make_symbol_descriptor(name, info))
       return public
     from ..exceptions import SymbolLookupError
     if name in getattr(self, '.types'):
@@ -255,6 +268,84 @@ class CurryNodeInfo(object):
     return '<invalid curry node>'
 
 
+_symbol_descriptor_class = None
+
+
+def _make_symbol_descriptor(name, info, public=None, module=None):
+  global _symbol_descriptor_class
+  if _symbol_descriptor_class is None:
+    from ..backends.cxx import curryrtbindings
+    _symbol_descriptor_class = curryrtbindings._curryrtbindings._SymbolDescriptor
+  if public is None:
+    return _symbol_descriptor_class(name, info, _read_symbol_descriptor)
+  return _symbol_descriptor_class(
+      name, info, _read_symbol_descriptor, weakref.ref(public),
+      getattr(module, '.session'))
+
+
+def _install_symbol_descriptors(module):
+  state = types.ModuleType.__getattribute__(module, '__dict__')
+  module_type = type(module)
+  symbols = [(name, info) for name, info in state.items()
+      if isinstance(info, CurryNodeInfo)]
+  if any(hasattr(module_type, name) for name, _ in symbols):
+    setattr(module_type, '__getattribute__', CurryModule.__getattribute__)
+    return
+  for name, info in symbols:
+    setattr(module_type, name, _make_symbol_descriptor(name, info))
+
+
+_cache_miss = object()
+
+
+def _read_cached_module_symbol(module, info):
+  state = types.ModuleType.__getattribute__(module, '__dict__')
+  cached = state['.public_symbols'].get(info)
+  if cached is not None:
+    public, symbol, cls = cached
+    if symbol._module is module and (cls is None or cls.symbol is symbol):
+      # A reset also invalidates modules removed from the registry.
+      # Missing private state must use check_module's AttributeError,
+      # not the dictionary's KeyError. Keep stale before reentrancy.
+      try:
+        live = state['.session'] is state['.interp']._session
+      except KeyError:
+        live = False
+      if not live or state.get('.retired', False):
+        from .terms import check_module
+        check_module(module)
+      locking.check_entry()
+      return public if public is cls else _copy_module_value(public)
+  return _cache_miss
+
+
+def _read_symbol_descriptor(module, info, descriptor):
+  public = _read_cached_module_symbol(module, info)
+  if public is _cache_miss:
+    public = _read_module_symbol(module, info)
+  if type(public) is _constructor_meta:
+    module_type = type(module)
+    name = descriptor.name
+    if vars(module_type).get(name) is descriptor:
+      replacement = _make_symbol_descriptor(name, info, public, module)
+      setattr(module_type, name, replacement)
+  return public
+
+
+def _invalidate_module_symbols(module):
+  state = types.ModuleType.__getattribute__(module, '__dict__')
+  descriptor_type = _symbol_descriptor_class
+  if descriptor_type is not None:
+    module_type = type(module)
+    for name, descriptor in tuple(vars(module_type).items()):
+      if type(descriptor) is descriptor_type and descriptor.warm:
+        if vars(module_type).get(name) is descriptor:
+          setattr(module_type, name, _make_symbol_descriptor(name, descriptor.info))
+  public = state.get('.public_symbols')
+  if public is not None:
+    public.clear()
+
+
 def _read_module_symbol(module, info):
   from .terms import check_module
   check_module(module)
@@ -284,8 +375,8 @@ def _copy_module_value(value):
 def _raw_symbol(module, name):
   '''Read internal symbol metadata explicitly, without public materialization.'''
   try:
-    return types.ModuleType.__getattribute__(module, name)
-  except AttributeError:
+    return types.ModuleType.__getattribute__(module, '__dict__')[name]
+  except KeyError:
     return getattr(module, '.symbols')[name]
 
 
