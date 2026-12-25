@@ -165,11 +165,14 @@ class TestInspection(cytest.TestCase):
       for _ in range(depth):
         a = prelude['(,)'](a, a)
         b = prelude['(,)'](b, b)
-      value, work = self.measure_goal(unsafe.compareAnyTerm(a, b))
+      goal = unsafe.compareAnyTerm(a, b)
+      before = rt.gc_collections()
+      value, work = self.measure_goal(goal)
+      collected = rt.gc_collections() > before
       print('free dag', depth, curry.show(value), work, flush=True)
       self.assertEqual(curry.show(value), 'EQ')
-      counts.append((depth, work))
-    for depth, work in counts:
+      counts.append((depth, work, collected))
+    for depth, work, collected in counts:
       with self.subTest(depth=depth):
         # The public free marker has one lazy allocator. Its first demand
         # invalidates an epoch, so allow two linear traversals of the DAG.
@@ -177,7 +180,21 @@ class TestInspection(cytest.TestCase):
         self.assertLessEqual(work['class_items'], 16 * depth)
         self.assertLessEqual(work['seen_peak'], 2 * depth + 1)
         self.assertLessEqual(work['path_items'], 16 * depth)
-        self.assertLessEqual(work['frame_items'], 4 * depth)
+        # Each comparison enters one root without following an edge.
+        # Stress always interrupts at the allocator; an ordinary threshold
+        # collection can do the same. Only a retry grows a second stack.
+        attempts = work['nodes'] - work['edges']
+        self.assertIn(attempts, (1, 2))
+        if cytest.GC_STRESS:
+          self.assertEqual(attempts, 2)
+        if attempts == 2:
+          self.assertTrue(collected)
+          # Each stack pushes depth frames and relocates at most 2*depth
+          # + 1 at these sizes with either 1.5x or 2x vector growth.
+          self.assertLessEqual(work['frame_items'], 6 * depth + 2)
+        else:
+          # Two descents share the same stack capacity.
+          self.assertLessEqual(work['frame_items'], 4 * depth)
     self.assert_linear(counts[0][1], counts[1][1])
 
   def test_differently_shared_free_dags(self):
