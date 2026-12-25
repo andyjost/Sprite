@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import patch
 import curry
 from curry import inspect
-from curry.objects import terms
+from curry.objects import terms, termshow
+from curry.typecheck.builder import TypedBuilder
 
 
 SOURCE = '''
@@ -67,6 +68,59 @@ class TestFixBound(cytest.TestCase):
     self.assertEqual(counts[0], counts[1])
     print('held snapshot identities', counts)
 
+  def test_typed_wrapper_frontier(self):
+    builds, prepares = [], []
+    for depth in (8, 16):
+      value = curry.term(1)
+      with patch.object(terms, 'check_term', wraps=terms.check_term) as checks:
+        for _ in range(depth):
+          value = curry.term(value, type='Int')
+        builds.append(checks.call_count)
+        checks.reset_mock()
+        answer = curry.eval(value)
+        prepares.append(checks.call_count)
+      self.assertEqual(answer.one(), 1)
+    print('ascription checks', builds, prepares)
+    self.assertGreater(builds[0], 0)
+    self.assertLessEqual(builds[1], 2 * builds[0] + 2)
+    self.assertGreater(prepares[0], 0)
+    self.assertEqual(prepares[0], prepares[1])
+    form = [1]
+    wrapped = curry.term(curry.Term(curry._interpreter_, form), type='[Int]')
+    form.append(self.m.T)
+    setattr(self.m, '.retired', True)
+    with self.assertRaises(curry.StaleError):
+      curry.eval(wrapped)
+
+  def test_let_container_sharing(self):
+    counts = []
+    for depth in (6, 10):
+      value = True
+      for _ in range(depth):
+        value = (value, value)
+      with patch.object(TypedBuilder, 'spec_of', autospec=True,
+                        side_effect=TypedBuilder.spec_of) as calls:
+        goal = curry.let(curry.ref('x'), x=value)
+      counts.append(calls.call_count)
+      result = curry.eval(goal).one()
+      for _ in range(depth):
+        self.assertIs(result[0], result[1])
+        result = result[0]
+      self.assertIs(result, True)
+    print('let spec calls', counts)
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+    shared = (curry.ref('x'), True)
+    pair = (shared, shared)
+    a, b = (curry.let(pair, x=n) for n in (1, 2))
+    self.assertEqual(curry.eval((a, b)).one(),
+                     (((1, True), (1, True)), ((2, True), (2, True))))
+    xs = [1, 2]
+    a, b, c = curry.eval(curry.let((curry.ref('x'), xs, curry.ref('y')),
+                                   x=xs, y=xs)).one()
+    self.assertIs(a, b)
+    self.assertIs(b, c)
+
   def test_nested_let_preparation(self):
     counts = []
     for depth in (8, 16):
@@ -98,7 +152,9 @@ class TestFixBound(cytest.TestCase):
           answer = curry.eval(goal)
         counts.append(visits.call_count)
         self.assertEqual(expanded.call_count, 0)
-      self.assertEqual(answer.one(), [xs] * size)
+      result = answer.one()
+      self.assertEqual(result, [xs] * size)
+      self.assertIs(result[0], result[-1])
       result = curry.eval(value).one()
       self.assertIs(result[0], result[-1])
     self.assertGreater(counts[0], 0)
@@ -214,21 +270,7 @@ class TestFixBound(cytest.TestCase):
     self.assertEqual(pair, separate)
     self.assertEqual(hash(pair), hash(separate))
     self.assertNotEqual(pair, ring((curry.ref('b'), curry.ref('a'))))
-    counts = []
-    class Word(list):
-      def __getitem__(self, index):
-        reads.append(1)
-        return super().__getitem__(index)
-    for size in (32, 64):
-      reads = []
-      self.assertEqual(terms._cycle_order(Word([1] * (size-1) + [0])), (size-1, size))
-      self.assertEqual(terms._cycle_order(Word([1, 0] * size)), (1, 2))
-      counts.append(len(reads))
-    self.assertGreater(counts[0], 0)
-    self.assertLessEqual(counts[1], 2 * counts[0] + 4)
-    print('cycle rotation reads', counts)
 
-  @unittest.expectedFailure
   def test_overlapping_cycle_entry_offsets(self):
     # The base unfolds constructors up to an ancestor on the current path.
     # From b, a's two successors refer to different ancestors, unlike from a.
@@ -237,8 +279,66 @@ class TestFixBound(cytest.TestCase):
                        b=self.m.Not(curry.ref('a')))
     shared = graph((curry.ref('a'), curry.ref('b')))
     separate = curry.term((graph(curry.ref('a')), graph(curry.ref('b'))))
-    self.assertEqual(shared, separate)
-    self.assertEqual(hash(shared), hash(separate))
+    with self.subTest('equality'):
+      self.assertEqual(shared, separate)
+    with self.subTest('hash'):
+      self.assertEqual(hash(shared), hash(separate))
+
+  def test_cycles_with_different_targets(self):
+    p, r, cons = self.p, curry.ref, self.p[':']
+    def graph(z):
+      return curry.let(((r('a'), r('c')), r(z)),
+          a=cons(1, p.id(r('b'))), b=cons(2, r('a')),
+          c=cons(3, p.id(r('d'))), d=cons(2, r('c')))
+    x, y = graph('b'), graph('d')
+    self.assertEqual([curry.eval(p.take(3, p.snd(v))).one() for v in (x, y)],
+                     [[2, 1, 2], [2, 3, 2]])
+    with self.subTest('equality'):
+      self.assertNotEqual(x, y)
+      self.assertEqual(len({x, y}), 2)
+    with self.subTest('hash'):
+      self.assertNotEqual(hash(x), hash(y))
+
+  def test_application_cycle_reentry(self):
+    r, cons = curry.ref, self.p[':']
+    for prefix in (0, 2):
+      def pair(second):
+        for i in range(prefix):
+          second = cons(i, second)
+        return curry.let((r('a'), second), a=cons(1, self.p.id(r('b'))),
+                         b=cons(2, r('a')))
+      x, y = pair(r('b')), pair(cons(2, r('a')))
+      with self.subTest(prefix=prefix, check='equality'):
+        self.assertEqual(x, y)
+      with self.subTest(prefix=prefix, check='hash'):
+        self.assertEqual(hash(x), hash(y))
+
+  def test_reference_number_across_key_paths(self):
+    # On the base, the second Not gets number 2 after the first Not
+    # leaves. That is also the number of the shared id computation.
+    m = self.m
+    value = self.p.id(m.T)
+    ring = curry.let(curry.ref('a'), a=m.Not(curry.ref('a')))
+    cyclic = curry.term((m.Not(value), ring))
+    acyclic = curry.term((m.Not(value), m.Not(value)))
+    with self.subTest('equality'):
+      self.assertEqual(cyclic, acyclic)
+    with self.subTest('hash'):
+      self.assertEqual(hash(cyclic), hash(acyclic))
+
+  @unittest.expectedFailure
+  def test_cyclic_graph_key_work(self):
+    # Compatibility still requires unfolding constructor paths on a cycle.
+    counts = []
+    for depth in (5, 9):
+      x = curry.let(curry.ref('a'), a=self.m.Not(curry.ref('a')))
+      for _ in range(depth):
+        x = self.m.And(x, x)
+      with patch.object(inspect, 'isa_ctor', wraps=inspect.isa_ctor) as visits:
+        hash(x)
+      counts.append(visits.call_count)
+    print('cyclic DAG visits', counts)
+    self.assertLessEqual(counts[1], 2 * counts[0])
 
   def test_values_comparisons(self):
     sf = curry.import_('Control.SetFunctions')
@@ -272,6 +372,176 @@ class TestFixBound(cytest.TestCase):
       self.assertNotEqual(values(a, a, b), values(a, b))
     nan = values(float('nan'), 1.0)
     self.assertNotEqual(nan, nan)
+
+  def test_values_shared_tuple_keys(self):
+    sf = curry.import_('Control.SetFunctions')
+    counts = []
+    for depth in (5, 9):
+      x = self.p.Just(True)
+      for _ in range(depth):
+        x = (x, x)
+      a, b = [curry.eval(sf.set0(x)).one() for _ in range(2)]
+      with patch.object(terms, '_graph_key', wraps=terms._graph_key) as keys:
+        self.assertEqual(a, b)
+      counts.append(keys.call_count)
+    print('Values tuple graph keys', counts)
+    self.assertEqual(counts, [2, 2])
+    # Equal subtrees do not have to share in both multisets.
+    leaf = self.p.Just(True)
+    a = curry.eval(sf.set0((leaf, leaf))).one()
+    b = curry.eval(sf.set0((self.p.Just(True), self.p.Just(True)))).one()
+    self.assertEqual(a, b)
+    self.assertNotEqual(a, curry.eval(sf.set0((leaf, self.p.Just(False)))).one())
+
+  def test_values_deep_tuple_work(self):
+    sf = curry.import_('Control.SetFunctions')
+    a, b = [curry.eval(sf.set0(True)).one() for _ in range(2)]
+    counts = []
+    for depth in (1024, 2048):
+      for values in (a, b):
+        item = True
+        for _ in range(depth):
+          item = (item, True)
+        object.__setattr__(values, '_items', (item,))
+      with patch.object(terms, 'id', wraps=id, create=True) as visits:
+        self.assertEqual(a, b)
+      counts.append(visits.call_count)
+    print('Values deep tuple identities', counts)
+    self.assertGreaterEqual(counts[0], 1024)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_values_shared_constructor_keys(self):
+    sf = curry.import_('Control.SetFunctions')
+    counts = []
+    for size in (8, 16):
+      x = True
+      for _ in range(size):
+        x = self.p.Just(x)
+      a = curry.eval(sf.set0(x)).one()
+      object.__setattr__(a, '_items', tuple(a) * size)
+      with patch.object(inspect, 'isa_ctor', wraps=inspect.isa_ctor) as visits:
+        self.assertEqual(a, a)
+      counts.append(visits.call_count)
+    print('Values repeated constructor visits', counts)
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_values_distinct_roots_with_shared_child(self):
+    sf = curry.import_('Control.SetFunctions')
+    counts = []
+    for size in (8, 16):
+      child = self.m.T
+      for _ in range(size):
+        child = self.m.Not(child)
+      a, b = [curry.eval(sf.set0(child)).one() for _ in range(2)]
+      for values in (a, b):
+        object.__setattr__(values, '_items', tuple(self.m.Not(child) for _ in range(size)))
+      with patch.object(inspect, 'isa_ctor', wraps=inspect.isa_ctor) as visits:
+        self.assertEqual(a, b)
+      counts.append(visits.call_count)
+    print('Values shared child visits', counts)
+    self.assertGreaterEqual(counts[0], 8)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_one_sequence_snapshot(self):
+    class Items(Sequence):
+      calls = 0
+      def __len__(self): return size
+      def __getitem__(self, index):
+        if not 0 <= index < size:
+          raise IndexError
+        self.calls += 1
+        return self.calls
+    for op in (curry.term, self.p.id, curry.typeof, curry.eval):
+      for size in (1, 8, 16):
+        items = Items()
+        result = op(items)
+        self.assertEqual(items.calls, size)
+        if op is not curry.typeof:
+          answer = result if op is curry.eval else curry.eval(result)
+          self.assertEqual(answer.one(), list(range(size, 0, -1)))
+        items = Items()
+        result = op((items, items))
+        self.assertEqual(items.calls, size)
+        if op is not curry.typeof:
+          answer = result if op is curry.eval else curry.eval(result)
+          first, second = answer.one()
+          self.assertIs(first, second)
+
+  def test_stale_before_invalid_container(self):
+    stale = self.p.id(1)
+    answer = curry.Answer(0, curry.Bindings([('x', stale)]))
+    curry.reset(interpret='all', jit='off')
+    for value in ((stale,), answer, [None, stale]):
+      for op in (curry.term, curry.typeof, curry.eval):
+        with self.assertRaises(curry.StaleError):
+          op(value)
+
+  def test_mapping_key_and_view_edges(self):
+    class Key(tuple):
+      __hash__ = object.__hash__
+    for op in (curry.term, self.p.id, curry.show, curry.typeof, curry.eval):
+      counts = []
+      for size in (8, 16):
+        values, keys, items = {}, {}, {}
+        for i in range(size):
+          for d in (values, keys, items):
+            d[i] = (i, i)
+        values['self'] = values.values()
+        keys[Key((keys,))] = 0
+        items['self'] = items.items()
+        with patch.object(terms, 'id', wraps=id, create=True) as visits:
+          for value, path in ((values, "$['self'][%d]" % size),
+                              (keys, '$.keys()[%d][0]' % size),
+                              (items, "$['self'][%d][1]" % size)):
+            with self.assertRaisesRegex(curry.CurryTypeError, 'contains itself') as caught:
+              op(value)
+            self.assertEqual(caught.exception.where, path)
+        counts.append(visits.call_count)
+      self.assertGreater(counts[0], 8)
+      self.assertLessEqual(counts[1], 2 * counts[0])
+      print('mapping edge identities', getattr(op, '__name__', 'id'), counts)
+
+  def test_chainmap_work(self):
+    class Layer(dict):
+      def __getitem__(self, key):
+        reads.append(key)
+        return super().__getitem__(key)
+      def items(self):
+        for pair in super().items():
+          reads.append(pair[0])
+          yield pair
+    counts = []
+    for size in (8, 16):
+      reads = []
+      chain = ChainMap(*(Layer({i: i}) for i in range(size)))
+      chain.maps[-1][0] = chain  # shadowed, not a cycle in the mapping
+      terms.check_live(chain)
+      counts.append(len(reads))
+    print('ChainMap layer reads', counts)
+    self.assertGreaterEqual(counts[0], 8)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+
+  def test_printer_prewalk(self):
+    original = termshow._walk
+    def counted(root):
+      for value in original(root):
+        visits.append(1)
+        yield value
+    counts = []
+    for depth in (5, 9):
+      visits = []
+      value = True
+      for _ in range(depth):
+        value = (value, value)
+      with patch.object(termshow, '_walk', counted):
+        self.assertEqual(termshow._shared_reducible(value), [])
+      counts.append(len(visits))
+    print('printer prewalk', counts)
+    self.assertGreater(counts[0], 0)
+    self.assertLessEqual(counts[1], 2 * counts[0])
+    pair = (self.p.id(1), 2)
+    self.assertEqual(curry.show((pair, pair)), 'let x1 = id 1 in ((x1,2),(x1,2))')
 
   def test_container_cycle_paths(self):
     direct = []

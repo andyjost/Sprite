@@ -30,7 +30,6 @@ def _legacy_description(value, legacy):
 
 
 def _arguments(interp, args, kwds):
-  check_live(args[0] if len(args) == 1 else args)
   if len(args) == 1:
     value = args[0]
     if isinstance(value, str) and not isinstance(value, Char):
@@ -48,7 +47,9 @@ def _arguments(interp, args, kwds):
       if isinstance(value, list) and any(isinstance(v, expressions.unboxed) for v in value):
         application = True
       if not application:
-        args = (term(interp, value),)
+        # Ordinary conversion checks the snapshot as it is built.
+        return (term(interp, value),)
+  check_live(args[0] if len(args) == 1 else args)
   return args
 
 
