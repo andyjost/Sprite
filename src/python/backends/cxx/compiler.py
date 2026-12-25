@@ -90,7 +90,8 @@ __all__ = ['compile', 'write_module', 'FORMAT_VERSION']
 # NUL-containing literals lower to ordinary character lists. Invalidate
 # generated objects and images whose packed literals would truncate them.
 # Format 37: non-finite float literals use numeric_limits in C++ expressions.
-FORMAT_VERSION = 37
+# Format 38: deep node expressions use flat temporaries, including on clang.
+FORMAT_VERSION = 38
 
 # The runtime headers every generated file includes, as vEmitHeader writes
 # them: one directive per name.  The toolchain digests the include closure
@@ -191,12 +192,24 @@ _CXX_RENDERER = _CxxSourceRenderer()
 
 class _Expression:
   '''C++ fragments whose children are joined only at the expression boundary.'''
-  __slots__ = ('parts',)
+  __slots__ = ('parts', 'depth')
 
   def __init__(self, parts):
     self.parts = parts
+    self.depth = 1 + max((p.depth for p in parts if isinstance(p, _Expression)),
+                         default=0)
 
   def __iter__(self):
+    # The root may be an argument list for rewrite/forward_to, not a node.
+    # Only its children are always primary expressions. Keep ordinary calls
+    # inline, and put each deep argument in its own expression scope.
+    if self.depth > 16:
+      for part in self.parts:
+        if isinstance(part, _Expression):
+          yield from part._flat_node()
+        else:
+          yield part
+      return
     # Visit occurrences in output order, without copying descendant text or
     # using Python recursion. Sharing still spells each occurrence in C++.
     pending = [self]
@@ -206,6 +219,33 @@ class _Expression:
         pending.extend(reversed(part.parts))
       else:
         yield part
+
+  def _flat_node(self):
+    # Postorder over call occurrences. Each frame holds only the immediate
+    # arguments (child results are temporary names). Sharing in ICurry is
+    # explicit via variables; equal call occurrences must allocate separately.
+    yield '([&]() {\n'
+    stack = [(iter(self.parts), [])]
+    index = 0
+    while stack:
+      parts, args = stack[-1]
+      for part in parts:
+        if isinstance(part, _Expression):
+          stack.append((iter(part.parts), []))
+          break
+        args.append(part)
+      else:
+        stack.pop()
+        if stack:
+          name = 'node%d' % index
+          index += 1
+          stack[-1][1].append(name)
+          yield 'Node * %s = ' % name
+        else:
+          yield 'return '
+        yield from args
+        yield ';\n'
+    yield '}())'
 
   def __str__(self):
     return ''.join(self)

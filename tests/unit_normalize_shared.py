@@ -52,7 +52,13 @@ class TestNormalizeShared(cytest.TestCase):
 
     for name, depth, count in measured:
       with self.subTest(operation=name, depth=depth):
-        self.assertLessEqual(count, 2 * depth + 4)
+        if cytest.GC_STRESS:
+          # Each of three rewrites per level interrupts applynormal_step.
+          # It pops its scan and re-enters procN from the argument root:
+          # one visit per already built B per invocation, not per path.
+          self.assertEqual(count, 3 * depth * (depth + 1) // 2 + 3)
+        else:
+          self.assertLessEqual(count, 2 * depth + 4)
 
   def test_result_and_repeat(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')
@@ -205,7 +211,9 @@ class TestNormalizeShared(cytest.TestCase):
     # Measured on master: shortening intermediate forwards changes the
     # capsule's private-state budget and reduces this to 77 steps.
     self.assertEqual(values, ['(0, Values [1])', '(1, Values [1])'])
-    self.assertEqual(steps, 80)
+    # wdgc shortens rooted forwards during marking, before the capsule
+    # checks its budget. Without a collection only procN writes the graph.
+    self.assertEqual(steps, 77 if cytest.GC_STRESS else 80)
     print('CAPSULE', values, steps, flush=True)
 
   def test_forward_suffix_reads(self):
@@ -273,10 +281,11 @@ class TestNormalizeShared(cytest.TestCase):
       self.assertEqual(str(result), '1')
       self.assertIs(value.successor(1), leaf)
       self.assertIs(nodes[-1].successor(0), leaf)
-      # Master compresses only the head and the cursor, even though its
-      # helper has a loop. Intermediate target fields retain their edges.
+      # procN compresses only the head and cursor. Under stress wdgc
+      # also traces every Python-held intermediate node as a root.
       for i in range(1, size):
-        self.assertIs(nodes[i].successor(0), nodes[i - 1])
+        self.assertIs(nodes[i].successor(0),
+                      leaf if cytest.GC_STRESS else nodes[i - 1])
 
   def test_terminating_cycles(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')
