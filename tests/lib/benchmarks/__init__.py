@@ -60,7 +60,7 @@ DEFAULT_SPRITE_HOME = os.path.join(ROOTDIR, 'install')
 
 SUITES = (
     'throughput', 'compile', 'import', 'memory', 'split', 'applications'
-  , 'community'
+  , 'community', 'api'
   )
 BACKENDS = ('cxx', 'pakcs')
 # The opponents of the applications suite, measured as backends of their
