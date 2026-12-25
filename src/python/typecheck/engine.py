@@ -968,9 +968,13 @@ class Problem:
       if not live:
         return
       naming = Naming()
-      zonk(self.root.type, naming, self.arity)
-      on_vars = [p for p in live if isinstance(whnf(p.term, self.arity), Var)]
-      others = [p for p in live if p not in on_vars]
+      on_vars, others = [], []
+      first_specs = {}
+      for pred in live:
+        var, direct = self._head_var(pred)
+        (on_vars if direct else others).append(pred)
+        if var is not None:
+          first_specs.setdefault(var, pred.spec)
       kwds = dict(what=self.what, hint=self.hint, type_arity=self.arity)
       try:
         try:
@@ -989,10 +993,7 @@ class Problem:
       for index, name in d.substitution.items():
         leaf = naming.leaf(index)
         if isinstance(leaf, Var) and leaf.find().binding is None:
-          spec = next(
-              (p.spec for p in live if self._head_var(p)[0] is leaf.find())
-            , self.root
-            )
+          spec = first_specs.get(leaf.find(), self.root)
           self._current = spec
           self._unify(leaf, tcons(name), spec)
 

@@ -233,13 +233,15 @@ class _Names:
   '''Generates the names of the parameters, markers and anchors.'''
   def __init__(self, reserved):
     self.used = set(reserved) | CURRY_KEYWORDS
+    self.next = {}
 
   def fresh(self, prefix):
-    i = 1
+    i = self.next.get(prefix, 1)
     while True:
       name = '%s%d' % (prefix, i)
       if name not in self.used:
         self.used.add(name)
+        self.next[prefix] = i + 1
         return name
       i += 1
 

@@ -187,7 +187,7 @@ def make_goal(interp, args, exprtype=None, anchors=None):
   ``interp.expr`` supplies the dictionaries of a symbol applied to
   arguments, and types a lone symbol under ``exprtype``.
   '''
-  from ..objects.terms import Term, Var, check_refs, named_vars, walk_forms
+  from ..objects.terms import Function, Term, Var, check_refs, named_vars, walk_forms
   from . import builder
   from .errors import ConversionError
   if len(args) == 1 and isinstance(args[0], str):
@@ -195,13 +195,20 @@ def make_goal(interp, args, exprtype=None, anchors=None):
   if not anchors:
     check_refs(args)
   named_vars(args)
-  held = [value for value in walk_forms((args, tuple((anchors or {}).values())))
+  held = [value for value in walk_forms((args, tuple((anchors or {}).values())), construction=True)
       if isinstance(value, Term)]
   variables = tuple(v for v in held if isinstance(v, Var))
   def fresh(expr, scheme=None, typeexpr=None):
     if held:
       entry = builder.recorded(interp, expr)
-      expr = builder.TypedBuilder(interp)._copy_function(expr, variables)
+      # The native copier preserves sharing and cycles. Only the Python
+      # copier can pin not-yet-realized variable markers and fork iterator
+      # cursors (which a returned Function can also capture).
+      if typeexpr is not None and not variables and not any(
+          isinstance(v, Function) or getattr(v, '_iterator_sessions', ()) for v in held):
+        expr = expr.__deepcopy__()
+      else:
+        expr = builder.TypedBuilder(interp)._copy_function(expr, variables)
       if typeexpr is not None:
         builder.record_of(interp).put(expr, scheme, typeexpr)
       elif entry is not None:

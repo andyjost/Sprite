@@ -21,6 +21,8 @@ using namespace curryrt;
 
 namespace
 {
+  bool count_inspection = false;
+  InspectWork inspection_work;
   std::string install_prefix;
   auto const start = std::chrono::steady_clock::now();
 
@@ -242,41 +244,144 @@ namespace
     return observed(C, result ? True : False);
   }
 
+  // Indexing prepends guards; head normalization appends them. Remember
+  // both operations so returning to a sibling restores the exact sequence,
+  // without keeping a copy of all ancestor guards in every frame.
+  struct InspectionGuards
+  {
+    struct Undo { size_t prefix, size; };
+    std::vector<Undo> undo;
+
+    void suffix(Variable const & var, size_t before)
+    {
+      if(var.guards.size() != before) undo.push_back({0, before});
+    }
+
+    void prepend(Variable & var, GuardList prefix)
+    {
+      if(prefix.empty()) return;
+      undo.push_back({prefix.size(), var.guards.size()});
+      for(auto it = prefix.rbegin(); it != prefix.rend(); ++it)
+      {
+        size_t work = var.guards.push_front(*it);
+        if(count_inspection) inspection_work.guard_items += work;
+      }
+    }
+
+    void restore(Variable & var, size_t mark)
+    {
+      while(undo.size() > mark)
+      {
+        auto edit = undo.back();
+        undo.pop_back();
+        if(edit.prefix)
+        {
+          if(count_inspection) inspection_work.guard_items += edit.prefix;
+          for(size_t i = 0; i < edit.prefix; ++i) var.guards.pop_front();
+        }
+        var.guards.resize(edit.size);
+      }
+    }
+  };
+
+  // Move the shared path to a child of a saved frame. Only the new edge is
+  // indexed: skip still compresses forwards and records crossed set guards.
+  void inspect_child(Variable & var, Node * node, index_type i,
+      size_t path_size, InspectionGuards & guards, size_t guard_mark)
+  {
+    Variable child(node, i);
+    var.realpath.resize(path_size);
+    size_t capacity = var.realpath.capacity();
+    var.realpath.append(child.realpath.begin(), child.realpath.end());
+    if(count_inspection)
+      inspection_work.path_items += child.realpath.size() +
+          (capacity != var.realpath.capacity() ? path_size : 0);
+
+    guards.restore(var, guard_mark);
+    guards.prepend(var, std::move(child.guards));
+    var.target = child.target;
+  }
+
   // Normalize with the configuration's guides, retaining free variables.
   // The non-evaluating variant only resolves bindings in an expression.
+  // One mutable path serves the whole DFS. Frames retain lengths, not
+  // copies of the path from the redex. The caller's seen set memoizes nodes.
   tag_type inspect_term(RuntimeState * rts, Configuration * C, Variable var,
       bool evaluate, bool & ground, std::unordered_set<Node *> & seen)
   {
-    if(var.target.kind != 'p') return T_CTOR;
-    tag_type tag = var.target->info->tag;
-    if(evaluate || tag == T_FREE)
+    struct Frame
     {
-      tag = rts->hnf_or_free(C, &var, &free_in_configuration);
-      if(tag != T_FREE && tag < T_CTOR) return tag;
-    }
-    if(tag == T_FREE)
+      Node * node;
+      index_type next;
+      size_t path_size, guard_mark;
+    };
+    std::vector<Frame> stack;
+    InspectionGuards guards;
+    while(true)
     {
-      ground = false;
-      auto vid = obj_id(var.target);
-      auto gid = C->grp_id(vid);
-      if(vid != gid)
+      if(count_inspection)
+        ++inspection_work.nodes;
+      if(var.target.kind == 'p')
       {
-        C->scan.push(&var);
-        *C->root = C->scan.copy_spine(C->root, rts->get_freevar(gid));
-        C->scan.pop();
-        return E_RESTART;
+        tag_type tag = var.target->info->tag;
+        if(evaluate || tag == T_FREE)
+        {
+          size_t before = var.guards.size();
+          tag = rts->hnf_or_free(C, &var, &free_in_configuration);
+          if(tag != T_FREE && tag < T_CTOR) return tag;
+          guards.suffix(var, before);
+        }
+        if(tag == T_FREE)
+        {
+          ground = false;
+          auto vid = obj_id(var.target);
+          auto gid = C->grp_id(vid);
+          if(vid != gid)
+          {
+            C->scan.push(&var);
+            *C->root = C->scan.copy_spine(C->root, rts->get_freevar(gid));
+            C->scan.pop();
+            return E_RESTART;
+          }
+        }
+        else
+        {
+          Node * node = var.target;
+          if(seen.insert(node).second && !is_bigint(node))
+          {
+            if(count_inspection)
+              inspection_work.frame_items += 1 +
+                  (stack.size() == stack.capacity() ? stack.size() : 0);
+            stack.push_back({node, 0, var.realpath.size(), guards.undo.size()});
+          }
+        }
       }
-      return T_CTOR;
+      if(count_inspection)
+      {
+        inspection_work.path_peak = std::max(inspection_work.path_peak,
+            var.realpath.capacity());
+        inspection_work.frames_peak = std::max(inspection_work.frames_peak,
+            stack.capacity());
+        inspection_work.seen_peak = std::max(inspection_work.seen_peak, seen.size());
+      }
+      // Resume the next pointer successor in the same left-to-right order.
+      while(true)
+      {
+        if(stack.empty()) return T_CTOR;
+        Frame & frame = stack.back();
+        if(frame.next >= frame.node->info->arity)
+        {
+          stack.pop_back();
+          continue;
+        }
+        index_type i = frame.next++;
+        if(count_inspection) ++inspection_work.edges;
+        if(frame.node->info->format[i] != 'p') continue;
+
+        inspect_child(var, frame.node, i, frame.path_size, guards, frame.guard_mark);
+        break;
+      }
     }
-    Node * node = var.target;
-    if(!seen.insert(node).second || is_bigint(node)) return T_CTOR;
-    for(index_type i=0; i<node->info->arity; ++i)
-      if(node->info->format[i] == 'p')
-      {
-        auto status = inspect_term(rts, C, var[i], evaluate, ground, seen);
-        if(status < T_CTOR) return status;
-      }
-    return T_CTOR;
   }
 
   // Decimal character escapes need a separator before a following digit.
@@ -325,18 +430,38 @@ namespace
   template<class T> int order(T const & a, T const & b)
     { return a < b ? -1 : b < a ? 1 : 0; }
 
-  tag_type compare_terms(RuntimeState * rts, Configuration * C,
-      Variable lhs, Variable rhs, int & result)
+  struct ComparisonNames
   {
+    struct Names { std::string type, symbol; };
+    std::unordered_map<InfoTable const *, Names> memo;
+    Names const & get(InfoTable const * info)
+    {
+      auto it = memo.find(info);
+      if(it != memo.end()) return it->second;
+      auto owner = owner_of(info) + ".";
+      if(count_inspection) ++inspection_work.name_lookups;
+      return memo.emplace(info, Names{owner + (info->type ? info->type->name : info->name),
+          owner + info->name}).first->second;
+    }
+  };
+
+  tag_type compare_term_heads(RuntimeState * rts, Configuration * C,
+      Variable & lhs, Variable & rhs, int & result, bool & descend,
+      xid_type & free_id, ComparisonNames & names)
+  {
+    descend = false;
     auto ltag = rts->hnf_or_free(C, &lhs, &free_in_configuration);
     if(ltag != T_FREE && ltag != T_UNBOXED && ltag < T_CTOR) return ltag;
     auto rtag = rts->hnf_or_free(C, &rhs, &free_in_configuration);
     if(rtag != T_FREE && rtag != T_UNBOXED && rtag < T_CTOR) return rtag;
     if(ltag == T_FREE || rtag == T_FREE)
     {
-      result = ltag == rtag
-          ? order(C->grp_id(obj_id(lhs.target)), C->grp_id(obj_id(rhs.target)))
-          : ltag == T_FREE ? -1 : 1;
+      if(ltag == rtag)
+      {
+        free_id = C->grp_id(obj_id(lhs.target));
+        result = order(free_id, C->grp_id(obj_id(rhs.target)));
+      }
+      else result = ltag == T_FREE ? -1 : 1;
       return T_CTOR;
     }
     auto l = lhs.target;
@@ -366,10 +491,7 @@ namespace
       result = integer_compare(l, r);
     else if(l->info != r->info)
     {
-      auto key = [](InfoTable const * info) {
-        return owner_of(info) + "." + (info->type ? info->type->name : info->name);
-      };
-      result = order(key(l->info), key(r->info));
+      result = order(names.get(l->info).type, names.get(r->info).type);
       if(!result) result = order(l->info->tag, r->info->tag);
       if(!result) result = order(std::string(l->info->name), std::string(r->info->name));
     }
@@ -377,17 +499,235 @@ namespace
     if(lp)
     {
       auto a = NodeU{l}.partapplic, b = NodeU{r}.partapplic;
-      result = order(owner_of(a->head_info) + "." + a->head_info->name,
-                     owner_of(b->head_info) + "." + b->head_info->name);
+      result = order(names.get(a->head_info).symbol, names.get(b->head_info).symbol);
       if(!result) result = order(a->missing, b->missing);
       if(result) return T_CTOR;
     }
-    for(index_type i=lp ? 2 : 0; i<l->info->arity; ++i)
-    {
-      auto tag = compare_terms(rts, C, lhs[i], rhs[i], result);
-      if(tag < T_CTOR || result) return tag;
-    }
+    descend = true;
     return T_CTOR;
+  }
+
+  // Classes are assigned only on return from the ordinary paired DFS. No
+  // preliminary walk forces a head, and an unfinished (cyclic) node has no
+  // class. Structurally equal completed DAGs share a class even when their
+  // sharing differs. All tables live for this comparison/normalization epoch.
+  struct ComparisonClasses
+  {
+    struct Key
+    {
+      std::vector<size_t> fields;
+      size_t hash = 0;
+      explicit Key(std::vector<size_t> fields) : fields(std::move(fields))
+      {
+        // Cache the digest explicitly: a standard-library rehash must not
+        // walk long signatures again. Equality still checks every field.
+        for(auto x: this->fields)
+          hash ^= x + size_t(0x9e3779b9) + (hash << 6) + (hash >> 2);
+      }
+      bool operator==(Key const & other) const { return fields == other.fields; }
+    };
+    struct Hash { size_t operator()(Key const & key) const { return key.hash; } };
+    struct IntegerKey { Node * node; uint64_t hash; };
+    struct IntHash { size_t operator()(IntegerKey key) const { return key.hash; } };
+    struct IntEqual
+    {
+      bool operator()(IntegerKey a, IntegerKey b) const
+        { return !integer_compare(a.node, b.node); }
+    };
+    std::unordered_map<Node *, size_t> nodes;
+    std::unordered_map<InfoTable const *, size_t> heads;
+    std::unordered_map<Key, size_t, Hash> terms;
+    std::unordered_map<std::string, size_t> atoms;
+    std::unordered_map<IntegerKey, size_t, IntHash, IntEqual> integers;
+    size_t next = 1, epoch = 0;
+
+    void invalidate()
+    {
+      nodes.clear(); heads.clear(); terms.clear(); atoms.clear(); integers.clear();
+      next = 1;
+      ++epoch;
+    }
+    size_t atom(std::string key)
+    {
+      auto entry = atoms.emplace(std::move(key), next);
+      if(entry.second) ++next;
+      return entry.first->second;
+    }
+    template<class T> static void append(std::string & key, T value)
+      { key.append(reinterpret_cast<char const *>(&value), sizeof(value)); }
+    size_t head(Node * n, ComparisonNames & names)
+    {
+      auto info = n->info;
+      if(!is_partial(*info))
+      {
+        auto it = heads.find(info);
+        if(it != heads.end()) return it->second;
+      }
+      auto const & named = names.get(info);
+      std::string key = "p";
+      append(key, named.type.size()); key += named.type;
+      append(key, info->tag);
+      key += info->name;
+      if(is_partial(*info))
+      {
+        auto part = NodeU{n}.partapplic;
+        key += '\0';
+        key += names.get(part->head_info).symbol;
+        append(key, part->missing);
+      }
+      auto id = atom(std::move(key));
+      if(!is_partial(*info)) heads.emplace(info, id);
+      return id;
+    }
+    size_t leaf(Cursor cur, xid_type free_id)
+    {
+      if(cur.kind == 'p')
+      {
+        if(cur->info->tag == T_FREE)
+        {
+          // Reuse the group identity already read by compare_term_heads.
+          // It is stable until a demand invalidates this comparison epoch.
+          std::string key = "v";
+          append(key, free_id);
+          return atom(std::move(key));
+        }
+        if(!is_int(*cur->info)) return 0;
+        auto found = nodes.find(cur);
+        if(found != nodes.end()) return found->second;
+        if(count_inspection) ++inspection_work.integer_hashes;
+        auto entry = integers.emplace(IntegerKey{cur, integer_hash(cur)}, next);
+        if(entry.second) ++next;
+        nodes.emplace(cur, entry.first->second);
+        return entry.first->second;
+      }
+      std::string key(1, cur.kind);
+      switch(cur.kind)
+      {
+        case 'i': append(key, cur.arg->ub_int); break;
+        case 'c': append(key, cur.arg->ub_char); break;
+        case 'f': {
+          auto value = cur.arg->ub_float;
+          // The comparator identifies signed zeros and all NaNs.
+          if(std::isnan(value)) key += 'N';
+          else append(key, value == 0 ? unboxed_float_type(0) : value);
+          break;
+        }
+        default: append(key, cur.arg->blob);
+      }
+      return atom(std::move(key));
+    }
+    size_t complete(Node * lhs, Node * rhs, std::vector<size_t> key)
+    {
+      if(count_inspection) inspection_work.class_items += key.size();
+      auto entry = terms.emplace(Key(std::move(key)), next);
+      if(entry.second) ++next;
+      nodes[lhs] = nodes[rhs] = entry.first->second;
+      if(count_inspection)
+        inspection_work.seen_peak = std::max(inspection_work.seen_peak, nodes.size());
+      return entry.first->second;
+    }
+  };
+
+  tag_type compare_terms(RuntimeState * rts, Configuration * C,
+      Variable lhs, Variable rhs, int & result)
+  {
+    struct Frame
+    {
+      Node * lhs;
+      Node * rhs;
+      index_type next;
+      size_t lpath, rpath, lguards, rguards, epoch;
+      bool cacheable;
+      std::vector<size_t> key;
+    };
+    ComparisonClasses classes;
+    ComparisonNames names;
+    std::vector<Frame> stack;
+    InspectionGuards lguards, rguards;
+    GcClamp clamp;
+    while(true)
+    {
+      if(count_inspection) ++inspection_work.nodes;
+      // A demanded computation can mutate a graph or reenter Python. Drop
+      // completed facts before it runs; pending frames from an earlier epoch
+      // must not publish classes containing facts invalidated by that demand.
+      // With free_in_configuration, a free head either stays free or makes
+      // hnf return control (binding/restart or generator/choice). It cannot
+      // execute a computation and then reuse these tables in this invocation.
+      auto unstable = [](Variable const & v) {
+        return v.target.kind == 'p' && v.target->info->tag < T_CTOR
+            && v.target->info->tag != T_FREE;
+      };
+      if(unstable(lhs) || unstable(rhs))
+      {
+        classes.invalidate();
+        names.memo.clear();
+      }
+      bool descend;
+      xid_type free_id = 0;
+      size_t lsize = lhs.guards.size(), rsize = rhs.guards.size();
+      auto tag = compare_term_heads(rts, C, lhs, rhs, result, descend, free_id, names);
+      if(tag < T_CTOR || result) return tag;
+      lguards.suffix(lhs, lsize);
+      rguards.suffix(rhs, rsize);
+      // Guards affect choices, failures and free-variable demands, not the
+      // equality of a completed constructor graph with stable free identities.
+      // Such a graph may share a class across guard contexts; any demanded
+      // computation invalidates the epoch before it can act.
+      size_t completed = 0;
+      if(descend)
+      {
+        auto l = classes.nodes.find(lhs.target), r = classes.nodes.find(rhs.target);
+        if(l != classes.nodes.end() && r != classes.nodes.end()
+            && l->second == r->second)
+          completed = l->second;
+        else
+        {
+          if(count_inspection)
+            inspection_work.frame_items += 1 +
+                (stack.size() == stack.capacity() ? stack.size() : 0);
+          stack.push_back({lhs.target, rhs.target,
+              index_type(is_partial(*lhs.target->info) ? 2 : 0),
+              lhs.realpath.size(), rhs.realpath.size(),
+              lguards.undo.size(), rguards.undo.size(), classes.epoch, true,
+              {classes.head(lhs.target, names)}});
+        }
+      }
+      else completed = classes.leaf(lhs.target, free_id);
+      if(count_inspection)
+      {
+        inspection_work.path_peak = std::max(inspection_work.path_peak,
+            lhs.realpath.capacity() + rhs.realpath.capacity());
+        inspection_work.frames_peak = std::max(inspection_work.frames_peak, stack.capacity());
+      }
+      bool returning = !descend || completed;
+      while(true)
+      {
+        if(stack.empty()) return T_CTOR;
+        Frame & frame = stack.back();
+        if(returning)
+        {
+          frame.cacheable = frame.cacheable && completed;
+          if(count_inspection)
+            inspection_work.class_items += 1 +
+                (frame.key.size() == frame.key.capacity() ? frame.key.size() : 0);
+          frame.key.push_back(completed);
+        }
+        if(frame.next >= frame.lhs->info->arity)
+        {
+          completed = frame.cacheable && frame.epoch == classes.epoch
+              ? classes.complete(frame.lhs, frame.rhs, std::move(frame.key)) : 0;
+          stack.pop_back();
+          returning = true;
+          continue;
+        }
+        index_type i = frame.next++;
+        if(count_inspection) ++inspection_work.edges;
+        inspect_child(lhs, frame.lhs, i, frame.lpath, lguards, frame.lguards);
+        inspect_child(rhs, frame.rhs, i, frame.rpath, rguards, frame.rguards);
+        break;
+      }
+    }
   }
 
   tag_type compare_any(RuntimeState * rts, Configuration * C)
@@ -406,6 +746,7 @@ namespace
     std::string text;
     size_t pos = 0;
     std::unordered_map<std::string, Node *> variables;
+    std::unordered_map<std::string, InfoTable const *> constructors;
 
     void space()
     {
@@ -456,14 +797,20 @@ namespace
     }
     Node * constructor(std::string const & name)
     {
-      InfoTable const * info = nullptr;
-      for(auto const & module: modules)
+      auto found = constructors.find(name);
+      InfoTable const * info = found == constructors.end() ? nullptr : found->second;
+      if(!info)
       {
-        info = Module::find_symbol(rts->istate.modules, module, name);
-        if(info && info->tag >= T_CTOR) break;
-        info = nullptr;
+        for(auto const & module: modules)
+        {
+          if(count_inspection) ++inspection_work.constructor_lookups;
+          info = Module::find_symbol(rts->istate.modules, module, name);
+          if(info && info->tag >= T_CTOR) break;
+          info = nullptr;
+        }
+        if(!info) throw std::invalid_argument("constructor");
+        constructors.emplace(name, info);
       }
-      if(!info) throw std::invalid_argument("constructor");
       std::vector<Arg> args;
       for(index_type i=0; i<info->arity; ++i)
       {
@@ -689,6 +1036,55 @@ namespace
 
 namespace curryrt
 {
+  InspectWork inspect_work(bool enable)
+  {
+    auto result = inspection_work;
+    inspection_work = {};
+    count_inspection = enable;
+    return result;
+  }
+
+  bool test_inspection_guards(size_t depth)
+  {
+    // Opaque identities only: the guard bookkeeping must never dereference
+    // them. Exercise an indexer's prefix followed by an evaluator's suffix
+    // at every level, then return through each saved parent mark.
+    std::vector<uintptr_t> tokens(2 * depth + 1);
+    auto token = [&](size_t i) { return reinterpret_cast<Set *>(&tokens[i]); };
+    Variable var;
+    var.guards.push_back(token(0));
+    InspectionGuards guards;
+    for(size_t i = 0; i < depth; ++i)
+    {
+      GuardList edge;
+      edge.push_back(token(2 * i + 1));
+      guards.prepend(var, std::move(edge));
+      size_t before = var.guards.size();
+      size_t work = var.guards.push_back(token(2 * i + 2)); // a guard returned by hnf
+      if(count_inspection) inspection_work.guard_items += work;
+      guards.suffix(var, before);
+    }
+    if(guards.undo.size() != 2 * depth || guards.undo.capacity() > 4 * depth + 2
+        || var.guards.capacity() > 4 * depth + 2) return false;
+    // Check the whole sequence once, including copies of a wrapped buffer.
+    GuardList copy = var.guards;
+    GuardList moved = std::move(copy);
+    copy = moved;
+    if(copy != var.guards || moved != var.guards) return false;
+    for(size_t j = 0; j < depth; ++j)
+      if(var.guards[j] != token(2 * (depth - j) - 1)
+          || var.guards[depth + 1 + j] != token(2 * j + 2)) return false;
+    for(size_t i = depth;; --i)
+    {
+      guards.restore(var, 2 * i);
+      if(var.guards.size() != 2 * i + 1 || var.guards[i] != token(0)) return false;
+      // Check the newly exposed ends at each rollback: total linear work.
+      if(i && (var.guards[0] != token(2 * i - 1) || var.guards[i - 1] != token(1)
+          || var.guards[i + 1] != token(2) || var.guards.back() != token(2 * i))) return false;
+      if(i == 0) return true;
+    }
+  }
+
   bool is_io_ref(InfoTable const * info) { return info == &ref_info; }
 
   void set_install_prefix(std::string const & prefix) { install_prefix = prefix; }

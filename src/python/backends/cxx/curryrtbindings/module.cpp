@@ -1,4 +1,5 @@
 #include "heap.hpp"
+#include "integer.hpp"
 #include "curryrt/curryrt.hpp"
 #include "curryrt/bigint.hpp"
 #include "curryrt/currylib/prelude.hpp"
@@ -153,22 +154,7 @@ namespace
       if(saved != memo.end())
         result = saved->second;
       else if(is_int(*info))
-      {
-        if(!is_bigint(node)) result = py::int_(NodeU{node}.int_->value);
-        else
-        {
-          auto digits = integer_string(node);
-          // Preserve unbounded Ints even with Python's decimal digit limit.
-          if(digits.size() > 500)
-            result = py::module_::import("curry.utility.strings").attr("parse_int")(digits);
-          else
-          {
-            result = py::reinterpret_steal<py::object>(PyLong_FromString(
-                const_cast<char *>(digits.c_str()), nullptr, 10));
-            if(!result) throw py::error_already_set();
-          }
-        }
-      }
+        result = curryrt::python::integer_to_python(node);
       else if(is_float(*info)) result = py::float_(NodeU{node}.float_->value);
       else if(is_char(*info))
       {
@@ -641,6 +627,8 @@ namespace curryrt { namespace python
           return module;
         }, py::arg("state"), py::arg("name"), py::arg("compiled") = false,
         py::arg("runtime_tables") = false, curryrt::python::heap_access{})
+      .def_static("find", [](InterpreterState & state, std::string const & name)
+        { return Module::find(state.modules, name); }, py::arg("state"), py::arg("name"), curryrt::python::heap_access{})
       .def_static("getall", [](InterpreterState * state)
         { return Module::getall(state ? state->modules : process_registry()); }, py::arg("state") = nullptr, curryrt::python::heap_access{})
       ;

@@ -112,6 +112,8 @@ node whose type is inferred from all its uses: for ``xs = [1]``,
 ``[1.0]``. Uses that demand incompatible types, such as ``[Int]`` and
 ``[Float]``, raise ``CurryTypeError``; pass two distinct container objects
 when you want two types.
+If a Python container contains itself, even through other containers, Sprite
+raises ``CurryTypeError`` and shows the path to the cycle.
 
 Python may merge equal constant tuples into one object, so two tuple literals
 can share a Curry node and must then agree on its type. Numbers, strings,
