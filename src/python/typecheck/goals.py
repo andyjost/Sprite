@@ -31,9 +31,9 @@ class Goal:
   def expr(self):
     return self._expr
 
-  def evaluate(self, interp, *, search=None):
+  def evaluate(self, interp, *, search=None, string_results=False):
     '''
-    Start the evaluation and return a generator of runtime nodes.
+    Generate runtime nodes, optionally with text for the result converter.
 
     The goal hands its node to the runtime state and keeps no reference to
     it.  The root of the configuration moves with the rewrites, but a
@@ -51,7 +51,9 @@ class Goal:
     if expr is None:
       raise ValueError('the goal was evaluated already')
     # Without an explicit order the call is the one it was before the keyword.
-    if search is None:
+    if string_results:
+      results = evaluator.evaluate(interp, expr, search=search, string_results=True)
+    elif search is None:
       results = evaluator.evaluate(interp, expr)
     else:
       results = evaluator.evaluate(interp, expr, search=search)

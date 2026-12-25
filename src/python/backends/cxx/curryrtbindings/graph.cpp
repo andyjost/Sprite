@@ -11,6 +11,7 @@
 #include "curryrt/currylib/library.hpp"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
+#include "curryrt/graph/copy.hpp"
 #include "curryrt/graph/equality.hpp"
 #include "curryrt/graph/infotable.hpp"
 #include "curryrt/graph/memory.hpp"
@@ -370,7 +371,39 @@ namespace curryrt { namespace python
 {
   py::object RuntimeState_scheduler_counters(RuntimeState & rts);
 
-  py::object RuntimeState_next(RuntimeState & rts, bool event, py::object counts = py::none())
+  namespace
+  {
+    thread_local size_t string_visits = 0, string_builds = 0, string_polls = 0;
+
+    py::object string_value(Expr result, ResultStrings const & strings)
+    {
+      string_visits += strings.visits;
+      string_polls += strings.polls;
+      if(strings.texts.empty()) return py::cast(result);
+      GcClamp clamp;
+      auto unicode = [](std::u32string const & text) {
+        ++string_builds;
+        auto value = py::reinterpret_steal<py::object>(PyUnicode_FromKindAndData(
+            PyUnicode_4BYTE_KIND, text.data(), text.size()));
+        if(!value) throw py::error_already_set();
+        return value;
+      };
+      if(result.arg.node == strings.texts.front().first)
+        return unicode(strings.texts.front().second);
+      // A Data value needs its real Curry fields even after conversion.
+      // Pin each string root for the address keys across the handoff to
+      // ToPython, including if the mixed-graph fallback runs Python code.
+      auto node = py::cast(result);
+      py::dict texts;
+      for(auto const & [root, text]: strings.texts)
+        texts[py::int_(uintptr_t(root))] = py::make_tuple(
+            py::cast(root, reference), unicode(text));
+      return py::make_tuple(node, texts);
+    }
+  }
+
+  py::object RuntimeState_next(RuntimeState & rts, bool event, py::object counts = py::none(),
+                               bool convert_strings = false)
   {
     // Root the result while the heap is still protected. Returning a Python
     // object lets this hot entry use a stack scope instead of a loader
@@ -378,6 +411,7 @@ namespace curryrt { namespace python
     HeapAccessScope heap;
     struct FlushStdout { ~FlushStdout() { std::fflush(stdout); } } flush;
     Expr result;
+    ResultStrings strings{&rts.cancelled};
     auto snapshot = [&]() {
       if(!counts.is_none())
       {
@@ -390,6 +424,13 @@ namespace curryrt { namespace python
     try
     {
       py::gil_scoped_release release;
+      struct Restore
+      {
+        RuntimeState & rts;
+        ResultStrings * previous;
+        ~Restore() { rts.result_strings = previous; }
+      } restore{rts, rts.result_strings};
+      rts.result_strings = convert_strings ? &strings : nullptr;
       result = rts.root_queue ? rts.procD() : Expr{};
     }
     catch(...)
@@ -397,7 +438,7 @@ namespace curryrt { namespace python
       snapshot();
       throw;
     }
-    py::object value = py::cast(result);
+    py::object value = convert_strings ? string_value(result, strings) : py::cast(result);
     snapshot();
     if(event && !value.is_none())
       return py::make_tuple(rts.stream_yielded, value);
@@ -914,6 +955,16 @@ namespace curryrt { namespace python
     mod.def("_test_inspection_guards", &test_inspection_guards,
         curryrt::python::heap_access{});
     mod.def("_test_heap_waits", [] { return heap_status().waits; });
+    mod.def("_string_result_counts", [] {
+      return py::make_tuple(string_visits, string_builds, string_polls);
+    });
+    mod.def("_test_string_result", [](Node * node, bool cancel) {
+      std::atomic<bool> cancelled{cancel};
+      ResultStrings strings{&cancelled};
+      size_t freevars = 0, reads = 0;
+      auto result = copy_result(Cursor(node), strings, freevars, reads);
+      return string_value(result, strings);
+    }, py::arg("node"), py::arg("cancel") = false, heap_access{});
     // Private controls for deterministic fork/drain regression tests.
     mod.def("_test_completion", [](bool retire)
       {
@@ -1034,8 +1085,8 @@ namespace curryrt { namespace python
       .def("next", [](RuntimeState & rts) { return RuntimeState_next(rts, false); })
       // Fetch the flag with the value, under the same lock and GIL release.
       .def("_next_event", [](RuntimeState & rts) { return RuntimeState_next(rts, true); })
-      .def("_next_event_counted", [](RuntimeState & rts, py::list counts) {
-          return RuntimeState_next(rts, true, counts);
+      .def("_next_event_counted", [](RuntimeState & rts, py::list counts, bool strings) {
+          return RuntimeState_next(rts, true, counts, strings);
         })
       ;
   }

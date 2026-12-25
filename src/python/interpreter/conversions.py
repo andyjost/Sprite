@@ -98,8 +98,9 @@ class _TypeKeys:
 
 
 class _Memo(dict):
-  def __init__(self):
+  def __init__(self, texts=None):
     super().__init__()
+    self.texts = texts
     self.type_keys = _TypeKeys()
     self.arguments = {}
     self.sources = {}
@@ -285,6 +286,22 @@ def _native_list_type(typeexpr):
   elem = _element_type(typeexpr)
   return elem, 2 if _is_char(elem) else 0 if _is_known(elem) else 1
 
+_SCALARS = {fc.prelude(name) for name in ('Int', 'Float', 'Char', 'Bool', '()')}
+
+def _may_contain_string(ty):
+  # Keep primitive results and flat numeric containers on the plain path.
+  # Only inspect immediate components, never walk a shared type here.
+  if not isinstance(ty, fc.TCons):
+    return True
+  if ty.name in _SCALARS:
+    return False
+  if ty.name == LIST:
+    elem = _element_type(ty)
+    return not isinstance(elem, fc.TCons) or elem.name == CHAR or elem.name not in _SCALARS
+  if ty.name[0] == 'Prelude' and inspect.isa_tuple_name(ty.name[1]):
+    return any(not isinstance(t, fc.TCons) or t.name not in _SCALARS for t in ty.args)
+  return True
+
 def _expression_symbols(interp):
   if interp is None:
     return {}
@@ -323,19 +340,29 @@ class ToPython(object):
   def _symbol(self, info):
     from ..typecheck.builder import symbol_map
     return self.expression_symbols.get(id(info)) or symbol_map(self.interp).get(id(info))
-  def __call__(self, value, convert_strings=True, typeexpr=None):
+
+  def result(self, value, typeexpr):
+    '''Consume one converted pull. Only the binding supplies this envelope.'''
+    if type(value) is str:
+      return value
+    if type(value) is tuple:
+      node, texts = value
+      return self(node, typeexpr=typeexpr, _texts=texts)
+    return self(value, typeexpr=typeexpr)
+
+  def __call__(self, value, convert_strings=True, typeexpr=None, _texts=None):
     '''Convert one value.'''
     value = getattr(value, 'target', value)
     # One result (including its bindings) owns one memo. Nested conversions
     # get a separate context; native fallback shares this call's Python memo.
-    token = _conversion.set(None)
+    token = _conversion.set(None if _texts is None else (_Memo(_texts), {}, {}))
     try:
       if self.native and isinstance(value, backends.Node):
         from ..backends.cxx import curryrtbindings as curryrt
         from ..objects.terms import Char
         self._routes[0] += 1
         return curryrt.convert_value(value, self._python, Char,
-            _native_list_type, _component_types, convert_strings, typeexpr, _TypeKeys)
+            _native_list_type, _component_types, convert_strings, typeexpr, _TypeKeys, _texts)
       return self._python(value, convert_strings, typeexpr)
     finally:
       _conversion.reset(token)
@@ -422,6 +449,10 @@ class ToPython(object):
       from ..typecheck.builder import _follow
       from ..objects.terms import Data
       memo, _, pins = _conversion.get()
+      if memo.texts is not None and (_is_char(elemtype) or not _is_known(elemtype)):
+        saved = memo.texts.get(value.id())
+        if saved is not None:
+          return saved[1]
       # frame() already interned this root type for the conversion memo.
       typekey = memo.type_keys.seen[id(typeexpr)][1]
       shared_tail = None

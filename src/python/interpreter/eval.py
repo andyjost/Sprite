@@ -125,9 +125,11 @@ class _Variables:
 def _converter(interp, typeexpr, variables):
   variables = _Variables(interp, variables)
   to_python = conversions.ToPython(variable=variables, interp=interp)
+  typeexpr = _under_io(typeexpr)
   def convert(ip, value):
     variables.begin_value()
-    return to_python(value, typeexpr=_under_io(typeexpr))
+    return to_python.result(value, typeexpr)
+  convert.string_results = conversions._may_contain_string(typeexpr)
   return convert
 
 
@@ -165,7 +167,8 @@ def _run(interp, goal, convert, answer=False, session=None, search=None):
     raise StaleError('the interpreter was reset before consuming the results')
   # Creating a runtime state can inspect the root. Defer it until next().
   interp.backend.before_evaluation(interp)
-  values = goal.evaluate(interp, search=search)
+  values = goal.evaluate(interp, search=search,
+                         string_results=convert is not None and convert.string_results)
   try:
     for value in _live_values(interp, session, values):
       bindings = Bindings() if answer else None
@@ -300,6 +303,9 @@ def stream(interp, action):
     interp.backend.before_evaluation(interp)
     expr, goal._expr = goal._expr, None
     rts = interp.backend.create_evaluation_rts(interp, expr)
+    # Only the final result goes through make_value. Output events still
+    # carry their printer and are converted using its type below.
+    rts._string_results = conversions._may_contain_string(_under_io(typeexpr))
     del expr
     events = interp._evaluation_totals.track(rts, rts.generate_events())
     abandoned = False
@@ -310,7 +316,7 @@ def stream(interp, action):
           item, printer = value.successors
           yield convert(item, typeexpr=_yield_type(interp, printer))
         else:
-          return convert(value, typeexpr=typeexpr)
+          return convert.result(value, typeexpr)
     except GeneratorExit:
       abandoned = True
       raise
