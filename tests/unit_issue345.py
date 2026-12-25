@@ -30,7 +30,7 @@ def fixture(case, literate=False):
     caller.mkdir()
     source.mkdir()
     # A process retains compiled objects across resets: each case owns names.
-    probe = 'Probe' + case
+    probe = 'Probe' + globals().get('MODULE_TAG', '') + case
     for role in ('LaterLocal', 'LaterThread', 'ResetLocal', 'ResetThread'):
       name = role + probe
       for folder, value in ((caller, 11), (source, 22)):
@@ -272,10 +272,10 @@ print('handler and worker completed')
 '''
 
 
-def run_child(code):
+def run_child(code, tag='345'):
   with tempfile.TemporaryDirectory() as work:
     return cytest.run_in_subprocess(
-        'import cytest\nWORK_ROOT = %r\n' % work + FIXTURE + code,
+        'import cytest\nMODULE_TAG = %r\nWORK_ROOT = %r\n' % (tag, work) + FIXTURE + code,
         timeout=240, address_space=2 << 30)
 
 
