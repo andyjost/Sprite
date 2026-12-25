@@ -886,10 +886,10 @@
     },
     "unit_definition_digests.py": {
       "cxx": {
-        "duration_s": 22.7,
+        "duration_s": 50.7,
         "failures": 0,
-        "peak_rss_mb": 137,
-        "tests": 13
+        "peak_rss_mb": 125,
+        "tests": 16
       }
     },
     "unit_dissect.py": {

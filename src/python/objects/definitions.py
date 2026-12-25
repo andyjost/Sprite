@@ -3,6 +3,7 @@ from collections import defaultdict
 from functools import cache
 import hashlib
 import json
+from pathlib import Path
 import re
 import struct
 from types import MappingProxyType
@@ -37,6 +38,27 @@ def _digest(domain, *parts):
   return hashlib.sha256(text.encode('ascii')).hexdigest()
 
 
+# Installed execution sources outside the C++ product cache's generator set.
+# Locate them without importing the JIT or platform-specific helpers.
+_BUILD_SOURCES = (
+    'backends/cxx/image.py',
+    'backends/cxx/bytecode.py',
+    'backends/cxx/llvmjit.py',
+    # Primitive arguments, results, streams and process handling.
+    '__init__.py',
+    'expressions.py',
+    'interpreter/conversions.py',
+    'interpreter/eval.py',
+    'objects/terms.py',
+    'toolchain/flat2icurry/flatcurry.py',
+    'typecheck/builder.py',
+    'typecheck/sigtable.py',
+    'utility/procfork.py',
+    'utility/strings.py',
+    'utility/windowsjob.py',
+)
+
+
 @cache
 def _build_digest():
   from .. import config
@@ -44,7 +66,13 @@ def _build_digest():
   from ..backends.cxx.curryrtbindings import _curryrtbindings
   hashes = []
   try:
-    for path in (config.curryrt_lib(), _curryrtbindings.__file__, curryrtbindings.__file__):
+    package = Path(__file__).parent.parent
+    paths = [config.curryrt_lib(), _curryrtbindings.__file__, curryrtbindings.__file__]
+    paths.extend(package / source for source in _BUILD_SOURCES)
+    bitcode = config.jit_bitcode()
+    if bitcode is not None:  # Builds without clang can omit the JIT helpers.
+      paths.append(bitcode)
+    for path in paths:
       with open(path, 'rb') as stream:
         hashes.append(hashlib.file_digest(stream, 'sha256').hexdigest())
     return _digest('build', hashes, toolchain.generator_digest())

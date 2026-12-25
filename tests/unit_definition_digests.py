@@ -1,6 +1,7 @@
 """Experimental identity of definitions, before any goal is evaluated."""
 import cytest  # from ./lib; must be first
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -164,6 +165,51 @@ entry x = use x
     self.assertNotEqual(closure, changed)
     self.assertNotEqual(t[1], u[1])
 
+  def test_caller_dictionaries(self):
+    def snapshot(factor, boolean):
+      curry.reset(interpret='all', jit='off')
+      with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / 'DigestArea.curry').write_text('''module DigestArea where
+class Area a where area :: a -> Int
+total :: Area a => [a] -> Int
+total xs = foldr (+) 0 (map area xs)
+data Shape = Circle Int
+instance Area Shape where area (Circle r) = %d * r
+shapeTotal :: [Shape] -> Int
+shapeTotal xs = total xs
+''' % factor, encoding='ascii')
+        (root / 'DigestOrphan.curry').write_text('''module DigestOrphan where
+import DigestArea
+instance Area Bool where area _ = %d
+boolTotal :: [Bool] -> Int
+boolTotal xs = total xs
+''' % boolean, encoding='ascii')
+        curry.path.insert(0, directory)
+        orphan = curry.import_('DigestOrphan')
+        area = curry.import_('DigestArea')
+        def keys(module, wrapper, argument, expected):
+          self.assertEqual(list(curry.eval(area.total(argument))), [expected])
+          self.assertEqual(list(curry.eval(wrapper(argument))), [expected])
+          name, = [n for n in wrapper.symbol.references if '._inst#' in n]
+          dictionary = curry.info(module).definitions[name]
+          return wrapper.symbol.closure_digest, dictionary.closure_digest
+        return (area.total.symbol.closure_digest,
+                curry.info(curry.import_('Prelude')).types['Bool'].closure_digest,
+                keys(area, area.shapeTotal, [area.Circle(2)], 2 * factor),
+                keys(orphan, orphan.boolTotal, [True], boolean))
+
+    total, bool_type, shape, orphan = snapshot(3, 10)
+    for factor, boolean in ((4, 10), (3, 11)):
+      with self.subTest(factor=factor, boolean=boolean):
+        entry, typ, local, remote = snapshot(factor, boolean)
+        self.assertEqual(entry, total)
+        self.assertEqual(typ, bool_type)
+        for before, after, changed in ((shape, local, factor != 3),
+                                       (orphan, remote, boolean != 10)):
+          for old, new in zip(before, after):
+            self.assertEqual(old != new, changed)
+
   def test_compilation_and_staleness(self):
     m = load('data Token = A\nentry = A')
     info = curry.info(m)
@@ -216,6 +262,48 @@ entry x = use x
     self.assertNotEqual(first[0], second[0])
     self.assertNotEqual(first[1], second[1])
     self.assertEqual(pure[1], same[1])
+
+  def test_build_inputs_once(self):
+    from curry.backends.cxx import toolchain
+    self.addCleanup(dd._build_digest.cache_clear)
+    def snapshot(size, bitcode='curryrt-helpers.bc', changed=None):
+      dd._build_digest.cache_clear()
+      reads = Counter()
+      def source(path, mode):
+        path = Path(path)
+        reads[path] += 1
+        return BytesIO((b'y' if path.name == changed else b'x') * size)
+      with patch.object(dd, 'open', source, create=True), \
+           patch.object(curry.config, 'jit_bitcode', return_value=bitcode), \
+           patch.object(toolchain, 'generator_digest', return_value='generator') as generator, \
+           patch.object(dd.hashlib, 'file_digest', wraps=dd.hashlib.file_digest) as hashed:
+        build = dd._build_digest()
+        for _ in range(size):
+          self.assertEqual(dd._build_digest(), build)
+        generator.assert_called_once_with()
+        self.assertEqual(hashed.call_count, len(dd._BUILD_SOURCES) + 3 + (bitcode is not None))
+        self.assertEqual(len(reads), hashed.call_count)
+        self.assertEqual(set(reads.values()), {1})
+        self.assertTrue({'image.py', 'bytecode.py', 'llvmjit.py', 'strings.py',
+                         'procfork.py', 'windowsjob.py'} <= {p.name for p in reads})
+        self.assertEqual(Path('curryrt-helpers.bc') in reads, bitcode is not None)
+        return build
+    for size in (16, 64):
+      build = snapshot(size)
+      self.assertNotEqual(build, snapshot(size, bitcode=None))
+      for name in ('image.py', 'bytecode.py', 'llvmjit.py', 'curryrt-helpers.bc', 'strings.py'):
+        self.assertNotEqual(build, snapshot(size, changed=name))
+
+  @unittest.skipUnless(curry.config.frontend_version() == '3.1.0', 'shipped Prelude')
+  def test_pinned_prelude_roll_ups(self):
+    # From 523bedb3. asTypeOf reaches const; none reaches an external.
+    curry.reset(interpret='all', jit='off')
+    definitions = curry.info(curry.import_('Prelude')).definitions
+    for name, expected in (
+        ('id', 'ac6623bbd1d43fc91fff87d2fa96130417751cf7eaf59db1f78f13658503d961'),
+        ('const', '77981f08ef14296f66d92f590b481c656f8f2ebf6822410c758ae0f7f44b3e7d'),
+        ('asTypeOf', 'f57968b1b75d51d66c6cc7fe238c4a69eb68023fb5f1c76512f593921dd5bacc')):
+      self.assertEqual(definitions['Prelude.' + name].closure_digest, expected)
 
   def test_lazy_prelude(self):
     curry.reset(interpret='all', jit='off')

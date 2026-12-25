@@ -423,8 +423,8 @@ the same. You can read the digest before running the program:
     True
     >>> info.compilation.scheme
     'sprite-definitions-sha256-draft1'
-    >>> key = (entry.fullname, entry.closure_digest)
-    >>> len(key[1])
+    >>> entry_key = (entry.fullname, entry.closure_digest)
+    >>> len(entry_key[1])
     64
     >>> 'Prices.step' in entry.references
     True
@@ -439,6 +439,44 @@ The first read can parse the companion files of the modules it reaches.
 Sprite keeps the records and roll-ups until reset. Old metadata then raises
 ``StaleError``. If Sprite cannot verify the required text, for example
 for a saved object without its ICurry, it raises ``DefinitionUnavailableError``.
+
+Building a cache key
+^^^^^^^^^^^^^^^^^^^^
+
+For persistent results include the entry name and roll-up,
+``info.compilation.scheme``, ``info.compilation.build_digest``, the typed
+argument and result schema, the arguments and any additional producer
+identity you need.
+
+**A roll-up follows definitions, not arguments supplied by the caller.**
+For example, ``total :: Area a => [a] -> Int`` takes a hidden argument:
+the dictionary containing the methods of the chosen ``Area`` instance.
+Changing how ``Area Shape`` computes the area of a circle can change the
+answer without changing ``M.total.symbol.closure_digest``. Even the argument type's
+roll-up can miss the change: an orphan ``Area Bool`` instance lives in a
+module that defines neither ``Area`` nor ``Bool``.
+
+Choose one of two ways to include the instance:
+
+* Define a monomorphic wrapper in Curry, for example
+  ``shapeTotal :: [Shape] -> Int`` with ``shapeTotal xs = total xs``.
+  Use the wrapper's name and roll-up as the entry key. The compiler puts
+  the dictionary reference in the wrapper, so its roll-up covers the instance.
+* If you know which dictionaries the call supplies, keep the key for
+  ``total`` and add each dictionary's qualified name and roll-up in argument
+  order. Look up ``info.definitions[qualified_name].closure_digest`` in the
+  module defining that instance. Include any dictionaries used to build
+  those arguments too. The mapping lists definitions, not the choices
+  made for a particular call.
+
+Likewise, ``uses f x = f x`` names ``Prelude.apply`` but cannot name the
+callback you supply. Include its identity too, and account for replacement
+primitives and external state yourself. Cache multiple answers only when
+complete, in an order-independent set or map. Neither the first answer
+nor a prefix of a search is identified by the definitions.
+
+What the digests cover
+^^^^^^^^^^^^^^^^^^^^^^
 
 For a client that selects dependencies itself, ``definition_digest`` covers
 the function's own ICurry after translation and before backend optimization.
@@ -459,34 +497,57 @@ helper spellings for lookup. It includes calls, partial applications,
 constructors in patterns and named types in the interface signature.
 ``info.definitions`` is a read-only mapping of all ICurry functions,
 including private helpers. Unlike ``info.symbols`` it also lists instance
-dictionaries and method implementations. A constructor leads to its data
-type. For example,
+dictionaries and method implementations. Backend-generated names such as
+``_litfallbackN`` can appear in ``info.symbols`` without an ICurry definition.
+Reading ``closure_digest``, ``definition_digest`` or ``references`` on such
+a symbol raises ``DefinitionUnavailableError``.
+
+A constructor leads to its data type. For example,
 ``info.types['Token']`` in a module defining ``Token`` has the same three
 properties. Its own digest covers the ordered constructors and field types,
 type parameters and kinds, visibility, data versus newtype, and local
 instance schemes and implementations. Its references include field types
 and those instance functions. This covers explicit and derived instances
-without distinguishing how they were written. A change can invalidate
-clients of the type even if they never call the changed method.
+without distinguishing how they were written. These edges from types to
+local instances can pull a large part of the Prelude into one recursive
+group. A method change can invalidate clients of the type even if they
+never call that method.
 
 ``info.compilation`` is an immutable ``CompilationInfo``. Its ``scheme``
 names this experimental format; there is no promise across releases.
-Externals contribute their name and ``build_digest``, which fingerprints
-the installed runtime library, native and Python bindings (including
-shipped primitives) and the C++ generator's source fingerprint.
+An external contributes its name and ``build_digest``. A roll-up that
+reaches one therefore changes with the runtime build and can differ across
+platforms and wheels. Sprite fingerprints these installed inputs once per
+process, on first use (Python paths below are relative to ``curry``):
+
+* The runtime library, the native ``_curryrtbindings`` extension and
+  ``backends/cxx/curryrtbindings/__init__.py``.
+* The image and bytecode writers and LLVM emitter (``image.py``,
+  ``bytecode.py`` and ``llvmjit.py`` in ``backends/cxx``), and
+  ``lib/curryrt-helpers.bc`` when installed.
+* Python helpers for primitive arguments, results, streams and processes:
+  ``__init__.py``, ``expressions.py``, ``interpreter/conversions.py``,
+  ``interpreter/eval.py``, ``objects/terms.py``,
+  ``toolchain/flat2icurry/flatcurry.py``, ``typecheck/builder.py``,
+  ``typecheck/sigtable.py``, ``utility/procfork.py``,
+  ``utility/strings.py`` and ``utility/windowsjob.py``.
+* The C++ generator's source fingerprint: ``compiler.py``,
+  ``materialize.py`` and ``passthrough.py`` in ``backends/cxx``,
+  ``compiler.py`` and ``renderer.py`` in ``backends/generic``,
+  ``interpreter/optimize.py``, ``toolchain/_icurry2image.py``,
+  ``toolchain/_loadcurry.py`` and the Python files directly in ``icurry``,
+  ``icurry/analysis`` and ``icurry/types``.
+
+This is a fixed inventory, not a digest of all Python code, linked
+libraries, Python or LLVM versions, generated module images or objects,
+runtime registrations or external state. It assumes an unchanged installation
+for the life of the process.
+
 ``route``, ``route_version`` and ``frontend_version`` describe the current
 configuration. ``frontend_digest`` identifies the configured translation
 route when available, otherwise it is the empty string. These fields are
 not a receipt for the tools that produced the loaded module. The original
 options are unknown (``options`` is ``()``).
-
-For persistent results include the scheme, build, typed argument and
-result schema, arguments and any additional producer identity you need.
-``uses f x = f x`` names ``Prelude.apply`` but cannot name the callback
-you supply. Include its identity too, and account for replacement
-primitives and external state yourself. Cache multiple answers only when
-complete, in an order-independent set or map. Neither the first answer
-nor a prefix of a search is identified by the definitions.
 
 
 .. _io-streams:
