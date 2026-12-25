@@ -214,10 +214,10 @@ def recursive_assigns(bindings):
   later one is assigned after the fact.
   '''
   out = []
+  last_binding = {v: i for i, (v, _) in enumerate(bindings)}
   for i, (v, be) in enumerate(bindings):
-    later = set(w for w, _ in bindings[i:])
     for w, path in var_pos([], be):
-      if w in later:
+      if last_binding.get(w, -1) >= i:
         out.append(ic.INodeAssign(v, path, ic.IVar(w)))
   return out
 
@@ -307,22 +307,50 @@ def var_pos(rpos, e):
   '''
   The variables of an ICurry expression with their positions, in the order
   of the expression.  The walk keeps its own stack, so a nested application
-  of any depth needs no recursion.
+  of any depth needs no recursion. Parent links share path prefixes; only
+  a returned variable position materializes a path.
   '''
   out = []
-  stack = [(list(rpos), e)]
-  while stack:
-    rpos, e = stack.pop()
-    if isinstance(e, ic.IVar):
-      out.append((e.var, rpos))
-    elif isinstance(e, (ic.IVarAccess, ic.ILit)):
-      pass
-    elif isinstance(e, (ic.IFCall, ic.ICCall, ic.IFPCall, ic.ICPCall)):
-      for i in reversed(range(len(e.args))):
-        stack.append((rpos + [i], e.args[i]))
-    elif isinstance(e, ic.IOr):
-      stack.append((rpos + [1], e.rhs))
-      stack.append((rpos + [0], e.lhs))
+  prefix = list(rpos)
+  # Project the DAG onto edges that lead to variables. Repeated occurrences
+  # then visit only those edges, even when a shared node has many pure
+  # children. Completed nodes are keyed by identity, never structural hash.
+  relevant = {}
+  pending = [(e, None)]
+  while pending:
+    node, children = pending.pop()
+    key = id(node)
+    if key in relevant:
+      continue
+    if children is not None:
+      relevant[key] = [(i, child) for i, child in children
+                       if relevant[id(child)] is None or relevant[id(child)]]
+      continue
+    if isinstance(node, ic.IVar):
+      relevant[key] = None
+      continue
+    elif isinstance(node, (ic.IVarAccess, ic.ILit)):
+      relevant[key] = []
+      continue
+    elif isinstance(node, (ic.IFCall, ic.ICCall, ic.IFPCall, ic.ICPCall)):
+      children = list(enumerate(node.args))
+    elif isinstance(node, ic.IOr):
+      children = [(0, node.lhs), (1, node.rhs)]
     else:
-      raise TypeError('not an ICurry expression: %r' % (e,))
+      raise TypeError('not an ICurry expression: %r' % (node,))
+    pending.append((node, children))
+    pending.extend((child, None) for _, child in reversed(children))
+  stack = [(None, e)]
+  while stack:
+    position, e = stack.pop()
+    if isinstance(e, ic.IVar):
+      path = []
+      while position is not None:
+        position, i = position
+        path.append(i)
+      path.reverse()
+      out.append((e.var, prefix + path))
+    else:
+      for i, child in reversed(relevant[id(e)]):
+        stack.append(((position, i), child))
   return out
