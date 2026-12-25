@@ -132,6 +132,8 @@ def check_bounds(table):
       raise ValueError('ratio bound differs from declaration: ' + name)
     if row.get('status') not in ('met', 'known'):
       raise ValueError('invalid bound status: ' + name)
+    if 'work_status' in row and (row['work_status'] != 'met' or row['status'] != 'known'):
+      raise ValueError('invalid work override: ' + name)
     if row['status'] == 'known' and (type(row.get('issue')) is not int or row['issue'] <= 0):
       raise ValueError('known defect needs an issue number: ' + name)
   return table
@@ -227,13 +229,66 @@ def toolchain(home, compiler):
 
 def size_windows(probe, quick):
   first = probe.sizes
-  if quick and first[0] > 1 and probe.name != 'parse-list':
-    first = tuple(n // 2 for n in first)
-  # Cold parsing grows sharply: a 25% shift reproduces the slope in quick
-  # mode while leaving room for the rest of the suite's two-minute budget.
-  second = tuple(5 * n // 4 if quick and probe.name == 'parse-list' else 2 * n
-                 for n in first)
-  return first, second
+  if quick:
+    # Profile two preparations per size. Keep enough DAG layers to expose
+    # path expansion, but avoid large compiler and reset batches.
+    return (first[-2:] if probe.axis == 'D' else first[1:3]), ()
+  return first, tuple(2 * n for n in first)
+
+
+def analyze_work(report, probe):
+  """Quick gate: repeated work only, independent of the timing fitter."""
+  work = report['work']
+  if (tuple(w['size'] for w in work) != size_windows(probe, True)[0] or
+      any(len(w['runs']) != 2 for w in work)):
+    raise ValueError('incomplete work curve')
+  evidence = work_evidence(work, probe.bound)
+  def totals(point):
+    return [r['total'] for r in point['runs']]
+  small, large = map(totals, work)
+  if min(*small, *large) <= 0:
+    raise ValueError('missing profile counts')
+  axis = 'output_size' if probe.output else 'size'
+  a, b = (w[axis] for w in work)
+  if not 0 < a < b:
+    raise ValueError('invalid work axis')
+  # Even very small constant-cost reads must not grow. Use the conservative
+  # ratio across preparations; named counters also catch hidden hot spots.
+  ratio = min(large) / max(small)
+  if ratio > expected(probe.bound, b) / expected(probe.bound, a) * (b / a) ** 0.2:
+    evidence.append(dict(function='total calls', counts=[small, large], ratio=ratio))
+  if probe.ratio_limit:
+    controls = report['control_work']
+    if [p['size'] for p in controls] != [p['size'] for p in work]:
+      raise ValueError('mismatched control sizes')
+    # A list copy is one native call regardless of length. Its count is
+    # not a per-item denominator. Check the fast paths directly instead
+    # of treating time-derived thresholds as call budgets.
+    if probe.name == 'qualified-traversal':
+      control = totals(controls[-1])
+      if min(large) > probe.ratio_limit * max(control):
+        evidence.append(dict(function='qualified calls', counts=large,
+                             control_counts=control, ratio=min(large) / max(control)))
+    else:
+      forbidden = {'constructor-ratio': 'TypedProblem.__init__',
+                   'goal-list-ratio': 'Problem._enter_lit'}[probe.name]
+      for point in work:
+        counts = [r['calls'].get(forbidden, 0) for r in point['runs']]
+        if min(counts):
+          evidence.append(dict(function=forbidden, counts=counts, size=point['size']))
+  return dict(flagged=bool(evidence), evidence=evidence, counts=[small, large],
+              ratios=[ratio])
+
+
+def work_verdict(analysis, row):
+  known = row.get('work_status', row['status']) == 'known'
+  if not analysis['flagged']:
+    return 'stale' if known else 'met'
+  # An outstanding qualified/bound ratio does not excuse superlinear growth.
+  if row.get('ratio_limit') and any(e['function'] != 'qualified calls'
+                                    for e in analysis['evidence']):
+    return 'new-defect'
+  return 'known' if known else 'new-defect'
 
 
 def run(args, settings, programs):
@@ -247,7 +302,7 @@ def run(args, settings, programs):
                               json.loads((DATA / 'api-inventory.json').read_text()))
   bounds = check_bounds(json.loads((DATA / 'api-bounds.json').read_text()))
   start = time.monotonic()
-  deadline = start + (115 if args.quick else 590)
+  deadline = None if args.quick else start + 590
   meta = settings.metadata()
   meta['api_toolchain'] = toolchain(settings.sprite_home, meta['compiler'])
   meta['frontend'] = meta['api_toolchain']['frontend_version']
@@ -270,15 +325,17 @@ def run(args, settings, programs):
     for index, name in enumerate(programs):
       probe, row = BY_NAME[name], bounds[name]
       sizes, confirmation_sizes = size_windows(probe, args.quick)
-      count = min(args.repeat, 3) if args.quick else args.repeat
+      count = 2 if args.quick else args.repeat
+      warmup = 1 if args.quick else args.warmup
       samples, windows = [], []
       def window(ns, profiling=False):
-        remaining = deadline - time.monotonic()
+        remaining = settings.timeout if args.quick else deadline - time.monotonic()
         if remaining <= 0:
           raise TimeoutError('API suite budget exhausted')
         result = measure.run_command([settings.python, str(CHILD), name,
             '--sizes', ','.join(map(str, ns)), '--repeat', str(count),
-            '--warmup', str(args.warmup)] + (['--profile'] if profiling else []),
+            '--warmup', str(warmup)] + (['--work-only'] if args.quick else
+                                       ['--profile'] if profiling else []),
             env=env, cwd=ROOTDIR, timeout=min(settings.timeout, remaining),
             cap=settings.cap)
         sample = records.sample(result)
@@ -286,21 +343,28 @@ def run(args, settings, programs):
         if result.status != 'ok':
           raise ValueError(result.error)
         report = measure.parse_json(result.stdout)
-        if not report or len(report.get('points', [])) != len(ns):
+        if not report or len(report.get('work' if args.quick else 'points', [])) != len(ns):
           raise ValueError('API child did not return its curve')
         sample['extra']['api'] = report
-        sample['eval_wall'] = report['points'][-1]['median']
-        sample['eval_wall_clock'] = 'wall'
-        report['analysis'] = analyze(report['points'], probe.bound, probe.ratio_limit)
+        if args.quick:
+          report['analysis'] = analyze_work(report, probe)
+        else:
+          sample['eval_wall'] = report['points'][-1]['median']
+          sample['eval_wall_clock'] = 'wall'
+          report['analysis'] = analyze(report['points'], probe.bound, probe.ratio_limit)
         windows.append(report)
         return report
       error = None
       try:
         first = window(sizes)
-        second = window(confirmation_sizes, True) if first['analysis']['flagged'] else None
-        evidence = (ratio_evidence(second['work'], second['control_work']) if probe.ratio_limit
-                    else work_evidence(second['work'], probe.bound)) if second else []
-        state = verdict(first['analysis'], second['analysis'] if second else None, evidence, row)
+        if args.quick:
+          evidence = first['analysis']['evidence']
+          state = work_verdict(first['analysis'], row)
+        else:
+          second = window(confirmation_sizes, True) if first['analysis']['flagged'] else None
+          evidence = (ratio_evidence(second['work'], second['control_work']) if probe.ratio_limit
+                      else work_evidence(second['work'], probe.bound)) if second else []
+          state = verdict(first['analysis'], second['analysis'] if second else None, evidence, row)
       except (ValueError, TimeoutError) as exc:
         error, state, evidence = str(exc), 'error', []
       if not samples:
@@ -312,23 +376,23 @@ def run(args, settings, programs):
         if windows:
           item_meta['api_mode'] = windows[0]['mode']
           workload = dict(probe=asdict(probe), sizes=sizes, repeat=count,
-                          warmup=args.warmup, cache=windows[0]['cache'], driver=hashlib.sha256(CHILD.read_bytes()).hexdigest())
+                          warmup=warmup, cache=windows[0]['cache'], driver=hashlib.sha256(CHILD.read_bytes()).hexdigest())
           item_meta['api_workload'] = workload
           item_meta['api_identity'] = identity(item_meta, workload)
         record = records.summarize('api', name, 'cxx',
             item_meta.get('api_identity'), samples[:1], item_meta,
-            label=args.label, warmup=args.warmup, commit=commit)
+            label=args.label, warmup=warmup, commit=commit)
         # The comparison metric is always the first window's largest size.
-        record['eval_wall'] = windows[0]['points'][-1]['median'] if windows else None
+        record['eval_wall'] = windows[0]['points'][-1]['median'] if windows and not args.quick else None
       if index == 0:
         record['meta']['api_inventory'] = inventory
       record['api'] = dict(probe=asdict(probe), verdict=state, windows=windows,
                            evidence=evidence, bound_record=row,
                            confirmation_processes=samples[1:],
                            reproducer='tests/lib/benchmarks/api_probe.py ' + name +
-                           ' --sizes ' + ','.join(map(str, confirmation_sizes)) +
-                           ' --repeat ' + str(count) + ' --warmup ' + str(args.warmup) +
-                           ' --profile')
+                           ' --sizes ' + ','.join(map(str, confirmation_sizes or sizes)) +
+                           ' --repeat ' + str(count) + ' --warmup ' + str(warmup) +
+                           (' --work-only' if args.quick else ' --profile'))
       if fails(state, args.strict_known):
         record.update(status='fail', error=error or ('stale known entry' if state == 'stale' else 'new API defect'))
         failed += 1
@@ -340,7 +404,8 @@ def run(args, settings, programs):
       record['meta']['load_end'] = list(os.getloadavg()) if hasattr(os, 'getloadavg') else None
       records.write(out, record)
       out.flush()
-      curves = '; '.join('p=%.3f last=%.2fx' % (w['analysis']['exponent'],
+      curves = '; '.join('calls=%s' % w['analysis']['counts'] if args.quick else
+                            'p=%.3f last=%.2fx' % (w['analysis']['exponent'],
                             w['analysis']['ratios'][-1]) +
                             (' pair=%.2fx/%.2fx' % (w['analysis']['comparison_ratios'][-1], probe.ratio_limit)
                              if probe.ratio_limit else '') for w in windows)

@@ -444,7 +444,8 @@ def profile(probe, n, ctx, control=False):
     from curry.utility.readcurry import lex
     original = lex.tokenize_number
     suffix_bytes = 0
-    counts_suffix = 're.match(NUMBER, text[i:])' in inspect.getsource(original)
+    counts_suffix = (probe.name == 'parse-list' and
+                     're.match(NUMBER, text[i:])' in inspect.getsource(original))
     def counted_number(text, i, iend):
       nonlocal suffix_bytes
       if counts_suffix:
@@ -458,14 +459,20 @@ def profile(probe, n, ctx, control=False):
       lex.tokenize_number = original
     after = dict(ctx.c.stats()).get('steps', 0)
     check(value)
+    # Count callees, including builtins and the Python controls. Never depend
+    # on a caller frame (comprehensions are inlined starting with 3.12).
     calls = {}
+    total = 0
     for entry in profiler.getstats():
+      total += entry.callcount
       key = label(entry.code)
       if key:
         calls[key] = calls.get(key, 0) + entry.callcount
+        if entry.code.co_qualname in ('TypedProblem.__init__', 'Problem._enter_lit'):
+          calls[entry.code.co_qualname] = entry.callcount
     if suffix_bytes:
       calls[label(original.__code__) + ':suffix-bytes'] = suffix_bytes
-    runs.append({'calls': calls, 'steps': after - before})
+    runs.append({'calls': calls, 'total': total, 'steps': after - before})
   result = {'size': n, 'runs': runs}
   if probe.output:
     result['output_size'] = len(value)
@@ -498,6 +505,7 @@ def main(argv=None):
   parser.add_argument('--repeat', type=int, default=5)
   parser.add_argument('--warmup', type=int, default=1)
   parser.add_argument('--profile', action='store_true')
+  parser.add_argument('--work-only', action='store_true')
   args = parser.parse_args(argv)
   probe = BY_NAME[args.probe]
   sizes = tuple(map(int, args.sizes.split(','))) if args.sizes else probe.sizes
@@ -506,18 +514,29 @@ def main(argv=None):
   if probe.name == 'parse-list':
     os.environ['SPRITE_CACHE_FILE'] = ''
   with tempfile.TemporaryDirectory(prefix='api-sweep-') as directory:
+    if probe.name == 'parse-list-warm' and not os.environ.get('SPRITE_CACHE_FILE'):
+      os.environ['SPRITE_CACHE_FILE'] = str(Path(directory) / 'icurry.db')
     ctx = Context(directory)
     report = {'mode': mode(ctx), 'points': [], 'work': []}
     resolution = time.get_clock_info('perf_counter').resolution
     report['cache'] = dict(policy=probe.cache,
                            icurry_enabled=bool(os.environ.get('SPRITE_CACHE_FILE')))
-    for n in sizes:
+    if args.work_only:
+      for n in sizes:
+        call, check, _ = probe.prepare(n, ctx)
+        check(call())
+        report['work'].append(profile(probe, n, ctx))
+        if probe.ratio_limit:
+          report.setdefault('control_work', []).append(profile(probe, n, ctx, True))
+      print(json.dumps(report))
+      return 0
+    for index, n in enumerate(sizes):
       population_before = len(ctx.c.modules)
       factory = lambda: probe.prepare(n, ctx)
       control_factory = lambda: prepare_control(probe, n, ctx)
       # Alternate side order across sizes to avoid always favoring one side.
       control = None
-      if probe.ratio_limit and sizes.index(n) % 2:
+      if probe.ratio_limit and index % 2:
         control, _ = measure_point(control_factory, 1, args.repeat, args.warmup, resolution)
       point, result = measure_point(factory, probe.batch, args.repeat, args.warmup, resolution)
       point['module_populations'] = [population_before, len(ctx.c.modules)]

@@ -1,8 +1,10 @@
-"""API sweep rules use synthetic data, never measured-time assertions."""
+"""Real work-count sweep and synthetic tests of the timing diagnostics."""
 import cytest # from ./lib; must be first
 import copy
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 import curry
 from benchmarks import api, records, run, suites
@@ -65,7 +67,7 @@ class TestApiSweep(unittest.TestCase):
   def test_known_table(self):
     table = json.loads((api.DATA / 'api-bounds.json').read_text())
     api.check_bounds(table)
-    table['held-eval'].pop('issue')
+    table['held-eval']['status'] = 'known'
     with self.assertRaisesRegex(ValueError, 'issue number'):
       api.check_bounds(table)
 
@@ -81,7 +83,39 @@ class TestApiSweep(unittest.TestCase):
   def test_parser_windows(self):
     probe = next(p for p in PROBES if p.name == 'parse-list')
     self.assertEqual(api.size_windows(probe, False)[1], (128,256,512,1024))
-    self.assertEqual(api.size_windows(probe, True), ((64,128,256,512), (80,160,320,640)))
+    self.assertEqual(api.size_windows(probe, True), ((128,256), ()))
+
+  def test_quick_sweep(self):
+    states = {}
+    def collect(out, record):
+      states[record['program']] = record['api']['verdict']
+      self.assertIsNone(record['eval_wall'])
+    with tempfile.TemporaryDirectory(dir=api.DATA.parents[1] / '.cache') as tmp, \
+         patch.dict(os.environ, TMPDIR=tmp), \
+         patch.object(records, 'commit', return_value=None), \
+         patch.object(records, 'write', collect):
+      status = run.main(['-s', 'api', '--quick', '-e',
+                         'SPRITE_INTERPRETER_FLAGS=interpret:new,jit:off'])
+    self.assertEqual(set(states), {p.name for p in PROBES})
+    self.assertEqual(status, 0, states)
+
+  def test_small_work_counts(self):
+    probe = api.BY_NAME['module-attribute']
+    work = [dict(size=n, runs=[dict(total=k, calls={}, steps=0)] * 2)
+            for n, k in ((128, 7), (256, 14))]
+    self.assertTrue(api.analyze_work(dict(work=work), probe)['flagged'])
+    work[1]['runs'][0]['total'] = 7
+    self.assertFalse(api.analyze_work(dict(work=work), probe)['flagged'])
+
+  def test_fast_path_counts(self):
+    table = json.loads((api.DATA / 'api-bounds.json').read_text())
+    for name, callee in [('constructor-ratio', 'TypedProblem.__init__'),
+                         ('goal-list-ratio', 'Problem._enter_lit')]:
+      probe = api.BY_NAME[name]
+      work = [dict(size=n, runs=[dict(total=n, calls={callee:n}, steps=0)] * 2)
+              for n in api.size_windows(probe, True)[0]]
+      analysis = api.analyze_work(dict(work=work, control_work=work), probe)
+      self.assertEqual(api.work_verdict(analysis, table[name]), 'new-defect')
 
   def test_ratio_rule(self):
     points = self.points([8,16,32,64], [800,1600,3200,6400])

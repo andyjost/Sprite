@@ -1,48 +1,42 @@
 {
   "held-eval": {
     "bound": "O(n)",
-    "status": "known",
-    "issue": 476
+    "status": "met"
   },
   "held-solve": {
     "bound": "O(n)",
-    "status": "known",
-    "issue": 476
+    "status": "met"
   },
   "parse-list": {
     "bound": "O(n)",
     "status": "known",
-    "issue": 477
+    "issue": 477,
+    "work_status": "met",
+    "evidence": "Cold timing still flags with an unpatched front end. Enforce linear Python work independently."
   },
   "constructor-scalar": {
     "bound": "O(n)",
-    "status": "known",
-    "issue": 478
+    "status": "met"
   },
   "term-scalar": {
     "bound": "O(n)",
-    "status": "known",
-    "issue": 478
+    "status": "met"
   },
   "goal-list": {
     "bound": "O(n)",
-    "status": "known",
-    "issue": 479
+    "status": "met"
   },
   "module-attribute": {
     "bound": "O(1)",
-    "status": "known",
-    "issue": 480
+    "status": "met"
   },
   "instance-check": {
     "bound": "O(1)",
-    "status": "known",
-    "issue": 480
+    "status": "met"
   },
   "held-application": {
     "bound": "O(1)",
-    "status": "known",
-    "issue": 481
+    "status": "met"
   },
   "shared-hash": {
     "bound": "O(n)",
@@ -77,8 +71,7 @@
   },
   "fresh-records": {
     "bound": "O(n log n)",
-    "status": "known",
-    "issue": 474
+    "status": "met"
   },
   "choice": {
     "bound": "O(n)",
@@ -175,14 +168,15 @@
   "parse-list-warm": {
     "bound": "O(n)",
     "status": "met",
-    "issue": 477,
-    "evidence": "Annotated repeated-text control only; does not verify #477."
+    "evidence": "Annotated repeated-text control only."
   },
   "constructor-ratio": {
     "bound": "O(n)",
     "ratio_limit": 625,
     "status": "known",
     "issue": 478,
+    "work_status": "met",
+    "evidence": "The time ratio still flags. Enforce linear work and no per-call type inference independently.",
     "reference_control_seconds": 4.8e-08,
     "target_seconds": 3e-05,
     "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
@@ -190,8 +184,7 @@
   "goal-list-ratio": {
     "bound": "O(n)",
     "ratio_limit": 1250,
-    "status": "known",
-    "issue": 479,
+    "status": "met",
     "reference_control_seconds": 1.6e-09,
     "target_seconds": 2e-06,
     "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
