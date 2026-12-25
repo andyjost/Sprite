@@ -219,7 +219,10 @@ for source in sorted(library.rglob('*.curry')):
   names.append(name)
 print(json.dumps(names))
 ''')
-      self.assertEqual(len(json.loads(output)), 30)
+      names = json.loads(output)
+      self.assertEqual(len(names), 32)
+      self.assertIn('Data.Hash', names)
+      self.assertIn('Data.FloatBits', names)
 
   def test_inlined_choice(self):
     with tempfile.TemporaryDirectory() as directory:

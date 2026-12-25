@@ -9,6 +9,7 @@ from unittest import mock
 import curry, importlib.machinery, importlib.util, itertools, json, logging
 import os, re, runpy, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unit_modules_review import copytree_excluding_pch
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
 
@@ -55,6 +56,7 @@ class TestStagedLibrary(cytest.TestCase):
     if config.frontend_version() != '3.1.0' or config.curry_frontend() is None:
       self.skipTest('regeneration needs current-pair FlatCurry')
     from curry.toolchain import flat2icurry as f2i
+    from frontend_compat import library_icy_form
     root = Path(SOURCE_ROOT) / 'curry/lib'
     finder = f2i.InterfaceFinder([config.system_curry_path()],
         [config.frontend_subdir(), config.intermediate_subdir()])
@@ -71,7 +73,11 @@ class TestStagedLibrary(cytest.TestCase):
                 config.analysis_subdir() / rel.with_suffix('.fcy'))
       expected = source.parent / '.curry/sprite-pakcs-3.10.0' / (source.stem + '.icy')
       result = f2i.showterm(f2i.translate_file(str(flat), finder, icurry_compat=False))
-      self.assertEqual(result.encode(), expected.read_bytes(), str(rel))
+      # cau-placc/curry-frontend#154: only unpatched Prelude.pi differs.
+      name = '.'.join(rel.with_suffix('').parts)
+      form = library_icy_form(name, expected.read_bytes(), result.encode())
+      if name == 'Prelude':
+        print('Regenerated Prelude comparison: ' + form)
 
   def test_pinned_image_is_derived_from_icurry(self):
     from curry.backends.cxx import image
@@ -225,7 +231,7 @@ class TestStagedLibrary(cytest.TestCase):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
       source, prefix = root / 'source', root / 'prefix'
-      shutil.copytree(config.prefix(), prefix, symlinks=True)
+      copytree_excluding_pch(config.prefix(), prefix, symlinks=True)
       (source / 'src').mkdir(parents=True)
       for name in ('python', 'curryrt', 'export'):
         (source / 'src' / name).symlink_to(Path(SOURCE_ROOT) / 'src' / name,
@@ -235,10 +241,18 @@ class TestStagedLibrary(cytest.TestCase):
       for name in ('Prelude.curry', 'LICENSE', 'NOTICE'):
         shutil.copy2(Path(SOURCE_ROOT) / 'curry/lib' / name, lib / name)
       shutil.copytree(Path(SOURCE_ROOT) / 'curry/lib/.curry', lib / '.curry')
+      # The stage also builds containers, whose sources need Data.Maybe.
+      (lib / 'Data').mkdir()
+      shutil.copy2(Path(SOURCE_ROOT) / 'curry/lib/Data/Maybe.curry', lib / 'Data/Maybe.curry')
+      pins = lib / 'Data/.curry/sprite-pakcs-3.10.0'
+      pins.mkdir(parents=True)
+      for product in (Path(SOURCE_ROOT) / 'curry/lib/Data/.curry/sprite-pakcs-3.10.0').glob('Maybe.*'):
+        shutil.copy2(product, pins / product.name)
+      shutil.copytree(Path(SOURCE_ROOT) / 'curry/containers', source / 'curry/containers')
       (lib / 'A.curry').write_text(
           'module A where\nf :: Int\nf = 1\noldExport :: Int\noldExport = 0\n')
       (lib / 'B.curry').write_text('module B where\nimport A\nmain :: Int\nmain = f\n')
-      (prefix / 'sysconfig/currylib_module_names').write_text('Prelude A B\n')
+      (prefix / 'sysconfig/currylib_module_names').write_text('Prelude Data.Maybe A B\n')
       (prefix / 'sysconfig/currylib_unsupported_modules').write_text('')
       # Start with no library products, including in the build's own prefix.
       # An incremental stage can hide private publication of missing objects.

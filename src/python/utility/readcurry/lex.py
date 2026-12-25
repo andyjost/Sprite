@@ -78,19 +78,19 @@ def qescape(text, chars, j):
     chars.append(NAMED_ESC[text[j:j+2]])
     return 2
 
-  match = re.match(ASCII, text[j:])
+  match = ASCII.match(text, j)
   if match:
     chars.append(chr(ASCII_CODES[match.group(1)]))
-    return match.end()
+    return match.end() - j
 
   for pattern, base in [(DEC, 10), (OCTAL, 8), (UNICODE, 16)]:
-    match = re.match(pattern, text[j:])
+    match = pattern.match(text, j)
     if match:
       digits = match.group(1)
       if digits == '000':
         raise ValueError('Invalid escape sequence: %s' % r'\000')
       chars.append(chr(int(digits, base=base)))
-      return match.end()
+      return match.end() - j
   raise ValueError('Invalid escape sequence: %s ...' % text[j:j+8])
 
 def tokenize_quoted(text, j, iend, token_type, endquote):
@@ -111,8 +111,8 @@ def tokenize_quoted(text, j, iend, token_type, endquote):
 # exponent, e.g., 5, -5, 1.5, 1.0e-5.
 NUMBER = re.compile(r'(-?\d+(\.\d*)?([eE][-+]?\d+)?)')
 def tokenize_number(text, i, iend):
-  match = re.match(NUMBER, text[i:])
-  return i+match.end(), NumberToken(match.group(1))
+  match = NUMBER.match(text, i)
+  return match.end(), NumberToken(match.group(1))
 
 def is_sign(text, i, iend, prev):
   '''
@@ -125,7 +125,9 @@ def is_sign(text, i, iend, prev):
     return False
   return prev is None or (isinstance(prev, DelimiterToken) and prev in '([,')
 
-def tokenize(text):
+NONFINITE = re.compile(r'-?(?:Infinity|NaN)(?![\w\'])')
+
+def tokenize(text, *, nonfinite=False):
   i = 0
   iend = len(text)
   prev = None
@@ -141,6 +143,9 @@ def tokenize(text):
       i, tok = tokenize_quoted(text, i, iend, CharToken, "'")
     elif c == '"':
       i, tok = tokenize_quoted(text, i, iend, StringToken, '"')
+    elif nonfinite and (match := NONFINITE.match(text, i)):
+      tok = NumberToken(match.group())
+      i = match.end()
     elif c.isdigit() or (c == '-' and is_sign(text, i, iend, prev)):
       i, tok = tokenize_number(text, i, iend)
     else:
@@ -150,10 +155,12 @@ def tokenize(text):
         , (FREEVAR    , FreevarToken)
         , (OPERATOR   , OperatorToken)
         ]:
-        m = re.match(pattern, text[i:])
+        # Match at the cursor without copying the remaining input per token.
+        # Suffix slices make reading a nested list quadratic in its size.
+        m = pattern.match(text, i)
         if m:
           tok = TokenType(m.group(1))
-          i += m.end()
+          i = m.end()
           break
       else:
         assert False

@@ -47,8 +47,8 @@ def shipped_request(arguments):
       modules.append(argument)
   if not modules or not suffixes or outdir != Path('.curry') / config.analysis_subdir():
     return False
-  library = Path(config.system_curry_path()).resolve()
-  search.append(library)
+  libraries = [Path(root).resolve() for root in config.installed_curry_paths()]
+  search.extend(libraries)
   for module in modules:
     name = module.removesuffix('.curry')
     path = Path(name).parent / Path(*Path(name).name.split('.'))
@@ -57,10 +57,10 @@ def shipped_request(arguments):
                   if (root / Path(str(path) + suffix)).is_file()), None)
     if found is None:
       return False
-    try:
-      relative = found.resolve().relative_to(library)
-    except ValueError:
+    library = next((root for root in libraries if found.resolve().is_relative_to(root)), None)
+    if library is None:
       return False
+    relative = found.resolve().relative_to(library)
     # Stock readers use the top of the module hierarchy as the product root.
     if relative.with_suffix('') != path:
       return False

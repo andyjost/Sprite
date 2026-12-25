@@ -198,7 +198,7 @@ def spec_of(*args):
   application and any other list as a Curry list; a tuple; a free marker;
   a choice marker as a call of ``Prelude.?``; an iterator.
   '''
-  from ..objects.terms import Term, ValueList
+  from ..objects.terms import Term, ValueList, _ScalarValues
   from ..objects.classes import constructor_term
   if args:
     args = (constructor_term(args[0]), *args[1:])
@@ -215,6 +215,8 @@ def spec_of(*args):
         'invalid arguments after %r' % (args[0],) if args else 'no expression'
       )
   arg = args[0]
+  if isinstance(arg, _ScalarValues):
+    return List(arg.forms())
   if isinstance(arg, Spec):
     return arg
   if isinstance(arg, CurryNodeInfo):
@@ -292,6 +294,7 @@ class Problem:
     self.knowns = []
     self.iters = []
     self._markers = {}
+    self._ground_types = {}
     self._env_vars = []
     self._current = None
     self._newtypes = {}
@@ -515,7 +518,7 @@ class Problem:
 
   def _unify(self, actual, expected, spec):
     try:
-      unify.unify(actual, expected, self.arity, self._on_bind)
+      unify.unify(actual, expected, self.arity, self._on_bind, self._ground_types)
     except unify.UnifyError as err:
       raise self._mismatch(spec, actual, expected, err) from None
 
@@ -965,9 +968,13 @@ class Problem:
       if not live:
         return
       naming = Naming()
-      zonk(self.root.type, naming, self.arity)
-      on_vars = [p for p in live if isinstance(whnf(p.term, self.arity), Var)]
-      others = [p for p in live if p not in on_vars]
+      on_vars, others = [], []
+      first_specs = {}
+      for pred in live:
+        var, direct = self._head_var(pred)
+        (on_vars if direct else others).append(pred)
+        if var is not None:
+          first_specs.setdefault(var, pred.spec)
       kwds = dict(what=self.what, hint=self.hint, type_arity=self.arity)
       try:
         try:
@@ -986,10 +993,7 @@ class Problem:
       for index, name in d.substitution.items():
         leaf = naming.leaf(index)
         if isinstance(leaf, Var) and leaf.find().binding is None:
-          spec = next(
-              (p.spec for p in live if self._head_var(p)[0] is leaf.find())
-            , self.root
-            )
+          spec = first_specs.get(leaf.find(), self.root)
           self._current = spec
           self._unify(leaf, tcons(name), spec)
 

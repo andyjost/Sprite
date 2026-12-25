@@ -6,13 +6,59 @@ and Python.
 from .. import backends, exceptions, inspect
 from ..toolchain.flat2icurry import flatcurry as fc
 import numbers
+from collections.abc import Mapping
 from contextvars import ContextVar
+from functools import cached_property
 
 __all__ = ['currytype', 'topython', 'unbox']
 
 LIST = ('Prelude', '[]')
 CHAR = ('Prelude', 'Char')
 _conversion = ContextVar('python_value_conversion', default=None)
+
+
+class _FreeVars(Mapping):
+  """Shared metadata edges; flatten only the map a caller actually reads."""
+  def __init__(self, parts):
+    self.parts = tuple(parts)
+    self.flat = None
+
+  def _leaves(self, reverse=False):
+    seen, stack = set(), [self]
+    while stack:
+      part = stack.pop()
+      if id(part) in seen:
+        continue
+      seen.add(id(part))
+      if isinstance(part, _FreeVars):
+        stack.extend(part.parts if reverse else reversed(part.parts))
+      else:
+        yield part
+
+  def _materialize(self):
+    if self.flat is None:
+      # First occurrence fixes insertion order; last occurrence fixes value,
+      # just as successive dict.update calls did. Each pass visits a shared
+      # metadata node once, even when different variables have the same name.
+      result = {}
+      for leaf in self._leaves():
+        result.update(leaf)
+      last = {}
+      for leaf in self._leaves(reverse=True):
+        for name, value in leaf.items():
+          last.setdefault(name, value)
+      result.update(last)
+      self.flat = result
+    return self.flat
+
+  def __iter__(self):
+    return iter(self._materialize())
+
+  def __len__(self):
+    return len(self._materialize())
+
+  def __getitem__(self, name):
+    return self._materialize()[name]
 
 
 class _TypeKeys:
@@ -55,14 +101,131 @@ class _Memo(dict):
   def __init__(self):
     super().__init__()
     self.type_keys = _TypeKeys()
+    self.arguments = {}
+    self.sources = {}
+    self.metadata = {}
+    self.dependencies = {}
+
+
+def _check_value_source(value, state):
+  """Discover dependencies once; recheck their owners for each source memo."""
+  from ..objects.terms import Data, check_term
+  from ..utility.procfork import check
+  check()
+  memo = state[0].dependencies
+  dependencies = memo.get(id(value))
+  if dependencies is None:
+    found, seen = {}, set()
+    stack = [value]
+    while stack:
+      item = stack.pop()
+      if id(item) in seen:
+        continue
+      seen.add(id(item))
+      if isinstance(item, Data):
+        # Only conversion-owned immutable results reach this walk. Their
+        # forms contain their constructor and the same children as these
+        # value arguments; literal wrappers add no dependencies. Keep the
+        # first term for each owner/session, preserving stale diagnostics.
+        symbol = getattr(item, '.symbol')
+        key = id(item._interp), id(item._session), id(symbol._module)
+        found.setdefault(key, item)
+        stack.extend(reversed(item._value_args))
+      elif isinstance(item, tuple):
+        stack.extend(reversed(item))
+    dependencies = memo[id(value)] = tuple(found.values())
+  modules = set()
+  for item in dependencies:
+    check_term(item, modules)
+
+
+def _value_source(interp, value, memo):
+  """Rebuild source forms, sharing snapshots within one converted result."""
+  from ..objects.terms import Term, ValueList, _ScalarValues, _convert
+  state = _conversion.get()
+  root = [None]
+  stack = [(value, root, 0, False)]
+  while stack:
+    value, target, index, finish = stack.pop()
+    if finish:
+      if isinstance(value, tuple):
+        target[index] = tuple(target[index])
+      # Conversion owns its containers until publication. Outside that
+      # scope a caller can mutate a list between snapshots.
+      if state is not None or all(
+          isinstance(x, Term) or type(x) in (bool, int, float, str)
+          or id(x) in memo
+          for x in value):
+        memo[id(value)] = value, target[index]
+    elif id(value) in memo:
+      target[index] = memo[id(value)][1]
+    elif isinstance(value, (tuple, list)):
+      scalars = _ScalarValues.of(value)
+      if scalars is not None:
+        target[index] = scalars
+        if state is not None:
+          memo[id(value)] = value, scalars
+        continue
+      if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
+        # Keep the source converter's exact validation and error.
+        target[index] = _convert(interp, value)
+        continue
+      children = ValueList([None] * len(value))
+      target[index] = children
+      if state is not None or isinstance(value, tuple):
+        stack.append((value, target, index, True))
+      stack.extend((value[i], children, i, False)
+          for i in reversed(range(len(value))))
+    elif isinstance(value, Term) and state is not None and id(value) in state[1]:
+      _check_value_source(value, state)
+      # Only this source memo can reuse a successful owner check.
+      memo[id(value)] = value, value
+      target[index] = value
+    else:
+      target[index] = _convert(interp, value, memo if state is not None else None)
+  return root[0]
+
+
+def _value_metadata(args, sources, retained):
+  """Keep ordered edges, including repeated edges to shared containers."""
+  from ..objects.terms import Term
+  root = []
+  memo = {}
+  stack = [(arg, root, False) for arg in reversed(args)]
+  while stack:
+    arg, parts, finish = stack.pop()
+    if finish:
+      arg.parts = tuple(parts)
+    elif isinstance(arg, Term):
+      parts.append(arg._free_vars)
+    elif isinstance(arg, (list, tuple)):
+      key = id(arg)
+      found = memo.get(key)
+      if found is None and key in retained:
+        found = retained[key][1]
+      if found is not None:
+        parts.append(found)
+        continue
+      children = []
+      # Finish after the children, retaining a node for every container.
+      found = _FreeVars(())
+      memo[key] = found
+      # Pin retained inputs. For borrowed snapshots only retain containers
+      # whose source form is also reusable.
+      if sources is None or key in sources:
+        retained[key] = arg, found
+      parts.append(found)
+      stack.append((found, children, True))
+      stack.extend((child, children, False) for child in reversed(arg))
+  return _FreeVars(root)
 
 
 def _immutable(value, completed):
-  from ..objects.terms import Data
   # Exact builtins cannot carry attributes. Char is a str subclass with
   # user-writable state, so neither it nor a container holding it is safe.
   if type(value) in (bool, int, float, str):
     return True
+  from ..objects.terms import Data
   if isinstance(value, tuple):
     children = value
   elif isinstance(value, Data):
@@ -148,7 +311,14 @@ class ToPython(object):
     self.variable = variable
     self.interp = interp
     self.native = native
-    self.expression_symbols = _expression_symbols(interp)
+    # Private, constant-cost route counters: native entries and Python calls.
+    self._routes = [0, 0]
+
+  @cached_property
+  def expression_symbols(self):
+    # Scalars and native containers never resolve a constructor. In particular,
+    # parsing another scalar must not index all earlier expression modules.
+    return _expression_symbols(self.interp)
 
   def _symbol(self, info):
     from ..typecheck.builder import symbol_map
@@ -156,15 +326,14 @@ class ToPython(object):
   def __call__(self, value, convert_strings=True, typeexpr=None):
     '''Convert one value.'''
     value = getattr(value, 'target', value)
-    # Context-local state also covers separate native fallback calls. Nested
-    # conversions get their own memo, and concurrent callers never share it.
-    # Plain native values need no result memo or retained node wrappers.
-    # Initialize them only if conversion reaches the Python fallback.
+    # One result (including its bindings) owns one memo. Nested conversions
+    # get a separate context; native fallback shares this call's Python memo.
     token = _conversion.set(None)
     try:
       if self.native and isinstance(value, backends.Node):
         from ..backends.cxx import curryrtbindings as curryrt
         from ..objects.terms import Char
+        self._routes[0] += 1
         return curryrt.convert_value(value, self._python, Char,
             _native_list_type, _component_types, convert_strings, typeexpr, _TypeKeys)
       return self._python(value, convert_strings, typeexpr)
@@ -173,24 +342,29 @@ class ToPython(object):
 
   def _python(self, value, convert_strings=True, typeexpr=None):
     '''The reference conversion, also used for unsupported native subterms.'''
+    self._routes[1] += 1
     state = _conversion.get()
     if state is None:
       state = (_Memo(), {}, {})
       _conversion.set(state)
     memo, immutable, pins = state
+    from ..common import T_FWD
+    from ..objects.terms import Data, _write_term
     def frame(node, ty):
       node = getattr(node, 'target', node)
-      if self.variable is not None:
-        from ..typecheck.builder import _follow
-        node = _follow(node)
       key = None
       if isinstance(node, backends.Node):
+        if self.variable is not None and node.info.tag == T_FWD:
+          from ..typecheck.builder import _follow
+          node = _follow(node)
         # A rooted parent keeps descendants alive, but MPS can still move
         # them. Retain each keyed node's own RootHolder until conversion
         # ends, including scalar/tuple sources no returned Data holds.
         identity = node.id()
         pins[identity] = node
-        key = identity, memo.type_keys(ty)
+        # A scalar's conversion does not depend on its enclosing type.
+        # Keep its identity, without interning an unused field type.
+        key = identity, None if node.info.is_primitive else memo.type_keys(ty)
       return key, self._steps(node, convert_strings, ty)
     first = frame(value, typeexpr)
     if first[0] in memo:
@@ -205,13 +379,12 @@ class ToPython(object):
         result, ready = done.value, True
         key, _ = stack.pop()
         safe = _immutable(result, immutable)
-        from ..objects.terms import Data, _write_term
         if isinstance(result, Data):
           _write_term(result, '_value_immutable', safe)
         if safe:
           immutable[id(result)] = result
-          if key is not None:
-            memo[key] = result
+        if key is not None:
+          memo[key] = result
       else:
         childframe = frame(child, childtype)
         if childframe[0] in memo:
@@ -224,6 +397,11 @@ class ToPython(object):
   def _steps(self, value, convert_strings=True, typeexpr=None):
     from ..objects.terms import _write_term
     value = getattr(value, 'target', value)
+    # Native conversion stops at a user constructor. Its scalar fields need
+    # neither the general expression inspections nor variable handling.
+    if isinstance(value, backends.Node) and value.info.is_primitive:
+      from ..objects.terms import Char
+      return Char(value.successor(0)) if value.info.is_char else value.successor(0)
     if self.variable is not None:
       from ..typecheck.builder import _follow
       value = _follow(value)
@@ -242,17 +420,31 @@ class ToPython(object):
       elemtype = _element_type(typeexpr)
       elems, cells, tail = [], [], value
       from ..typecheck.builder import _follow
+      from ..objects.terms import Data
+      memo, _, pins = _conversion.get()
+      # frame() already interned this root type for the conversion memo.
+      typekey = memo.type_keys.seen[id(typeexpr)][1]
+      shared_tail = None
       while inspect.isa_cons(tail):
+        identity = tail.id()
+        cached = memo.get((identity, typekey))
+        if isinstance(cached, Data):
+          shared_tail = cached
+          break
         cells.append(tail)
         elems.append(_follow(tail.successor(0)))
         tail = _follow(tail.successor(1))
-      if not inspect.isa_nil(tail):
+      if shared_tail is not None or not inspect.isa_nil(tail):
         if self.interp is None:
           raise exceptions.NotConstructorError(tail)
-        result = yield tail, typeexpr
+        result = shared_tail if shared_tail is not None else (yield tail, typeexpr)
         for cell, elem in zip(reversed(cells), reversed(elems)):
           converted = yield elem, elemtype
           result = self._value(cell, [converted, result], typeexpr)
+          _write_term(result, '_value_immutable', False)
+          identity = cell.id()
+          pins[identity] = cell
+          memo[identity, typekey] = result
         return result
       l = []
       for elem in elems:
@@ -323,7 +515,17 @@ class ToPython(object):
       stored = list(stored)[skip:]
       if head.tag == T_FUNC:
         stored = [x for x in stored if isinstance(x, backends.Node) and not _is_dictionary(x)]
-      types = _argument_types(scheme, typeexpr, len(stored), value.info.is_partial)
+      memo = _conversion.get()[0]
+      key = id(scheme), memo.type_keys(typeexpr), len(stored), value.info.is_partial
+      cached = memo.arguments.get(key)
+      if cached is None:
+        types = _argument_types(
+            scheme, typeexpr, len(stored), value.info.is_partial)
+        # Retain the scheme as well as the instantiated types: an id in
+        # this per-conversion cache must not be reused by another scheme.
+        memo.arguments[key] = scheme, types
+      else:
+        _, types = cached
       args = []
       for x, t in zip(stored, types):
         args.append((yield x, t))
@@ -332,7 +534,7 @@ class ToPython(object):
       return self._value(value, args, typeexpr, cls, symbol)
 
   def _value(self, node, args, typeexpr, cls=None, symbol=None):
-    from ..objects.terms import Data, Symbol, Term, _convert, unqualify, _write_term
+    from ..objects.terms import Data, Symbol, Term, unqualify, _write_term
     from ..typecheck import builder
     if symbol is None:
       symbol = self._symbol(node.info)
@@ -350,25 +552,28 @@ class ToPython(object):
     _write_term(result, '_value_args', tuple(args))
     # Child terms were just converted in this session. Reuse their metadata
     # without walking their whole subtrees at each enclosing constructor.
-    _write_term(result, '_args', tuple(a if isinstance(a, Term) else _convert(self.interp, a) for a in args))
+    memo = _conversion.get()[0]
+    _write_term(result, '_args', tuple(a if isinstance(a, Term) else
+        _value_source(self.interp, a, memo.sources) for a in args))
     _write_term(result, '_form', [symbol, *result._args])
-    _write_term(result, '_free_vars', {})
-    stack = list(reversed(args))
-    while stack:
-      arg = stack.pop()
-      if isinstance(arg, Term):
-        result._free_vars.update(arg._free_vars)
-      elif isinstance(arg, (list, tuple)):
-        stack.extend(reversed(arg))
-    _write_term(result, '_signature', unqualify(builder.typeof(self.interp, node)) if typeexpr is None else unqualify(builder.show_type(typeexpr)))
+    _write_term(result, '_free_vars', _field_variables(args, memo.metadata))
+    interp = self.interp
+    signature = (lambda: unqualify(builder.typeof(interp, node))) if typeexpr is None \
+        else (lambda ty=typeexpr: unqualify(builder.show_type(ty)))
+    _write_term(result, '_signature', signature)
     if typeexpr is None:
       b = builder.TypedBuilder(self.interp)
       problem = builder.TypedProblem(b, builder.Raw(node, walk=True))
       typeexpr = problem.typeexpr
     _write_term(result, '_typeexpr', typeexpr)
-    _write_term(result, '_defaulted', result._signature)
+    _write_term(result, '_defaulted', signature)
     _write_term(result, '_annotation', typeexpr)
     return result
+
+
+def _field_variables(args, memo):
+  '''All containers in these unpublished fields belong to this conversion.'''
+  return _value_metadata(args, None, memo)
 
 
 def _is_dictionary(node):
@@ -389,15 +594,20 @@ def _argument_types(scheme, typeexpr, n, partial=False):
     params.append(result.domain)
     result = result.range
   mapping = {}
-  def match(pattern, actual):
+  stack, seen = [(result, typeexpr)], set()
+  while stack:
+    pattern, actual = stack.pop()
+    key = id(pattern), id(actual)
+    if key in seen:
+      continue
+    seen.add(key)
     if isinstance(pattern, fc.TVar) and actual is not None:
       mapping.setdefault(pattern.index, actual)
     elif isinstance(pattern, fc.TCons) and isinstance(actual, fc.TCons) and pattern.name == actual.name:
-      for p, a in zip(pattern.args, actual.args): match(p, a)
+      stack.extend(reversed(list(zip(pattern.args, actual.args))))
     elif isinstance(pattern, fc.FuncType) and isinstance(actual, fc.FuncType):
-      match(pattern.domain, actual.domain)
-      match(pattern.range, actual.range)
-  match(result, typeexpr)
+      stack.append((pattern.range, actual.range))
+      stack.append((pattern.domain, actual.domain))
   from ..typecheck.defaulting import substitute
   return [substitute(p, mapping) for p in params[:n]] + [None] * max(0, n - len(params))
 

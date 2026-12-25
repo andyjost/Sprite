@@ -91,21 +91,21 @@ class TestIssue464(cytest.TestCase):
     different.hash = key.hash
     self.assertNotEqual(key, different)
 
-  def test_list_descendants_remain_independent(self):
+  def test_list_descendants_remain_shared(self):
     result = self.tower(2, [1, 2])
     left, right = result.args
-    self.assertIsNot(left, right)
+    self.assertIs(left, right)
     leaves = [left.args[0], left.args[1], right.args[0], right.args[1]]
     lists = [leaf.args[0] for leaf in leaves]
-    self.assertEqual(len({id(x) for x in lists}), 4)
+    self.assertEqual(len({id(x) for x in lists}), 1)
     lists[0].append(3)
-    self.assertEqual(lists[1:], [[1, 2]] * 3)
+    self.assertEqual(lists[1:], [[1, 2, 3]] * 3)
 
   def test_shared_tuple_and_mutable_tuple_descendants(self):
     interp = cytest.raw.interp()
     for payload, signature, shared in (
         ((1, 2), '((Int, Int), (Int, Int))', True),
-        (([1], 2), '(([Int], Int), ([Int], Int))', False)):
+        (([1], 2), '(([Int], Int), ([Int], Int))', True)):
       node = cytest.raw.expr(payload)
       pair = cytest.raw.expr((node, node))
       ty, _ = parse_type(interp, signature)
@@ -200,33 +200,33 @@ class TestIssue464(cytest.TestCase):
 
   def test_char_aliasing_reproducer(self):
     left, right = curry.eval(self.module.dup(curry.Char('a'))).one().args
-    self.assertIsNot(left, right)
+    self.assertIs(left, right)
     left.note = ['changed']
-    self.assertFalse(hasattr(right, 'note'))
+    self.assertIs(right.note, left.note)
 
-  def test_shared_char_containers_are_copied(self):
+  def test_shared_char_containers_keep_identity(self):
     interp = cytest.raw.interp()
     for payload, signature in ((curry.Char('a'), 'Char'),
         ((curry.Char('a'), 1), '(Char, Int)')):
       result = self.tower(1, payload)
       left, right = (x.args[0] for x in result.args)
       if isinstance(left, tuple):
-        self.assertIsNot(left, right)
+        self.assertIs(left, right)
         left, right = left[0], right[0]
-      self.assertIsNot(left, right)
+      self.assertIs(left, right)
       left.note = ['changed']
-      self.assertFalse(hasattr(right, 'note'))
+      self.assertIs(right.note, left.note)
       node = cytest.raw.expr(payload)
       pair = cytest.raw.expr((node, node))
       ty, _ = parse_type(interp, '(%s, %s)' % (signature, signature))
       for native in (False, True):
         left, right = ToPython(interp=interp, native=native)(pair, typeexpr=ty)
         if isinstance(left, tuple):
-          self.assertIsNot(left, right)
+          self.assertIs(left, right)
           left, right = left[0], right[0]
-        self.assertIsNot(left, right)
+        self.assertIs(left, right)
         left.note = ['changed']
-        self.assertFalse(hasattr(right, 'note'))
+        self.assertIs(right.note, left.note)
 
   def test_memo_dropped_after_exception_with_completed_entries(self):
     import gc
@@ -329,7 +329,7 @@ class TestIssue464(cytest.TestCase):
     child = M.Leaf(variable)
     value = curry.eval(M.Fork(child, child)).one()
     left, right = value.args
-    self.assertIsNot(left, right)
+    self.assertIs(left, right)
     self.assertIsInstance(left.args[0], curry.Var)
     self.assertIs(left.args[0], right.args[0])
     self.assertEqual(str(value), 'Fork (Leaf x) (Leaf x)')

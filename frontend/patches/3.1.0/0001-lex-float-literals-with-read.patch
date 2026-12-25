@@ -1,0 +1,60 @@
+From cau-placc/curry-frontend#155 (Fix lexing of floating point literals).
+Carry the Lexer.hs hunks only, against v3.1.0 (00f7cb8).
+Drop this patch when a front-end release contains it.
+
+diff --git a/src/Curry/Syntax/Lexer.hs b/src/Curry/Syntax/Lexer.hs
+index fe8879b9..4260fd29 100644
+--- a/src/Curry/Syntax/Lexer.hs
++++ b/src/Curry/Syntax/Lexer.hs
+@@ -390,10 +390,11 @@ intTok base digits = Token IntTok IntAttributes
+   { ival = convertIntegral base digits, original = digits }
+ 
+ -- |Construct a 'Token' for a float value
+-floatTok :: String -> String -> Int -> String -> Token
+-floatTok mant frac expo rest = Token FloatTok FloatAttributes
+-  { fval     = convertFloating mant frac expo
+-  , original = mant ++ "." ++ frac ++ rest }
++floatTok :: String -> String -> String -> Token
++floatTok mant frac expo = Token FloatTok FloatAttributes
++  { fval     = read $ mant ++ "." ++ fractionalDigits ++ expo
++  , original = mant ++ "." ++ frac ++ expo }
++  where fractionalDigits = if null frac then "0" else frac
+ 
+ -- |Construct a 'Token' for a string value
+ stringTok :: String -> String -> Token
+@@ -738,7 +739,7 @@ lexHexadecimal cont nullCont sp s
+ -- Lex an optional fractional part (float literal).
+ lexOptFraction :: (Token -> P a) -> Token -> String -> P a
+ lexOptFraction cont _ mant sp ('.':c:s)
+-  | isDigit c = lexOptExponent cont (floatTok mant frac 0 "") mant frac
++  | isDigit c = lexOptExponent cont (floatTok mant frac "") mant frac
+                                (incrSpan sp (length frac+1)) rest
+   where (frac,rest) = span isDigit (c:s)
+ lexOptFraction cont token mant sp (c:s)
+@@ -757,19 +758,17 @@ lexOptExponent cont token _    _    sp s = cont token sp s
+ lexSignedExponent :: (Token -> P a) -> P a -> String -> String -> String
+                   -> P a
+ lexSignedExponent cont floatCont mant frac e sp str = case str of
+-  ('+':c:s) | isDigit c -> lexExpo (e ++ "+") id     (nextSpan sp) (c:s)
+-  ('-':c:s) | isDigit c -> lexExpo (e ++ "-") negate (nextSpan sp) (c:s)
+-  (c:_)     | isDigit c -> lexExpo e          id     sp            str
+-  _                     -> floatCont                 sp            str
++  ('+':c:s) | isDigit c -> lexExpo (e ++ "+") (nextSpan sp) (c:s)
++  ('-':c:s) | isDigit c -> lexExpo (e ++ "-") (nextSpan sp) (c:s)
++  (c:_)     | isDigit c -> lexExpo e          sp            str
++  _                     -> floatCont         sp            str
+   where lexExpo = lexExponent cont mant frac
+ 
+ -- Lex an exponent without sign (float literal).
+-lexExponent :: (Token -> P a) -> String -> String -> String -> (Int -> Int)
+-            -> P a
+-lexExponent cont mant frac e expSign sp s =
+-  cont (floatTok mant frac expo (e ++ digits)) (incrSpan sp $ length digits) rest
++lexExponent :: (Token -> P a) -> String -> String -> String -> P a
++lexExponent cont mant frac e sp s =
++  cont (floatTok mant frac (e ++ digits)) (incrSpan sp $ length digits) rest
+   where (digits, rest) = span isDigit s
+-        expo           = expSign (convertIntegral 10 digits)
+ 
+ -- Lex a character literal.
+ lexChar :: Span -> Lexer Token a

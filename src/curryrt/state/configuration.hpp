@@ -4,7 +4,6 @@
 #include "curryrt/exceptions.hpp"
 #include "curryrt/builtins.hpp"
 #include "curryrt/fingerprint.hpp"
-#include "curryrt/fingerprint.hpp"
 #include "curryrt/graph/cursor.hpp"
 #include "curryrt/state/scan.hpp"
 #include "curryrt/unionfind.hpp"
@@ -18,7 +17,7 @@
 namespace curryrt
 {
   using StrictConstraints = std::shared_ptr<UnionFind>;
-  using BindingMap = std::unordered_map<xid_type, Node *>;
+  using BindingMap = DenseMap<Node *>;
   using Bindings = std::shared_ptr<BindingMap>;
   enum WaitKind : unsigned char { DEMAND = 1, BOUND = 2 };
 

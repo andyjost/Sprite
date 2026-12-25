@@ -1,0 +1,1 @@
+Prog "Data.FloatBits" ["Prelude"] [] [Func ("Data.FloatBits","floatToBits") 1 Public (FuncType (TCons ("Prelude","Float") []) (TCons ("Prelude","Int") [])) (Rule [] (Var 0)),Func ("Data.FloatBits","bitsToFloat") 1 Public (FuncType (TCons ("Prelude","Int") []) (TCons ("Prelude","Float") [])) (Rule [] (Var 0))] []

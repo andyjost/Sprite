@@ -726,7 +726,10 @@ class Inliner(object):
     ifun = lookup_function(expr.symbolname, self.modules)
     if ifun is None or ifun.arity != len(expr.exprs):
       return None
-    if resolve_alias(expr.symbolname, self.modules, ifun.arity) == APPLY:
+    resolve = getattr(self, 'resolve_alias', None)
+    target = (resolve_alias(expr.symbolname, self.modules, ifun.arity)
+              if resolve is None else resolve(expr.symbolname, ifun.arity))
+    if target == APPLY:
       # A user alias of apply stays an indirection, as it does for the
       # saturation pass (partials.is_apply): the source wrote it, and a
       # program may need it to hand a known function value to the apply of

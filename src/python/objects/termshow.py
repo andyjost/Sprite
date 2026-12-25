@@ -19,6 +19,7 @@ class Context:
     self.next_variable = 0
     self.lets = {}
     self.defining = set()
+    self.arities = {}
 
 
 def _walk(root):
@@ -88,14 +89,14 @@ def _used_names(root):
 
 def argument(piece):
   text, kind = piece
-  return text if kind == ATOM else '(%s)' % text
+  return text if kind == ATOM else ('(', text, ')')
 
 def operand(piece, side, fixity):
   text, kind = piece
   if kind in (ATOM, APP):
     return text
   if kind == NEG:
-    return '(%s)' % text
+    return '(', text, ')'
   assoc, prec = fixity
   child_assoc, child_prec = kind
   if child_prec > prec:
@@ -105,7 +106,28 @@ def operand(piece, side, fixity):
       or side == 'R' and assoc == child_assoc == 'infixr'
     ):
     return text
-  return '(%s)' % text
+  return '(', text, ')'
+
+
+def _join(separator, pieces):
+  fragments = []
+  for piece in pieces:
+    if fragments:
+      fragments.append(separator)
+    fragments.append(piece)
+  return tuple(fragments)
+
+
+def _fragments(text):
+  # Tuple branches keep child text by reference until the final join. Visit
+  # occurrences, not distinct nodes: a shared fragment prints at each use.
+  pending = [text]
+  while pending:
+    piece = pending.pop()
+    if isinstance(piece, str):
+      yield piece
+    else:
+      pending.extend(reversed(piece))
 
 def application(info, args, pieces=None):
   from .terms import Symbol
@@ -116,14 +138,26 @@ def application(info, args, pieces=None):
   pieces = [format_(arg) for arg in args] if pieces is None else pieces
   if name == '()' or name.startswith('(') and name.endswith(')') and set(name[1:-1]) == {','}:
     if len(pieces) == sym.arity:
-      return '(%s)' % ','.join(p[0] for p in pieces), ATOM
+      return ('(', _join(',', (p[0] for p in pieces)), ')'), ATOM
   arity = sym.arity
   scheme = info._get_scheme()
   if scheme is not None:
+    context = _CONTEXT.get()
+    cache = context.arities if context is not None else {}
     t, arrows = scheme.typeexpr, 0
+    path = []
+    # Distinct schemes can share a range chain. Retain each type node and
+    # its suffix count for this print, including intermediate entry points.
     while isinstance(t, fc.FuncType):
-      arrows += 1
+      cached = cache.get(id(t))
+      if cached is not None:
+        arrows = cached[1]
+        break
+      path.append(t)
       t = t.range
+    for node in reversed(path):
+      arrows += 1
+      cache[id(node)] = node, arrows
     arity = max(arity, arrows)
   direct, extra = pieces[:arity], pieces[arity:]
   operator = name and not (name[0].isalnum() or name[0] == '_' or name[0] in '([')
@@ -131,14 +165,14 @@ def application(info, args, pieces=None):
   if operator and len(direct) == 2:
     assoc, prec = (sym.fixity or 'infixl 9').split()
     fixity = assoc, int(prec)
-    piece = ('%s %s %s' % (operand(direct[0], 'L', fixity), name,
+    piece = ((operand(direct[0], 'L', fixity), ' ', name, ' ',
         operand(direct[1], 'R', fixity)), fixity)
   elif direct:
-    piece = ' '.join([head, *(argument(p) for p in direct)]), APP
+    piece = _join(' ', [head, *(argument(p) for p in direct)]), APP
   else:
     piece = head, ATOM
   for arg in extra:
-    piece = 'apply %s %s' % (argument(piece), argument(arg)), APP
+    piece = ('apply ', argument(piece), ' ', argument(arg)), APP
   return piece
 
 def format_(value):
@@ -181,13 +215,13 @@ def _format(value):
   if isinstance(value, LetForm):
     bindings = []
     for name, v in value.bindings.items():
-      bindings.append('%s = %s' % (name, (yield v)[0]))
-    return 'let %s in %s' % ('; '.join(bindings), (yield value.body)[0]), APP
+      bindings.append((name, ' = ', (yield v)[0]))
+    return ('let ', _join('; ', bindings), ' in ', (yield value.body)[0]), APP
   if isinstance(value, Values):
     pieces = []
     for v in value:
       pieces.append((yield v)[0])
-    return 'Values [%s]' % ','.join(pieces), APP
+    return ('Values [', _join(',', pieces), ']'), APP
   if isinstance(value, Term):
     if hasattr(value, '_text'):
       return value._text, APP
@@ -197,7 +231,7 @@ def _format(value):
       fixity = 'infixr', 5
       head = yield value.args[0]
       tail = yield value.args[1]
-      return '%s:%s' % (operand(head, 'L', fixity), operand(tail, 'R', fixity)), fixity
+      return (operand(head, 'L', fixity), ':', operand(tail, 'R', fixity)), fixity
     return (yield value._form)
   if isinstance(value, typed):
     if isinstance(value.value, str):
@@ -215,12 +249,12 @@ def _format(value):
     pieces = []
     for v in value:
       pieces.append((yield v)[0])
-    return '[%s]' % ','.join(pieces), ATOM
+    return ('[', _join(',', pieces), ']'), ATOM
   if isinstance(value, tuple):
     pieces = []
     for v in value:
       pieces.append((yield v)[0])
-    return '(%s)' % ','.join(pieces), ATOM
+    return ('(', _join(',', pieces), ')'), ATOM
   if isinstance(value, float):
     text = show_float(value)
     return text, NEG if value < 0 else ATOM
@@ -239,6 +273,7 @@ def show(term, context=None):
     ctx.used.update(_used_names(term))
     lets, defining = ctx.lets, ctx.defining
     ctx.lets, ctx.defining = {}, set()
+  arities, ctx.arities = ctx.arities, {}
   token = _CONTEXT.set(ctx)
   restored = False
   try:
@@ -256,18 +291,22 @@ def show(term, context=None):
         declarations = []
         for value in shared:
           ctx.defining.add(id(value))
-          declarations.append('%s = %s' % (ctx.lets[id(value)], format_(value)[0]))
+          declarations.append((ctx.lets[id(value)], ' = ', format_(value)[0]))
           ctx.defining.remove(id(value))
-        return 'let %s in %s' % ('; '.join(declarations), text)
-      return '(%s)' % text if kind == NEG else text
+        text = 'let ', _join('; ', declarations), ' in ', text
+      elif kind == NEG:
+        text = '(', text, ')'
+      return ''.join(_fragments(text))
     finally:
       _CONTEXT.reset(token)
+      ctx.arities = arities
       if context is not None:
         ctx.lets, ctx.defining = lets, defining
       restored = True
   finally:
     # No cleanup object, lock or exception allocation on the normal path.
     if not restored:
+      ctx.arities = arities
       try:
         _CONTEXT.reset(token)
       except RuntimeError: # This token was already reset.

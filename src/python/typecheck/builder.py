@@ -63,6 +63,160 @@ BOOL, INT, FLOAT, CHAR = (fc.prelude(n) for n in ('Bool', 'Int', 'Float', 'Char'
 LIST = fc.prelude('[]')
 GENERATOR_NODE = '_biGenerator'
 
+class CallPlan:
+  '''A saturated, monomorphic call, owned by its loaded symbol.
+
+  Only exact matches take this path. Anything needing inference, including
+  an error, goes through TypedProblem with its original diagnostic context.
+  The plan contains types, not an instantiated unifier or argument nodes.
+  '''
+  def __init__(self, scheme, params, result):
+    self.params = tuple(params)
+    self.result = result
+    self.scheme = Scheme('<expr>', 'expression', (), (), result, 0, 0)
+    self.doc = '%s :: %s' % (scheme.fullname, surface.unqualify(str(scheme)))
+
+  @staticmethod
+  def of(interp, symbol):
+    if '_call_plan' not in symbol.__dict__:
+      scheme = symbol._info._get_scheme()
+      plan = None
+      if scheme is not None and not scheme.typevars and not scheme.context:
+        params, result = [], scheme.typeexpr
+        for _ in range(scheme.source_arity):
+          if not isinstance(result, fc.FuncType):
+            break
+          params.append(result.domain)
+          result = result.range
+        pending = [result, *params]
+        fixed = True
+        while pending:
+          ty = pending.pop()
+          if isinstance(ty, fc.TCons):
+            pending.extend(ty.args)
+          elif isinstance(ty, fc.FuncType):
+            pending.extend((ty.domain, ty.range))
+          else:
+            fixed = False
+            break
+        if fixed and len(params) == scheme.source_arity:
+          erased = scheme.is_constructor and isinstance(result, fc.TCons) and isinstance(
+              interp.sigtable.type_decl('%s.%s' % result.name), fc.TypeNew)
+          if not erased:
+            plan = CallPlan(scheme, params, result)
+      symbol._call_plan = plan
+    return symbol._call_plan
+
+  def build(self, interp, symbol, args):
+    from ..expressions import typed
+    if len(args) != len(self.params):
+      return None
+    converters = []
+    shared_types = {}
+    for arg, ty in zip(args, self.params):
+      if isinstance(arg, surface._ScalarValues):
+        if not isinstance(ty, fc.TCons) or ty.name != LIST or len(ty.args) != 1:
+          return None
+        elem = ty.args[0]
+        if not isinstance(elem, fc.TCons) or elem.args:
+          return None
+        accepted = {INT: (int,), FLOAT: (int, float), BOOL: (bool,), CHAR: (surface.Char,)}
+        if arg.kind not in accepted.get(elem.name, ()):
+          return None
+        previous = shared_types.setdefault(id(arg), elem.name)
+        if previous != elem.name:
+          return None
+        converters.append((elem.name, arg.values))
+        continue
+      if isinstance(arg, surface.Term):
+        scheme = getattr(arg, '_scheme', None)
+        if (scheme is None or scheme.typevars or scheme.context
+            or arg._has_refs or arg._held_vars or arg._iterator_sessions
+            or isinstance(arg, surface.Function)
+            or getattr(arg, '_typeexpr', None) != ty):
+          return None
+        converters.append((None, arg))
+        continue
+      if isinstance(arg, typed):
+        expected = {float: 'Float', bool: 'Bool', str: 'Char', surface.Char: 'Char'}.get(type(arg.value))
+        if arg.exprtype != expected:
+          return None
+        arg = arg.value
+      if not isinstance(ty, fc.TCons) or ty.args:
+        return None
+      kind = ty.name
+      if kind == INT and type(arg) is int:
+        converters.append(('Int', arg))
+      elif kind == FLOAT and type(arg) in (int, float):
+        converters.append(('Float', arg))
+      elif kind == BOOL and type(arg) is bool:
+        converters.append(('True_' if arg else 'False_', None))
+      elif kind == CHAR and isinstance(arg, str) and len(arg) == 1:
+        converters.append(('Char', arg))
+      else:
+        return None
+    make = interp.backend.make_node
+    nodes = []
+    memo = {}
+    for original, (name, value) in zip(args, converters):
+      key = id(value) if isinstance(name, str) else id(original), name
+      if not isinstance(name, str) and key in memo:
+        nodes.append(memo[key])
+        continue
+      if name is None:
+        nodes.append(getattr(value, '_typed_node', value._node))
+      elif isinstance(name, tuple):
+        nodes.append(scalar_list_node(interp, value, name))
+      else:
+        info = _raw_symbol(interp._prelude, name)
+        if name == 'Float':
+          value = float(value)
+        nodes.append(make(info) if value is None else make(info, value))
+      if not isinstance(name, str):
+        memo[key] = nodes[-1]
+    return make(symbol._info, *nodes)
+
+def scalar_list_node(interp, values, kind, target=None):
+  '''Build already checked builtin scalars without per-element inference.'''
+  from ..backends.cxx import curryrtbindings as native
+  if kind == CHAR:
+    try:
+      text = values if isinstance(values, str) else ''.join(values)
+      return native.Node.create_string(text, getattr(target, 'target', target))
+    except UnicodeEncodeError:
+      # Python Char permits isolated surrogates; the UTF-8 bulk route does not.
+      pass
+  make = interp.backend.make_node
+  prelude = interp._prelude
+  node = make(_raw_symbol(prelude, 'Nil'))
+  cons = _raw_symbol(prelude, 'Cons').info
+  create, arg = native.Node.create, native.Arg
+  if kind == BOOL:
+    false = make(_raw_symbol(prelude, 'False_'))
+    true = make(_raw_symbol(prelude, 'True_'))
+    for value in reversed(values):
+      node = create(cons, [arg(true if value else false), arg(node)], None, False)
+  else:
+    info = _raw_symbol(prelude, 'Char' if kind == CHAR else
+                       'Float' if kind == FLOAT else 'Int')
+    table = info.info
+    for value in reversed(values):
+      if kind == CHAR:
+        head = make(info, value)
+      elif kind == FLOAT:
+        head = create(table, [arg(float(value))], None, False)
+      elif -2 ** 63 <= value < 2 ** 63:
+        head = create(table, [arg(value)], None, False)
+      else:
+        # Keep the arbitrary-precision route of the ordinary node builder.
+        head = make(info, value)
+      node = create(cons, [arg(head), arg(node)], None, False)
+  if target is not None:
+    target = getattr(target, 'target', target)
+    target.forward_to(node)
+    return target
+  return node
+
 class Held(App):
   '''A typed term's scheme, with its graph shared until evaluation.'''
   __slots__ = ('term',)
@@ -70,6 +224,39 @@ class Held(App):
   def __init__(self, term):
     App.__init__(self, term._scheme)
     self.term = term
+
+class ScalarList(List):
+  '''A homogeneous list whose literals can share one typing derivation.
+
+  Keep all specs for the diagnostic printer. Only the representative is
+  inferred and materialized separately; its solved type converts the rest.
+  '''
+  __slots__ = ('bulk',)
+
+  def __init__(self, size):
+    List.__init__(self, [])
+    self.items = [None] * size
+    self.bulk = False
+
+  def representative(self):
+    first = self.items[0] if self.items else None
+    annotation = first.text if isinstance(first, Typed) else None
+    lit = first.spec if isinstance(first, Typed) else first
+    if not isinstance(lit, Lit) or type(lit.value) not in (int, float, bool, str):
+      return None
+    # Strings stay on the existing string path; only explicit Char is bulk.
+    if type(lit.value) is str and annotation != 'Char':
+      return None
+    for item in self.items[1:]:
+      if isinstance(item, Typed):
+        if item.text != annotation:
+          return None
+        item = item.spec
+      elif annotation is not None:
+        return None
+      if not isinstance(item, Lit) or type(item.value) is not type(lit.value):
+        return None
+    return lit
 
 # The specs of the builder
 # ========================
@@ -178,6 +365,8 @@ def _typed(text):
   return spec
 
 def _children(spec):
+  if isinstance(spec, ScalarList) and spec.bulk:
+    return spec.items[:1]
   if isinstance(spec, App):
     return spec.args
   if isinstance(spec, (List, Tuple, Wrap, Group)):
@@ -230,13 +419,46 @@ def symbol_map(interp):
       for name, module in modules.items())
   cache = getattr(interp, '_info_symbols', None)
   if cache is None or cache[0] != names:
-    table = {}
-    for module in list(modules.values()):
-      for mod in getHandle(module).itermodules():
-        symbols = getattr(mod, '.symbols', None)
-        if symbols:
-          for symbol in symbols.values():
-            table[id(symbol.info)] = symbol
+    # Capture each package edge and symbol once. Registry roots can overlap
+    # (a package and its descendants are all registered), so recursive walks
+    # both overflow deep namespaces and expand the same subtree repeatedly.
+    table, children, symbols = {}, {}, {}
+    seen = set()
+    pending = list(reversed(modules.values()))
+    while pending:
+      module = pending.pop()
+      identity = id(module)
+      if identity in seen:
+        continue
+      seen.add(identity)
+      handle = getHandle(module)
+      if handle.is_package:
+        children[identity] = tuple(handle.itervalues())
+        pending.extend(reversed(children[identity]))
+      else:
+        entries = getattr(module, '.symbols', None)
+        symbols[identity] = tuple((id(symbol.info), symbol)
+            for symbol in entries.values()) if entries else ()
+        for key, symbol in symbols[identity]:
+          table.setdefault(key, symbol)
+    # Preserve both parts of dict assignment order: first occurrence chooses
+    # key order, last occurrence chooses the symbol for an aliased info table.
+    # Reverse DFS finds those last occurrences without re-expanding subtrees.
+    seen.clear()
+    assigned = set()
+    pending = list(modules.values())
+    while pending:
+      identity = id(pending.pop())
+      if identity in seen:
+        continue
+      seen.add(identity)
+      if identity in children:
+        pending.extend(children[identity])
+      else:
+        for key, symbol in reversed(symbols[identity]):
+          if key not in assigned:
+            assigned.add(key)
+            table[key] = symbol
     # A private Python marker retains unknown's type and Python display,
     # including when held unevaluated in a returned partial application.
     # This is metadata only: the node keeps its private descriptor, which
@@ -343,6 +565,8 @@ class TypedBuilder:
     self._iterator_sessions = {}
     self._term_specs = {}
     self._term_counts = {}
+    self._form_counts = {}
+    self._form_specs = {}
     self._function_nodes = {}
     self._specialized = False
     self.reuse_terms = reuse_terms
@@ -364,6 +588,8 @@ class TypedBuilder:
     pending = [(form, root, 0, False)]
     while pending:
       value, owner, index, finish = pending.pop()
+      if isinstance(value, surface._ScalarValues):
+        value = value.forms()
       if finish:
         kind, items = value
         if kind is ValueList:
@@ -411,6 +637,11 @@ class TypedBuilder:
     pending = [] if getattr(self, '_precounted', False) else list(forms)
     while pending:
       value = pending.pop()
+      if not isinstance(value, Term):
+        key = id(value)
+        self._form_counts[key] = self._form_counts.get(key, 0) + 1
+        if self._form_counts[key] > 1:
+          continue
       if isinstance(value, Term):
         key = id(value)
         self._term_counts[key] = self._term_counts.get(key, 0) + 1
@@ -419,6 +650,8 @@ class TypedBuilder:
           pending.append(value._form)
       elif isinstance(value, LetForm):
         pending.extend((value.body, *value.bindings.values()))
+      elif isinstance(value, surface._ScalarValues):
+        pass
       elif isinstance(value, (list, tuple)):
         pending.extend(value)
       elif isinstance(value, (X.typed, X.anchor, X.fwd, X._setgrd,
@@ -432,7 +665,19 @@ class TypedBuilder:
     stack = [(form, items, i) for i, form in reversed(list(enumerate(forms)))]
     while stack:
       value, container, index = stack.pop()
-      spec, children = self.spec_of(value)
+      shared = isinstance(value, (surface.ValueList, tuple, X.typed)) \
+          and self._form_counts.get(id(value), 0) > 1
+      key = self._form_specs.get(id(value)) if shared else None
+      if key is not None:
+        spec, children = Ref(key), ()
+      else:
+        spec, children = self.spec_of(value)
+        if shared:
+          key = self._form_specs[id(value)] = Var()
+          self.anchors[key] = None
+          wrapper = Wrap('anchor', key)
+          wrapper.items[0] = spec
+          spec = wrapper
       _place(container, index, spec)
       stack.extend(reversed(children))
     if len(items) == 1:
@@ -465,6 +710,13 @@ class TypedBuilder:
     from ..objects.classes import constructor_term
     arg = constructor_term(arg)
     X = self.X
+    if isinstance(arg, surface._ScalarValues):
+      spec = ScalarList(len(arg.values))
+      annotation = {float: 'Float', bool: 'Bool', surface.Char: 'Char'}.get(arg.kind)
+      spec.items = [Lit(value) for value in arg.values]
+      if annotation is not None:
+        spec.items = [Typed(item, annotation) for item in spec.items]
+      return spec, ()
     if isinstance(arg, Results):
       from .errors import ConversionError
       raise ConversionError('cannot convert Results to a Curry list: write list(results)')
@@ -520,7 +772,17 @@ class TypedBuilder:
         return spec, ()
       if self.reuse_terms and getattr(arg, '_typeexpr', None) is not None:
         self._held = True
-        return Known(arg._typeexpr, arg._node), ()
+        spec = Known(arg._typeexpr, arg._node)
+        if self._term_counts.get(id(arg), 0) < 2:
+          return spec, ()
+        key = self._term_specs.get(id(arg))
+        if key is not None:
+          return Ref(key), ()
+        key = self._term_specs[id(arg)] = Var()
+        self.anchors[key] = None
+        wrapper = Wrap('anchor', key)
+        wrapper.items[0] = spec
+        return wrapper, ()
       form = arg._form if arg._annotation is None else X.typed(arg._form, arg._annotation)
       if self._term_counts.get(id(arg), 0) < 2:
         return self.spec_of(form)
@@ -532,7 +794,7 @@ class TypedBuilder:
       spec = Wrap('anchor', key)
       return spec, [(form, spec.items, 0)]
     if isinstance(arg, ValueList):
-      spec = _list(len(arg))
+      spec = ScalarList(len(arg))
       return spec, [(item, spec.items, i) for i, item in enumerate(arg)]
     if isinstance(arg, IteratorSource):
       self.iterator_session(arg)
@@ -796,6 +1058,28 @@ class TypedBuilder:
       return self._app_node(problem, spec, args, target)
     if isinstance(spec, Lit):
       return self._literal_node(problem, spec, target)
+    if isinstance(spec, ScalarList) and spec.bulk:
+      literal = spec.representative()
+      ty = whnf(literal.type, problem.arity)
+      name = ty.name if isinstance(ty, fc.TCons) and not ty.args else None
+      prelude = self.prelude
+      cons = _raw_symbol(prelude, 'Cons')
+      node = make(_raw_symbol(prelude, 'Nil'))
+      primitive = {INT: 'Int', FLOAT: 'Float', CHAR: 'Char'}.get(name)
+      info = _raw_symbol(prelude, primitive) if primitive else None
+      for item in reversed(spec.items[1:]):
+        value = item.spec.value if isinstance(item, Typed) else item.value
+        if name == BOOL:
+          head = make(_raw_symbol(prelude, 'True_' if value else 'False_'))
+        elif info is not None:
+          head = make(info, float(value) if name == FLOAT else value)
+        else:
+          # An enclosing polymorphic context may choose a user Num instance.
+          other = Lit(value)
+          other.type, other.pred = literal.type, literal.pred
+          head = self._literal_node(problem, other, None)
+        node = make(cons, head, node)
+      return make(cons, args[0], node, target=target)
     if isinstance(spec, List):
       if not args:
         return make(_raw_symbol(self.prelude, 'Nil'), target=target)
@@ -943,6 +1227,10 @@ class TypedBuilder:
     return node
 
   def _literal_node(self, problem, lit, target):
+    # Python may intern literals. Their identities do not denote sharing.
+    return self._literal_value_node(problem, lit, target)
+
+  def _literal_value_node(self, problem, lit, target):
     make = self._mknode
     prelude = self.prelude
     t = whnf(lit.type, problem.arity)
@@ -1315,6 +1603,7 @@ class TypedProblem(Problem):
   def __init__(self, builder, root, exprtype=None):
     self.builder = builder
     self._anchor_types = {}
+    self._anchor_sites = {}
     Problem.__init__(self, builder.interp, root, exprtype=exprtype)
 
   def anchor_type(self, key):
@@ -1325,6 +1614,12 @@ class TypedProblem(Problem):
     return var
 
   def _enter(self, spec, expected):
+    if isinstance(spec, ScalarList) and spec.representative() is not None:
+      # First let the ordinary list rule check its context. A mismatch keeps
+      # the original list and its element positions in the error message.
+      children = Problem._enter(self, spec, expected)
+      spec.bulk = True
+      return children[:1]
     if isinstance(spec, Held):
       scheme = spec.scheme = spec.term._scheme
       mapping, kinds = {}, dict(scheme.typevars)
@@ -1363,6 +1658,8 @@ class TypedProblem(Problem):
       self._expect(spec, expected)
       return ()
     if isinstance(spec, Wrap):
+      if spec.kind == 'anchor':
+        self._anchor_sites.setdefault(spec.extra, spec)
       spec.type = self.anchor_type(spec.extra) if spec.kind == 'anchor' else Var()
       self._expect(spec, expected)
       return [(spec.items[0], spec.type)]
@@ -1389,6 +1686,33 @@ class TypedProblem(Problem):
         , where=where, value=spec.payload
         )
     return Problem._enter(self, spec, expected)
+
+  def _mismatch(self, spec, actual, expected, err):
+    first = self._anchor_sites.get(spec.payload) if isinstance(spec, Ref) else None
+    if first is not None:
+      return errors.MismatchError([
+          'type mismatch: a shared object requires incompatible types'
+        , '  %s requires %s' % (self.location(first), self.show(actual))
+        , '  %s requires %s' % (self.location(spec), self.show(expected))
+        ], where=self.location(spec), symbol=self._symbol_of(spec),
+        expected=self.type_of_term(expected), actual=self.type_of_term(actual))
+    return Problem._mismatch(self, spec, actual, expected, err)
+
+  def _no_instance(self, err):
+    error = Problem._no_instance(self, err)
+    current = self._current
+    first = self._anchor_sites.get(current.payload) if isinstance(current, Ref) else None
+    if first is not None and isinstance(error, errors.MismatchError):
+      # A shared numeric container can fail in the predicate callback rather
+      # than structural unification (for example Num meeting a list type).
+      return errors.MismatchError([
+          'type mismatch: a shared object requires incompatible types'
+        , '  first use: %s' % self.location(first)
+        , '  conflicting use: %s' % self.location(current)
+        , *error.lines[1:]
+        ], where=error.where, symbol=error.symbol, expected=error.expected,
+        actual=error.actual)
+    return error
 
   def _resolve(self, pred):
     # A free variable under a rigid type variable of exprtype stays

@@ -647,6 +647,12 @@ The internal ``_SPRITE_LOADER_INPUTS`` environment variable carries this
 provenance; deliberately setting it by hand is outside the module rules, which
 refuse accidental path overrides.
 
+The project owns two bundled source directories: ``curry/lib`` for base and
+``curry/containers/src`` for the upstream containers 3.0.0 modules. The latter
+depends only on base. Both use the installation publication rules below;
+containers follows base and user or CPM sources in path order and adds no
+reserved runtime module.
+
 The installation builder invokes ``sprite-make --stage-library`` for its
 library passes. This explicit operation sets a scoped publication context,
 including imports performed by the compiler. Parallel compile jobs capture
@@ -1650,3 +1656,27 @@ Python finalizers. If a future runtime frees the heap explicitly, it must
 retire its generation under the gate before freeing it. Pending actions
 never dereference an old heap address after retirement. No image or
 persistent-cache format is changed by this lifetime protocol.
+
+Carried front-end patches
+-------------------------
+
+``frontend/build.sh`` builds the pinned upstream 3.1.0 source with the two
+patches under ``frontend/patches/3.1.0``. The post3 recipe corrects decimal
+rounding with Haskell's ``read`` (the lexer hunks of upstream
+curry-frontend#155, fixing #475 and curry-frontend#154) and repeated list-predicate
+collection (#477); it retains infinity on overflow. The fork stays minimal,
+and the list patch is to be offered upstream. Patch hashes accompany
+the wheel in ``build-info.json``. See ``frontend/README.md`` for the local
+regression command and CI controls. The published revision is still post2
+until the owner dispatches the release workflow.
+
+Source completion receipts now include ``cache.compiler_identity()``. It
+hashes the configured executable and, when installed, the front-end wheel's
+revision and native payload, once per process (or cache reset). Both the
+Python translator and external icurry cache routes include this identity.
+The first import after an upgrade rejects old user receipts, removes stale
+FlatCurry before recompilation, and writes a new receipt. Pinned library
+receipts keep their source-only check: CI checks the regenerated pins, with
+only the documented Prelude.pi correction against the unpatched front end.
+The route version need not change because the compiler identity handles both
+routes and source receipts; the translator sources already enter cache keys.

@@ -1,4 +1,5 @@
 #include "curryrt/bigint.hpp"
+#include "curryrt/bigint_bytes.hpp"
 #include "curryrt/graph/node.hpp"
 #include "tommath.h"
 #include <cmath>
@@ -71,6 +72,56 @@ namespace curryrt
     auto p = std::make_unique<BigIntData>();
     checked(mp_read_radix(&p->number, digits, 10));
     return box(std::move(p), literal);
+  }
+  // These counters are protected by the heap lock, like the node factories.
+  // Count actual byte iterations, independently of clocks and build flags.
+  static size_t import_work = 0;
+  size_t integer_import_work() { return import_work; }
+
+  Node * integer_from_bytes(unsigned char const * bytes, size_t size,
+                           bool negative, bool literal)
+  {
+    // mp_count_bits returns int. Reject an unrepresentable allocation before
+    // converting its size to the limb count used by libtommath.
+    if(size > size_t(std::numeric_limits<int>::max()) / 8)
+      throw std::bad_alloc();
+    auto p = std::make_unique<BigIntData>();
+    auto & a = p->number;
+    int const limbs = int((size * 8 + MP_DIGIT_BIT - 1) / MP_DIGIT_BIT);
+    checked(mp_grow(&a, limbs));
+    a.used = limbs;
+    for(size_t i = 0; i < size; ++i)
+    {
+      size_t const limb = (i * 8) / MP_DIGIT_BIT;
+      unsigned const shift = (i * 8) % MP_DIGIT_BIT;
+      a.dp[limb] |= (mp_digit(bytes[i]) << shift) & MP_MASK;
+      if(shift + 8 > MP_DIGIT_BIT)
+        a.dp[limb + 1] |= mp_digit(bytes[i]) >> (MP_DIGIT_BIT - shift);
+      ++import_work;
+    }
+    mp_clamp(&a);
+    if(negative && a.used) a.sign = MP_NEG;
+    return box(std::move(p), literal);
+  }
+  static size_t export_work = 0;
+  size_t integer_export_work() { return export_work; }
+
+  std::string integer_to_bytes(Node * node, bool & negative)
+  {
+    auto const & a = data(node)->number;
+    negative = mp_isneg(&a);
+    std::string bytes((size_t(mp_count_bits(&a)) + 7) / 8, '\0');
+    for(size_t i = 0; i < bytes.size(); ++i)
+    {
+      size_t const limb = (i * 8) / MP_DIGIT_BIT;
+      unsigned const shift = (i * 8) % MP_DIGIT_BIT;
+      mp_digit byte = a.dp[limb] >> shift;
+      if(shift + 8 > MP_DIGIT_BIT && limb + 1 < size_t(a.used))
+        byte |= a.dp[limb + 1] << (MP_DIGIT_BIT - shift);
+      bytes[i] = char(byte & 255);
+      ++export_work;
+    }
+    return bytes;
   }
   // libtommath compiles mp_set_double only where the compiler announces
   // IEC 559 (clang on macOS does not), so the conversion is done here from

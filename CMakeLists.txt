@@ -108,7 +108,7 @@ if(WITH_CURRY_FRONTEND STREQUAL "AUTO")
     endif()
     sprite_find_versioned_tool(WITH_CURRY_FRONTEND "${expected_frontend}"
       NAMES pakcs-frontend curry-frontend
-      HINTS "${pakcs_bin}" "${CMAKE_SOURCE_DIR}/install/tools")
+      HINTS "${CMAKE_SOURCE_DIR}/install/tools" "${pakcs_bin}")
   endif()
 endif()
 foreach(tool WITH_PAKCS WITH_CURRY_FRONTEND WITH_ICURRY WITH_CXX_POSTINSTALL)
@@ -133,12 +133,14 @@ else()
   if(SPRITE_REBUILD_ICY)
     message(FATAL_ERROR "SPRITE_REBUILD_ICY needs the Curry front end")
   endif()
-  execute_process(COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/library_pins.py"
-    "${CMAKE_SOURCE_DIR}/curry/lib" RESULT_VARIABLE pins_result
-    OUTPUT_VARIABLE pins_output ERROR_VARIABLE pins_error)
-  if(NOT pins_result EQUAL 0)
-    message(FATAL_ERROR "${pins_output}${pins_error}")
-  endif()
+  foreach(library curry/lib curry/containers/src)
+    execute_process(COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/library_pins.py"
+      "${CMAKE_SOURCE_DIR}/${library}" RESULT_VARIABLE pins_result
+      OUTPUT_VARIABLE pins_output ERROR_VARIABLE pins_error)
+    if(NOT pins_result EQUAL 0)
+      message(FATAL_ERROR "${pins_output}${pins_error}")
+    endif()
+  endforeach()
   set(frontend_version "3.1.0")
   message(STATUS "Building from the shipped current-pair library products (no Curry front end)")
 endif()
@@ -214,7 +216,7 @@ target_compile_definitions(curryrt PRIVATE
   SPRITE_VERSION_MINOR=${PROJECT_VERSION_MINOR}
   SPRITE_VERSION_PATCH=${PROJECT_VERSION_PATCH}
   SPRITE_BASE_VERSION="${sprite_base_version}")
-target_include_directories(curryrt PRIVATE extern/libtommath)
+target_include_directories(curryrt PRIVATE extern/libtommath extern/xxhash)
 target_link_libraries(curryrt PRIVATE sprite_tommath)
 target_include_directories(curryrt PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_link_libraries(curryrt PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
@@ -431,8 +433,10 @@ add_custom_target(currylib ALL
     --ccache "${WITH_CCACHE}" ${wheel_args} --jobs "${JOBS}" --rebuild-icy "${SPRITE_REBUILD_ICY}"
   DEPENDS _curryrtbindings USES_TERMINAL VERBATIM)
 install(FILES extern/libtommath/LICENSE DESTINATION licenses RENAME libtommath-LICENSE)
+install(FILES extern/xxhash/LICENSE DESTINATION licenses RENAME xxhash-LICENSE)
 if(SKBUILD)
   install(FILES extern/libtommath/LICENSE DESTINATION curry/_sprite/licenses RENAME libtommath-LICENSE)
+  install(FILES extern/xxhash/LICENSE DESTINATION curry/_sprite/licenses RENAME xxhash-LICENSE)
   install(FILES LICENSE DESTINATION curry/_sprite/licenses)
   install(FILES extern/pybind11/LICENSE DESTINATION curry/_sprite/licenses RENAME pybind11-LICENSE)
   install(DIRECTORY "${image}/python/curry/" DESTINATION curry

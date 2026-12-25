@@ -1,14 +1,17 @@
 #include "curryrt/bigint.hpp"
 #include "curryrt/evaluation_test.hpp"
 #include "heap.hpp"
+#include "integer.hpp"
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include "curryrt/builtins.hpp"
+#include "curryrt/currylib/library.hpp"
 #include "curryrt/checker.hpp"
 #include "curryrt/exceptions.hpp"
+#include "curryrt/graph/equality.hpp"
 #include "curryrt/graph/infotable.hpp"
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/graph/node.hpp"
@@ -531,7 +534,7 @@ namespace curryrt { namespace python
       .def("successor"
           , [](Node & self, index_type pos) -> py::object {
               if(is_bigint(&self) && pos == 0)
-                return py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self));
+                return integer_to_python(&self);
               return py::cast(Expr(self.successor(pos)));
             }
           , curryrt::python::heap_access{})
@@ -539,7 +542,7 @@ namespace curryrt { namespace python
           , [](Node & self) -> std::vector<py::object>
             {
               if(is_bigint(&self))
-                return {py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self))};
+                return {integer_to_python(&self)};
               std::vector<py::object> vec;
               for(index_type i=0; i<self.size(); ++i)
                 vec.push_back(py::cast(Expr(self.successor(i))));
@@ -600,7 +603,7 @@ namespace curryrt { namespace python
               if(pos < 0)
                 pos += arity;
               if(is_bigint(&self))
-                return py::module_::import("curry.utility.strings").attr("parse_int")(integer_string(&self));
+                return integer_to_python(&self);
               return py::cast(Expr(self[static_cast<index_type>(pos)]));
             }
           , curryrt::python::heap_access{})
@@ -616,6 +619,13 @@ namespace curryrt { namespace python
     mod.def("make_integer", [](std::string const & digits) {
       return integer(digits.c_str());
     }, reference, curryrt::python::heap_access{});
+    mod.def("make_integer", [](py::int_ value) {
+      return curryrt::python::integer_from_python(value);
+    }, reference, curryrt::python::heap_access{});
+    mod.def("_integer_import_work", &integer_import_work,
+        curryrt::python::heap_access{});
+    mod.def("_integer_export_work", &integer_export_work,
+        curryrt::python::heap_access{});
     mod.def("bigint_live_count", &bigint_live_count, curryrt::python::heap_access{});
 
     // The collector.  See curryrt/graph/gc/wdgc.cpp.
@@ -665,6 +675,20 @@ namespace curryrt { namespace python
         }
       , reference
       , "The shared node of a character up to SMALL_CHAR_MAX.", curryrt::python::heap_access{});
+    mod.def("store_counters"
+      , []()
+        {
+          py::dict result;
+          result["copied_blocks"] = store_counters.copied_blocks;
+          result["allocated_blocks"] = store_counters.allocated_blocks;
+          result["read_blocks"] = store_counters.read_blocks;
+          result["iterated_blocks"] = store_counters.iterated_blocks;
+          result["released_blocks"] = store_counters.released_blocks;
+          result["union_hops"] = store_counters.union_hops;
+          return result;
+        }
+      , "Internal persistent-store work counts; cumulative for this process."
+      , curryrt::python::heap_access{});
     mod.def("gc_collections", &gc_num_collections
       , "The number of collections run so far.", curryrt::python::heap_access{});
     mod.def("gc_backend", &gc_backend_name
@@ -836,6 +860,12 @@ namespace curryrt { namespace python
   {
     py::class_<InterpreterState, HeapOwned<InterpreterState>>(mod, "InterpreterState")
       .def(py::init<>(), curryrt::python::heap_access{})
+      .def_readonly("normalization_visits", &InterpreterState::normalization_visits,
+          curryrt::python::heap_access{})
+      .def_readonly("normalization_forward_reads", &InterpreterState::normalization_forward_reads,
+          curryrt::python::heap_access{})
+      .def_readonly("copy_forward_reads", &InterpreterState::copy_forward_reads,
+          curryrt::python::heap_access{})
       .def_property_readonly("registry_id", [](InterpreterState const & state)
         { return state.modules.storage->id; }, curryrt::python::heap_access{})
       .def("inherit_registry", [](InterpreterState & state, InterpreterState & previous)
@@ -852,9 +882,37 @@ namespace curryrt { namespace python
         , curryrt::python::heap_access{})
       ;
 
+    mod.def("_test_graph_equal", [](Node * lhs, Node * rhs)
+      {
+        size_t reads = 0;
+        bool result = graph_equal(lhs, rhs, &reads);
+        return py::make_tuple(result, reads);
+      }, py::arg("lhs").none(false), py::arg("rhs").none(false),
+         curryrt::python::heap_access{});
+
     // No heap_access: tests inspect pending finalization while another
     // thread owns the heap. Each query takes only its bookkeeping mutex.
     mod.def("_heap_pending_count", &heap_pending_count);
+    mod.def("_inspect_work", [](bool enable)
+      {
+        auto work = inspect_work(enable);
+        py::dict result;
+        result["nodes"] = work.nodes;
+        result["edges"] = work.edges;
+        result["path_items"] = work.path_items;
+        result["guard_items"] = work.guard_items;
+        result["frame_items"] = work.frame_items;
+        result["class_items"] = work.class_items;
+        result["integer_hashes"] = work.integer_hashes;
+        result["name_lookups"] = work.name_lookups;
+        result["constructor_lookups"] = work.constructor_lookups;
+        result["path_peak"] = work.path_peak;
+        result["frames_peak"] = work.frames_peak;
+        result["seen_peak"] = work.seen_peak;
+        return result;
+      }, curryrt::python::heap_access{});
+    mod.def("_test_inspection_guards", &test_inspection_guards,
+        curryrt::python::heap_access{});
     mod.def("_test_heap_waits", [] { return heap_status().waits; });
     // Private controls for deterministic fork/drain regression tests.
     mod.def("_test_completion", [](bool retire)

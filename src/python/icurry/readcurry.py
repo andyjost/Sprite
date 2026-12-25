@@ -67,5 +67,5 @@ def load(file, decoder=Decoder()):
       text = istream.read()
   else:
     text = file.read()
-  rcdata = rc.parse(text)
+  rcdata = rc.parse(text, nonfinite=True)
   return loads(rcdata, decoder)

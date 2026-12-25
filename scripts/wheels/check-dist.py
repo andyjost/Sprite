@@ -3,6 +3,7 @@
 import argparse
 from email.parser import BytesParser
 import os
+import re
 from pathlib import Path
 import tarfile
 import zipfile
@@ -25,7 +26,37 @@ SDIST_FILES = ['pyproject.toml', 'VERSION', 'README.pypi.md', 'LICENSE',
                  for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source')],
                'extern/pybind11/include/pybind11/pybind11.h',
                'extern/pybind11/tools/pybind11Common.cmake',
-               'extern/pybind11/CMakeLists.txt', 'extern/pybind11/LICENSE']
+               'extern/pybind11/CMakeLists.txt', 'extern/pybind11/LICENSE',
+               'extern/xxhash/xxhash.h', 'extern/xxhash/LICENSE',
+               *['curry/lib/Data/' + module + '.curry'
+                 for module in ('Hash', 'FloatBits')],
+               *['curry/lib/Data/.curry/sprite-pakcs-3.10.0/' + module + suffix
+                 for module in ('Hash', 'FloatBits')
+                 for suffix in ('.icy', '.fint', '.icurry', '.icy.imports',
+                                '.icy.source', '.fcy', '.acy')]]
+
+
+CONTAINERS = 'curry/containers/'
+CONTAINER_SUFFIXES = ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.fcy', '.acy')
+SDIST_FILES += [CONTAINERS + name for name in ('LICENSE', 'NOTICE', 'README.md', 'package.json')]
+SDIST_FILES += [CONTAINERS + 'src/Data/' + name + '.curry' for name in ('Map', 'Set')]
+SDIST_FILES += [CONTAINERS + 'src/Data/.curry/sprite-pakcs-3.10.0/' + name + suffix
+                for name in ('Map', 'Set') for suffix in CONTAINER_SUFFIXES]
+
+
+def containers_wheel_files(platform_tag, version):
+  root = 'curry/_sprite/' + CONTAINERS
+  version = re.match(r'\d+\.\d+\.\d+', version).group()
+  native = '.dll' if platform_tag == 'win_amd64' else '.so'
+  files = [root + name for name in ('LICENSE', 'NOTICE', 'README.md', 'package.json')]
+  for name in ('Map', 'Set'):
+    files.append(root + 'src/Data/' + name + '.curry')
+    files.extend(root + 'src/Data/.curry/sprite-pakcs-3.10.0/' + name + suffix
+                 for suffix in ('.icy', '.fint', '.icurry', '.icy.imports',
+                                '.icy.source', '.img', native, native + '.abi'))
+    files.extend(root + 'src/.curry/sprite-' + version + '/Data/' + name + suffix
+                 for suffix in ('.fcy', '.fint', '.acy', '.source'))
+  return files
 
 
 def check(directory, version, tag=''):
@@ -59,6 +90,17 @@ def check(directory, version, tag=''):
       assert metadata['License-Expression'] == 'BSD-3-Clause'
       # The bitcode of the JIT helpers: the LLVM backend needs it.
       names = set(archive.namelist())
+      license_name = 'extern/xxhash/LICENSE'
+      assert license_name in metadata.get_all('License-File', []), wheel.name
+      assert f'curry-{version}.dist-info/licenses/{license_name}' in names, wheel.name
+      assert 'curry/_sprite/licenses/xxhash-LICENSE' in names, wheel.name
+      for module in ('Hash', 'FloatBits'):
+        assert f'curry/_sprite/curry/lib/Data/{module}.curry' in names, wheel.name
+        for suffix in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.img'):
+          assert ('curry/_sprite/curry/lib/Data/.curry/sprite-pakcs-3.10.0/'
+                  + module + suffix) in names, wheel.name
+      for required in containers_wheel_files(platform_tag, version):
+        assert required in names, f'{wheel.name} is missing bundled containers product {required}'
       assert 'curry/_sprite/lib/curryrt-helpers.bc' in names, \
           f'{wheel.name} has no bitcode of the JIT helpers'
       assert archive.read('curry/_sprite/sysconfig/jit_bitcode').strip() == b'lib/curryrt-helpers.bc', \
