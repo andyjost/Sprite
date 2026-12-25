@@ -24,8 +24,8 @@ class Context:
 
 def _walk(root):
   from ..expressions import typed
-  from .terms import Term, Var, Reference, LetForm
-  seen, stack = set(), [root]
+  from .terms import Term, Var, Reference, LetForm, _ScalarValues
+  seen, containers, stack = set(), {}, [root]
   while stack:
     value = stack.pop()
     yield value
@@ -39,12 +39,20 @@ def _walk(root):
         stack.extend(reversed(list(value._free_vars.values())))
       else:
         stack.append(value._form)
-    elif isinstance(value, LetForm):
-      stack.extend(reversed([*value.bindings.values(), value.body]))
-    elif isinstance(value, (list, tuple)):
-      stack.extend(reversed(value))
-    elif isinstance(value, typed):
-      stack.append(value.value)
+    elif isinstance(value, (LetForm, list, tuple, typed)):
+      # The first occurrence discovers names. A second must still mark
+      # contained computations shared, but higher multiplicities add nothing.
+      key = id(value)
+      visits = containers.get(key, 0)
+      if visits == 2 or isinstance(value, _ScalarValues):
+        continue
+      containers[key] = visits + 1
+      if isinstance(value, LetForm):
+        stack.extend(reversed([*value.bindings.values(), value.body]))
+      elif isinstance(value, typed):
+        stack.append(value.value)
+      else:
+        stack.extend(reversed(value))
 
 
 def _is_reducible(value):

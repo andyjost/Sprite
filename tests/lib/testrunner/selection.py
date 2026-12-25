@@ -127,8 +127,6 @@ EXCLUSIVE = {
         'rebuilds a private library under fixed 180-second child limits'
   , 'func_community.py':
         'runs community goals under fixed twenty/thirty-second limits'
-  , 'unit_issue331.py':
-        'coordinates a compile and a reset across threads; failed once beside other files, cause not established'
   }
 
 # The rules of --changed: a glob of a changed path, relative to the root of

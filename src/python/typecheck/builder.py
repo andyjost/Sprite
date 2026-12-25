@@ -747,6 +747,10 @@ class TypedBuilder:
       nested._precounted = True
       nested._term_counts = self._term_counts
       nested._term_specs = self._term_specs
+      # The outer count already included these bindings and the body.
+      # Keep _form_specs local: a reference in a container resolves in
+      # this let, not in another scope that happens to use the same form.
+      nested._form_counts = self._form_counts
       nested.anchors = self.anchors
       spec = nested.specs((arg.body,), arg.bindings.items())
       self._iterator_sessions.update(nested._iterator_sessions)
@@ -1958,6 +1962,8 @@ def typeof(interp, e, defaulted=False):
   '''
   from ..objects.terms import Term, Var as TermVar, check_live, signature, term
   from ..objects.results import Answer
+  if isinstance(e, collections.abc.Sequence) and not isinstance(e, (str, Answer)):
+    return typeof(interp, term(interp, e), defaulted)
   check_live(e)
   if isinstance(e, Answer):
     return typeof(interp, term(interp, e.value), True)

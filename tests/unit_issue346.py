@@ -85,7 +85,7 @@ class TestIssue346(cytest.TestCase):
     for nondefault in (False, True):
       with self.subTest(nondefault=nondefault):
         result = run_child('kind = %r\nnondefault = %r\n'
-            % (kind, nondefault) + CONTEXTS)
+            % (kind, nondefault) + CONTEXTS, tag='346')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
   def test_path(self):
