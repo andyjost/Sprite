@@ -30,6 +30,22 @@
     "bound": "O(1)",
     "status": "met"
   },
+  "definition-index": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "definition-unavailable": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "definition-rollup": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "definition-warm": {
+    "bound": "O(1)",
+    "status": "met"
+  },
   "instance-check": {
     "bound": "O(1)",
     "status": "met"

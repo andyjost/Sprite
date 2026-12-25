@@ -90,6 +90,24 @@ class TestApiSweep(unittest.TestCase):
     def collect(out, record):
       states[record['program']] = record['api']['verdict']
       self.assertIsNone(record['eval_wall'])
+      name = record['program']
+      if name.startswith('definition-') and record['api']['windows']:
+        for point in record['api']['windows'][0]['work']:
+          n = point['size']
+          for run in point['runs']:
+            calls = run['calls']
+            if name == 'definition-index':
+              self.assertGreaterEqual(calls['definition:_instance_head'], n)
+            elif name == 'definition-unavailable':
+              self.assertGreaterEqual(calls['definition:_is_placeholder'], n)
+            elif name == 'definition-rollup':
+              self.assertEqual(calls['definition:edges'], n)
+              self.assertEqual(calls['definition:_record'], 2*n)
+            elif name == 'definition-warm':
+              self.assertEqual(calls['definition:compilation'], 1)
+              self.assertEqual(calls['definition:metadata'], 7)
+              self.assertEqual(calls['definition:_record'], 0)
+              self.assertEqual(calls['definition:edges'], 0)
     with tempfile.TemporaryDirectory(dir=api.DATA.parents[1] / '.cache') as tmp, \
          patch.dict(os.environ, TMPDIR=tmp), \
          patch.object(records, 'commit', return_value=None), \
