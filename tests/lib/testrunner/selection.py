@@ -36,6 +36,7 @@ WINDOWS_UNIT_REQUIRED = (
     'unit_cytest_limits.py',
     'unit_encapsulation_probes.py',
     'unit_first_mapping.py',
+    'unit_fixrev.py',
     'unit_heap_edges.py',
     'unit_image.py',
     'unit_issue184.py',
