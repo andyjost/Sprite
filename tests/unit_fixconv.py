@@ -159,6 +159,28 @@ class TestFixConv(cytest.TestCase):
         self.assertEqual(supplied.calls, n)
         self.assertEqual(work[0], n * (n + 3) // 2)
 
+  def test_shared_immutable_source_checks(self):
+    from curry.objects import terms
+    from unittest.mock import patch
+    prelude = curry.import_('Prelude')
+    module = curry.import_('CxxVariable')
+    shared = prelude.Just(module.Leaf(1))
+    original = ToPython.__call__
+    counts = []
+    def convert(*args, **kwargs):
+      # Count owner checks only during outbound conversion.
+      with patch.object(terms, 'check_term', wraps=terms.check_term) as checks:
+        result = original(*args, **kwargs)
+      counts.append(checks.call_count)
+      return result
+    for n in (16, 32):
+      goal = prelude.Just([shared] * n)
+      with patch.object(ToPython, '__call__', convert):
+        items, = curry.eval(goal).one().args
+      self.assertEqual(len(items), n)
+      self.assertTrue(all(item is items[0] for item in items))
+    self.assertEqual(counts, [2, 2])  # Prelude and CxxVariable once per result.
+
   def test_source_dependency_rechecks(self):
     from curry.interpreter import conversions
     from curry.objects.terms import _convert

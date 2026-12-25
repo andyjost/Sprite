@@ -108,7 +108,7 @@ class _Memo(dict):
 
 
 def _check_value_source(value, state):
-  """Discover immutable result dependencies once; check their owners each use."""
+  """Discover dependencies once; recheck their owners for each source memo."""
   from ..objects.terms import Data, check_term
   from ..utility.procfork import check
   check()
@@ -178,6 +178,8 @@ def _value_source(interp, value, memo):
           for i in reversed(range(len(value))))
     elif isinstance(value, Term) and state is not None and id(value) in state[1]:
       _check_value_source(value, state)
+      # Only this source memo can reuse a successful owner check.
+      memo[id(value)] = value, value
       target[index] = value
     else:
       target[index] = _convert(interp, value, memo if state is not None else None)
