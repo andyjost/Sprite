@@ -565,9 +565,14 @@ namespace curryrt
   // A Curry string with one Char per code point of the UTF-8 text.
   Node * build_curry_string(char const * str)
   {
+    return build_curry_string(str, std::strlen(str));
+  }
+
+  Node * build_curry_string(char const * str, size_t size)
+  {
     Node * head = nil();
     Node ** tail = &head;
-    char const * end = str + std::strlen(str);
+    char const * end = str + size;
     while(str != end)
     {
       *tail = cons(char_(utf8_decode(str, end)), nil());

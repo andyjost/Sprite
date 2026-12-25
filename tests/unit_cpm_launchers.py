@@ -16,6 +16,7 @@ from contextlib import closing, redirect_stderr
 import runpy
 import os
 from unittest import mock
+from unit_modules_review import copytree_excluding_pch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -486,7 +487,7 @@ class TestPrivateLaunchers(cytest.TestCase):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
       prefix = root / 'prefix'
-      shutil.copytree(config.prefix(), prefix, symlinks=True)
+      copytree_excluding_pch(config.prefix(), prefix, symlinks=True)
       library = prefix / 'curry/lib'
       source = library / 'Data/Char.curry'
       analysis = library / '.curry' / config.analysis_subdir() / 'Data/Char'

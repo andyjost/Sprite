@@ -98,6 +98,7 @@ with tempfile.TemporaryDirectory() as directory:
   old_red = rt.icurry_address(getHandle(dep).symbols['Red'].info)
   old_session = interp._session
   shared = interp.modules
+  bootstrap = ICurry2TargetSource._bootstrap
   generate, symbols, write = ICurry2TargetSource._generate, load.loadSymbols, image.write
   local = threading.local()
   def pause():
@@ -112,6 +113,13 @@ with tempfile.TemporaryDirectory() as directory:
     if not measured['reset_waited']:
       assert changed.is_set()
 
+  def bootstrapping(self, file_in, path, raw, *args, **kwds):
+    result = bootstrap(self, file_in, path, raw, *args, **kwds)
+    if raw.fullname == 'Reader323':
+      # The native gate is released now. Don't let the linker reimport
+      # the old dependency in the new session during the edit and reload.
+      assert changed.wait(60), 'reset and reload did not finish'
+    return result
   def generating(self, file_in, path, raw, **kwds):
     if raw.fullname == 'Reader323':
       measured['preparations'] = measured.get('preparations', 0) + 1
@@ -153,6 +161,11 @@ with tempfile.TemporaryDirectory() as directory:
     except (curry.StaleError, curry.CompileError) as exc:
       measured['error'] = type(exc).__name__ + ': ' + str(exc)
   def resetting():
+    try:
+      reset_and_reload()
+    finally:
+      changed.set()
+  def reset_and_reload():
     assert paused.wait(60), 'compiled path did not enter private bootstrap'
     approaching.set()
     if phase == 'after_raw':
@@ -172,8 +185,8 @@ with tempfile.TemporaryDirectory() as directory:
     curry.reset(interpret='all', jit='off')
     curry.import_(dep_source)
     assert interp._session is not old_session
-    changed.set()
-  with mock.patch.object(ICurry2TargetSource, '_generate', generating), \
+  with mock.patch.object(ICurry2TargetSource, '_bootstrap', bootstrapping), \
+       mock.patch.object(ICurry2TargetSource, '_generate', generating), \
        mock.patch.object(load, 'loadSymbols', loading), \
        mock.patch.object(image, 'write', writing):
     together(building, resetting)

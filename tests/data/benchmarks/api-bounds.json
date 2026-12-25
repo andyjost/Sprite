@@ -1,0 +1,204 @@
+{
+  "held-eval": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "held-solve": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "parse-list": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 477,
+    "work_status": "met",
+    "evidence": "Cold timing still flags with an unpatched front end. Enforce linear Python work independently."
+  },
+  "constructor-scalar": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "term-scalar": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "goal-list": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "module-attribute": {
+    "bound": "O(1)",
+    "status": "met"
+  },
+  "instance-check": {
+    "bound": "O(1)",
+    "status": "met"
+  },
+  "held-application": {
+    "bound": "O(1)",
+    "status": "met"
+  },
+  "shared-hash": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 482
+  },
+  "shared-equality": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 482
+  },
+  "values-equality": {
+    "bound": "O(n)",
+    "status": "known",
+    "issue": 483
+  },
+  "constructor-dag": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "dag-conversion": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "dag-hash": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "shared-records": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "fresh-records": {
+    "bound": "O(n log n)",
+    "status": "met"
+  },
+  "choice": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "cyclic-let": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "references": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "stream": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "early-close": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "answer-text": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "bindings-text": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "bindings-hash": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "typeof-defaulted": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "arithmetic": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "values-iterate": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "char": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "show-list": {
+    "bound": "output-sensitive",
+    "status": "met"
+  },
+  "term-properties": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "free": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "anonymous": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "metadata": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "modules": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "import-loaded": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "compile": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "save": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "load": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "reset": {
+    "bound": "O(n)",
+    "status": "met"
+  },
+  "parse-list-warm": {
+    "bound": "O(n)",
+    "status": "met",
+    "evidence": "Annotated repeated-text control only."
+  },
+  "constructor-ratio": {
+    "bound": "O(n)",
+    "ratio_limit": 625,
+    "status": "known",
+    "issue": 478,
+    "work_status": "met",
+    "evidence": "The time ratio still flags. Enforce linear work and no per-call type inference independently.",
+    "reference_control_seconds": 4.8e-08,
+    "target_seconds": 3e-05,
+    "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
+  },
+  "goal-list-ratio": {
+    "bound": "O(n)",
+    "ratio_limit": 1250,
+    "status": "met",
+    "reference_control_seconds": 1.6e-09,
+    "target_seconds": 2e-06,
+    "reference": "Pilot off-mode confirmation largest size, rounded control cost per item; fixed ratio, not recalibrated on subsequent runs."
+  },
+  "qualified-traversal": {
+    "bound": "O(n)",
+    "ratio_limit": 2,
+    "status": "known",
+    "issue": 480
+  },
+  "term-str": {
+    "bound": "output-sensitive",
+    "status": "met",
+    "issue": 394,
+    "evidence": "List-output scaling only; historical latency criterion is not measured."
+  }
+}

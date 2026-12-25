@@ -170,7 +170,11 @@ namespace curryrt { namespace python
         "returns the root of the group.", curryrt::python::heap_access{});
     mod.def("checker_debug_united"
       , [](RuntimeState & rts)
-        { require(rts); return front(rts)->strict_constraints->united; }
+        {
+          require(rts);
+          auto const & log = front(rts)->strict_constraints->united;
+          return std::vector<xid_type>(log.begin(), log.end());
+        }
       , "The ids the union-find of the front configuration united, in order "
         "and with repetitions (the ids the group check of B1 reads).", curryrt::python::heap_access{});
     mod.def("checker_debug_bind"
@@ -347,8 +351,8 @@ namespace curryrt { namespace python
             R->push_back(Configuration::create(*Q->front()->root));
           if(record)
           {
-            Q->decisions.push_back(cid);
-            R->decisions.push_back(cid);
+            Q->decisions[cid] = cid;
+            R->decisions[cid] = cid;
           }
           checker.escape(Q, cid, before, R);
         }

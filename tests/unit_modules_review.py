@@ -6,6 +6,13 @@ from pathlib import Path
 import os, shutil, subprocess, sys, tempfile, textwrap
 
 
+def copytree_excluding_pch(src, dst, *args, extra_ignore=(), **kwds):
+  kwds['ignore'] = shutil.ignore_patterns(
+      '*.gch', '.*.gch-*.tmp', *extra_ignore
+    )
+  return shutil.copytree(src, dst, *args, **kwds)
+
+
 def installed_library(directory):
   """Classify a simulated installation through any spelling of its root."""
   from unittest import mock
@@ -531,13 +538,13 @@ generatedBranches = (if x then (0,p) else (1,p)) ? (2,p)
   @cytest.posix_only('the development precompiled header uses a POSIX compiler')
   def test_04_development_pch_writer(self):
     self.child('''
-      import curry, os, shutil
+      import curry, os
       from unittest import mock
+      from unit_modules_review import copytree_excluding_pch
       from curry import config
       from curry.backends.cxx import toolchain
       include = os.path.join(root, 'include')
-      shutil.copytree(config.installed_path('include'), include,
-          ignore=shutil.ignore_patterns('*.gch'))
+      copytree_excluding_pch(config.installed_path('include'), include)
       original = config.installed_path
       def installed(*parts):
         return os.path.join(root, *parts) if parts[0] == 'include' else original(*parts)
@@ -553,6 +560,20 @@ generatedBranches = (if x then (0,p) else (1,p)) ? (2,p)
         assert os.path.isfile(header.filename)
         assert header.filename.startswith(include + os.sep)
     ''')
+
+  def test_04_pch_copy_ignores_writer_temporary(self):
+    first = self.root / 'first-include'
+    copytree_excluding_pch(config.installed_path('include'), first)
+    temporary = first / 'curryrt' / '.O0g-592001e3b060.gch-yny3tzxn.tmp'
+    temporary.write_text('partial', encoding='ascii')
+    member = first / 'curryrt' / 'curryrt.hpp.gch'
+    member.mkdir()
+    (member / 'O0g-592001e3b060.gch').write_text('finished', encoding='ascii')
+    second = self.root / 'second-include'
+    copytree_excluding_pch(first, second)
+    self.assertTrue((second / 'curryrt' / 'curryrt.hpp').is_file())
+    self.assertFalse((second / 'curryrt' / temporary.name).exists())
+    self.assertFalse((second / 'curryrt' / 'curryrt.hpp.gch').exists())
 
   def test_07_parallel_named_scope(self):
     self.source('first', 'Leaf', 'f :: Int -> Int\nf x = x')

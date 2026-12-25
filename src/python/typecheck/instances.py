@@ -125,6 +125,36 @@ class NoInstance(Exception):
     self.pred = pred
     self.term = term
 
+def _structural_ids(types):
+  '''Intern structural identities in one walk, without hashing nested terms.
+
+  Both maps belong to this call. The input roots keep all memo keys alive.
+  Child identities are integers, so hashing a key costs its direct arity.
+  '''
+  memo, interned = {}, {}
+  for root in types:
+    stack = [(root, False)]
+    while stack:
+      node, ready = stack.pop()
+      ident = id(node)
+      if ident in memo:
+        continue
+      if isinstance(node, fc.Term):
+        parts = node._args_
+      elif isinstance(node, (tuple, list)):
+        parts = node
+      else:
+        key = (None, node)
+        memo[ident] = interned.setdefault(key, len(interned))
+        continue
+      if ready:
+        key = (type(node), tuple(memo[id(part)] for part in parts))
+        memo[ident] = interned.setdefault(key, len(interned))
+      else:
+        stack.append((node, True))
+        stack.extend((part, False) for part in reversed(parts))
+  return [memo[id(root)] for root in types]
+
 class InstanceEnv:
   '''The instances and classes of the loaded modules of one interpreter.'''
 
@@ -218,23 +248,19 @@ class InstanceEnv:
     '''
     naming = terms.Naming()
     zonked = [terms.zonk(p.term, naming, self.arity) for p in preds]
-    kept = []
-    for i, pred in enumerate(preds):
-      redundant = False
-      for j, other in enumerate(preds):
-        if i == j or zonked[i] != zonked[j]:
-          continue
-        if other.classname == pred.classname:
-          # A duplicate: the first one stays.
-          if j < i:
-            redundant = True
-            break
-        elif self.entails(other.classname, pred.classname):
-          redundant = True
-          break
-      if not redundant:
-        kept.append(pred)
-    return kept
+    keys = _structural_ids(zonked)
+    groups = {}
+    for i, (key, pred) in enumerate(zip(keys, preds)):
+      groups.setdefault(key, {}).setdefault(pred.classname, i)
+    # Compare classes once per distinct type/class pair. Duplicate predicates
+    # retain their first source, and the final scan preserves input order.
+    retained = set()
+    for classes in groups.values():
+      for classname, i in classes.items():
+        if not any(other != classname and self.entails(other, classname)
+                   for other in classes):
+          retained.add(i)
+    return [pred for i, pred in enumerate(preds) if i in retained]
 
   # Reduction
   # ---------

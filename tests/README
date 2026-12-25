@@ -814,6 +814,168 @@ for the programs of a suite.  The suites are selected with --suite (-s):
                     data/curry/benchmarks/community records exclusions and
                     long programs (explicit selection only). Five measured
                     repetitions follow one warm-up, as in throughput.
+        api         Scaling curves for the public Python API. Each probe
+                    declares its entry, size axis, four geometric sizes,
+                    expected bound, and input preparation outside timing.
+                    See the API procedure below; it has its own within-child
+                    repetition and confirmation protocol.
+
+API scaling sweep
+~~~~~~~~~~~~~~~~~
+
+        ./run_benchmarks -s api --quick \
+            -e SPRITE_INTERPRETER_FLAGS=interpret:new,jit:off -o api-quick.jsonl
+        ./run_benchmarks -s api \
+            -e SPRITE_INTERPRETER_FLAGS=interpret:new,jit:hot -o api-hot.jsonl
+        ./run_benchmarks -s api \
+            -e SPRITE_INTERPRETER_FLAGS=interpret:new,jit:off -o api-off.jsonl
+
+The project owns these workloads and their bounds. They depend on the
+installed public stub and the existing bounded process runner, with no new
+package or team service. Run sequentially on a quiet local system; retain
+the load readings in the records. Step rotation is forced. interpret:new
+can use current AOT objects: jit:off is not interpreter-only.
+
+lib/benchmarks/api_probe.py declares the probes and is also a standalone
+reproducer. D means depth, W width, U unique nodes, E edges, A answers,
+V held variables, M modules/symbols, L length, R calls, and B integer bit
+length. The first sweep covers selected axes, not every shape. Int is
+unbounded; integer width is deferred. Shared-graph sizes count fork layers
+(D); their records also report unique nodes, edges and expanded leaves
+separately. Rendering is bounded by
+measured output characters, not unique input nodes. Values equality uses
+hashable constructor values with one scalar field; Python comparison calls
+then give a work count without instrumenting the runtime. Fresh-records has
+an O(n log n) bound because its decimal names grow with the record index.
+Repeated compile adds anonymous modules; module populations before and after
+each size point are recorded so accumulated session state remains visible.
+
+Each probe runs in a fresh bounded child. Every invocation prepares input
+outside timing; declared result checks run afterward. Early-close also checks
+each first answer inside its timed lifecycle. Every side calibrates its batch
+outside the measured samples, targeting at least 400 microseconds (or 200
+timer ticks on a coarser clock). Each accepted batch must span at least 200
+microseconds and 100 ticks. A shorter batch is discarded; batching is increased
+and that point starts again. Four unsuccessful attempts fail the probe.
+The fitter refuses missing timer evidence or any quantized batch. Raw batch
+durations, batch counts, calibration attempts and normalized per-call samples
+are retained. First-call and warm-up samples are separate from the measured
+samples (five by default, --repeat). --warmup controls within-process calls,
+not discarded children. These are controlled warm-up curves, not a claim
+of warmed JIT throughput: thresholds may be crossed during the curve.
+Background compilation and caches remain enabled by the selected mode.
+The default budget is 590 seconds for the whole sweep; --quick uses smaller
+sizes and at most three measured samples within 115 seconds. Exceeding the
+budget is an error, never a passing truncated sweep. --timeout and --cap
+still bound each child. The API suite does not use perf or an AOT budget
+probe, and rejects --strict-inline-budget and --variant.
+
+The JSONL record's api.windows holds every size, raw wall-time sample,
+first-call and warm-up samples, median, adjacent size-doubling ratios and
+the least-squares exponent of log(time) against log(size). Output-sensitive
+fits use the recorded output size. For O(n log n), the allowed exponent
+and last ratio are calculated over the actual window. An exponent more
+than 0.2 above the bound, or a last ratio greater than twice the allowed
+ratio, flags the window. Fixed costs can conceal bad growth; passing a small
+window does not establish an asymptotic bound. Ratio probes instead compare
+the largest size's numerator median to its control median and flag a ratio
+strictly greater than the declared ratio_limit. They retain scaling fits as
+diagnostics, but those fits do not decide the paired gate. Both sides prepare
+inputs outside timing, use independent calibrated batches, and alternate side
+order across sizes. Raw samples expose noise; no confidence interval is claimed.
+The baseline process sample is kept separate from larger confirmation
+processes. For API
+history comparisons use --metric eval_wall: this is always the first window's
+largest-size median; confirmation never changes its meaning.
+
+parse-list uses unannotated numeric lists, with a fresh fixed-width final
+literal on every invocation and SPRITE_CACHE_FILE disabled before importing
+curry. The default confirmation reaches 1024 elements; quick keeps the first
+parser window and confirms at 80, 160, 320 and 640.
+parse-list-warm retains the annotated repeated-text workload separately, using
+the inherited cache setting. The effective cache policy is in the history key.
+Cold samples include the frontend; warm samples permit source-cache hits.
+Cold refers to source-cache misses, not an empty operating-system page cache.
+
+qualified-traversal compares the same match traversal with qualified constructor
+names against names bound once, with #480's limit of two. constructor-ratio
+compares a saturated monomorphic P(Int, Float) call with a two-field Python
+dataclass; its limit of 625 derives from #478's 30-microsecond target divided
+by the pilot's measured 48-nanosecond Python construction (rounded). The
+control omits Curry typing and is a diagnostic overhead reference, not equivalent semantics.
+goal-list-ratio compares passing a Float list to a goal with copying that same
+Python list. Its limit of 1250 derives from #479's 2-microsecond per-element
+target divided by the pilot's measured 1.6-nanosecond copy cost (rounded),
+recorded in api-bounds.json. This avoids a shared conversion cost
+cancelling between curry.term and a goal call. Neither reference guarantees
+an absolute microsecond target on different hardware or Python versions.
+
+Fix-and-verify procedure:
+
+1. A flag starts a fresh child at twice each size (25 percent larger for
+   quick cold parsing, keeping time for all other probes). A flag not repeated
+   there is reported as not-repeated, not a candidate. A repeated flag is
+   a candidate. Both curves remain in the record.
+2. Profile two independent preparations at each of the last two larger
+   sizes using cProfile and runtime step deltas. Only a repeated count
+   with excessive growth confirms a defect: each function must have at
+   least 64 calls at the smaller size, repeat within five percent, and
+   grow faster than the allowed ratio times size-ratio**0.2. A time-only
+   candidate stays unresolved. For parse-list an untimed wrapper additionally
+   counts the suffix bytes copied by tokenize_number's text[i:] operation;
+   this counter is used only while that exact operation exists in the source.
+   A ratio probe instead retains repeatable excess calls against its control
+   at the two largest sizes (at least 64 numerator calls, five-percent
+   stability on both sides). Those counts identify overhead, not superlinear
+   growth or a proof that those calls alone explain the timing ratio.
+   Native code and external compilers may still require another counter.
+3. Retain the standalone api_probe.py command from api.reproducer, both
+   curves, work counts, and the suspected function's source file and line
+   from api.evidence. Profiling identifies suspects, not a proved cause.
+   Triage one issue per defect. Existing issue numbers live beside each
+   declared bound in data/benchmarks/api-bounds.json. Known confirmed
+   defects exit zero; a new confirmed defect or child error exits nonzero.
+   A known entry whose first window meets its bound is stale: the suite prints
+   a warning and keeps the issue provenance, without claiming the issue fixed.
+   --strict-known makes stale entries fail; the default leaves exit status zero.
+   A known entry that flags but lacks repeated timing or work confirmation is
+   unreproduced, also printed as a warning. It is neither met nor fixed.
+4. In a separate authorized fix, reproduce, change the responsible path,
+   and add a deterministic work-count regression at that path. Rerun this
+   probe in both windows and the same execution mode. After verification,
+   change its bounds-table status from known to met, keeping the bound and
+   recording the fixed issue and evidence (including both modes and the fix
+   revision). This removes it from the known set; do not delete the probe or
+   its provenance. Old scalar and lookup growth probes can be stale while the
+   corresponding ratio still fails: review all related rows before claiming
+   an issue fixed. A single stale warning is not enough to change the table.
+   Do not relax the bound merely
+   to turn a failure green. Commit the table with the fix. This harness
+   change does not modify the runtime.
+
+The suite generates its inventory from the installed curry/__init__.pyi
+exports, public class signatures, and type aliases. Every name must have
+a tested, deferred, or exempt entry in data/benchmarks/api-inventory.json.
+Tested entries name probes; every deferred name gives its own reason and
+missing input family. Exempt entries explain declarations. Module.__getattr__,
+Char.__new__ and Term.__str__ are tested; term-str covers list-output growth,
+not #394's historical latency comparison. DAG controls stop at their declared
+windows; no reverted-fix experiment establishes their detection sensitivity.
+Shared-records and fresh-records have different output text, so they do not
+constitute an equal-output pair for #468 or a historical baseline for #474.
+A missing entry fails the suite before measurements. The unit file
+unit_api_sweep.py checks this and the mathematical rules with synthetic
+data; it makes no assertion on measured time.
+
+API history identities include processor model and logical core count,
+Python and frontend versions, compiler and recorded build settings,
+resolved interpret/jit/backend/version/search settings, and workload identity.
+The variant carries the identity for chart grouping; records.key also
+requires it. Missing identities cannot be compared. Source
+revision remains the dimension being compared. Old suites retain their
+existing keys. Their historical records would need a versioned migration
+with verified mode and hardware metadata, or separate legacy series when
+that information is absent, before adopting these stricter keys.
 
 func_benchmarks_community.py checks one main value goal per community program
 that the PAKCS 3.4.1 oracle finishes within 20 seconds. Goldens live beside
@@ -827,7 +989,7 @@ peak RSS of the child and its descendants comes from GNU time
 chain; without it the peak comes from wait4, which never reports a child
 below the size of the harness itself, and the record says so
 (meta.rss_source).  An item gets N measured repetitions (--repeat; the
-defaults are 5, 3, 5, 1, 3, 3, and 5 for the seven suites) after warm-up runs
+defaults are 5, 3, 5, 1, 3, 3, and 5 for the seven non-API suites) after warm-up runs
 that are not recorded (--warmup, default 1).  The warm-up compiles a module
 on its first use, so the measured runs find the cached files.  A run that
 times out ends its item: a warm-up that timed out is the one sample of the
