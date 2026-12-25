@@ -4,7 +4,7 @@ import pathlib, tempfile, unittest
 from unittest import mock
 from curry import config
 from unit_free_threading import CHILD
-from unit_issue323 import FIXTURE
+from unit_issue323 import FIXTURE, scenario_modules
 
 
 PREPARE = r'''
@@ -150,10 +150,12 @@ class TestCompiledWitness(cytest.TestCase):
     # Both children exit before cleanup, including on Windows with mapped DLLs.
     with tempfile.TemporaryDirectory() as directory:
       prefix = CHILD + FIXTURE + '\ndirectory = %r\n' % directory
-      prepared = cytest.run_in_subprocess(prefix + PREPARE, 180, address_space=2_000_000_000)
+      prepared = cytest.run_in_subprocess(
+          scenario_modules(prefix + PREPARE, '336'), 180, address_space=2_000_000_000)
       self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
       code = prefix + '\nroute, action, mode, pause = %r\n' % ((route, action, mode, pause),) + (GATE if gate else SCENARIO)
-      result = cytest.run_in_subprocess(code, 180, address_space=2_000_000_000)
+      result = cytest.run_in_subprocess(
+          scenario_modules(code, '336'), 180, address_space=2_000_000_000)
       print(result.stdout, end='')
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
       self.assertEqual(result.stdout.splitlines()[-1], 'ok')

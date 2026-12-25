@@ -1,6 +1,6 @@
 '''Issue #323: attachment must use the captured dependency generations.'''
 import cytest # from ./lib; must be first
-import unittest
+import re, unittest
 from unit_free_threading import CHILD
 
 
@@ -16,9 +16,18 @@ def sources323(root):
 '''
 
 
+def scenario_modules(text, suffix):
+  if suffix == '323':
+    return text
+  return text.replace('Dep323', 'Dep' + suffix).replace(
+      'Reader323', 'Reader' + suffix)
+
+
 def run_scenario(test, code):
-  proc = cytest.run_in_subprocess(CHILD + FIXTURE + code,
-      180, address_space=2 << 30)
+  match = re.search(r'(?:^|\.)unit_issue(\d+)$', type(test).__module__)
+  suffix = match.group(1) if match else '323'
+  text = scenario_modules(CHILD + FIXTURE + code, suffix)
+  proc = cytest.run_in_subprocess(text, 180, address_space=2 << 30)
   test.assertEqual(proc.returncode, 0, proc.stderr)
   return proc.stdout.splitlines()
 
