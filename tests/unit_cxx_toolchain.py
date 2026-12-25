@@ -45,6 +45,7 @@ from curry.objects.handle import getHandle
 from curry.toolchain import plans, _findcurry, _interfaces, makecurry
 from curry.utility import curryname
 from curry.utility.binding import binding, del_
+from unit_modules_review import copytree_excluding_pch
 from unittest import mock
 import contextlib, curry, gc, importlib, io, itertools, json, logging, os, re
 import shutil, subprocess, tempfile, time, types, unittest
@@ -951,9 +952,8 @@ class TestAbiStamp(ToolchainTestCase):
     # does not exist is skipped: the compiler would find the file on its own
     # search path, or fail itself.
     copy = os.path.join(self.tmpdir, 'copy')
-    shutil.copytree(
+    copytree_excluding_pch(
         config.installed_path('include', 'curryrt'), os.path.join(copy, 'curryrt')
-      , ignore=shutil.ignore_patterns('*.gch')
       )
     node = os.path.join(copy, 'curryrt', 'graph', 'node.hpp')
     os.unlink(node)
@@ -985,9 +985,8 @@ class TestAbiStamp(ToolchainTestCase):
     self.assertIn(config.installed_path('include', 'curryrt', 'curryrt.hpp'), headers)
     # A copy of the headers with new time stamps gives the same digest.
     root = os.path.join(self.tmpdir, 'include')
-    shutil.copytree(
+    copytree_excluding_pch(
         config.installed_path('include', 'curryrt'), os.path.join(root, 'curryrt')
-      , ignore=shutil.ignore_patterns('*.gch')
       )
     copies = list(toolchain.runtime_headers(root))
     self.assertEqual(len(copies), len(headers))
@@ -1040,9 +1039,8 @@ class TestAbiStamp(ToolchainTestCase):
     warning.  No PrerequisiteError leaves prepare().
     '''
     copy = os.path.join(self.tmpdir, 'pch_copy')
-    shutil.copytree(
+    copytree_excluding_pch(
         config.installed_path('include', 'curryrt'), os.path.join(copy, 'curryrt')
-      , ignore=shutil.ignore_patterns('*.gch')
       )
     node = os.path.join(copy, 'curryrt', 'graph', 'node.hpp')
     os.unlink(node)
@@ -1081,9 +1079,8 @@ class TestAbiStamp(ToolchainTestCase):
     '''
     include = config.installed_path('include')
     root = os.path.join(self.tmpdir, 'include')
-    shutil.copytree(
+    copytree_excluding_pch(
         os.path.join(include, 'curryrt'), os.path.join(root, 'curryrt')
-      , ignore=shutil.ignore_patterns('*.gch')
       )
     def relative(paths, base):
       return [os.path.relpath(path, base) for path in paths]
