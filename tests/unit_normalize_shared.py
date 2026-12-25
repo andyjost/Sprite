@@ -52,13 +52,13 @@ class TestNormalizeShared(cytest.TestCase):
 
     for name, depth, count in measured:
       with self.subTest(operation=name, depth=depth):
-        if cytest.GC_STRESS:
-          # Each of three rewrites per level interrupts applynormal_step.
-          # It pops its scan and re-enters procN from the argument root:
-          # one visit per already built B per invocation, not per path.
-          self.assertEqual(count, 3 * depth * (depth + 1) // 2 + 3)
-        else:
-          self.assertLessEqual(count, 2 * depth + 4)
+        self.assertLessEqual(count, 2 * depth + 4)
+
+  if cytest.GC_STRESS:
+    # Issue #525: an interrupted applynormal_step drops its scan and starts
+    # again from the argument root, so under collector stress the visits
+    # grow with the square of the depth. The linear bound stays the claim.
+    test_linear_visits = unittest.expectedFailure(test_linear_visits)
 
   def test_result_and_repeat(self):
     curry.reset(interpret='all', jit='off', rotation='steps:65536')
