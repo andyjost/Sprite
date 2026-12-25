@@ -5,13 +5,26 @@ namespace curryrt
 {
   inline xid_type UnionFind::root(xid_type i) const
   {
-    xid_type a_i = this->get(i);
-    while(i != a_i)
+    return this->item(this->leader(i)).representative;
+  }
+
+  inline UnionFind::Item UnionFind::item(xid_type i) const
+  {
+    auto p = data.find(i);
+    return p == data.end() ? Item{i, 1, i, i, 0} : p->second;
+  }
+
+  inline xid_type UnionFind::leader(xid_type i) const
+  {
+    // No compression: reads neither allocate nor detach shared blocks.
+    // The structural rank, unlike the legacy weight, never wraps.
+    for(;;)
     {
-      i = this->set(i, this->get(a_i));
-      a_i = this->get(i);
+      ++store_counters.union_hops;
+      xid_type next = this->item(i).link;
+      if(i == next) return i;
+      i = next;
     }
-    return i;
   }
 
   inline bool UnionFind::find(xid_type i, xid_type j) const
@@ -21,42 +34,48 @@ namespace curryrt
 
   inline void UnionFind::unite(xid_type p, xid_type q)
   {
-    xid_type i = this->root(p);
-    xid_type j = this->root(q);
+    xid_type a = this->leader(p), b = this->leader(q);
+    Item A = item(a), B = item(b);
+    xid_type i = A.representative, j = B.representative;
+    Item I = item(i), J = item(j);
     if(i == j)
     {
       // Keep the historical representative weight, including unsigned
       // wraparound. Replayed equalities affect later root choices even
       // though they add no class member and need no collector log entry.
-      Item & root = this->data.try_emplace(i, Item{i}).first->second;
-      root.size += root.size;
+      I.size += I.size;
+      this->data[i] = I;
       return;
     }
-    Item & I = this->data.try_emplace(i, Item{i}).first->second;
-    Item & J = this->data.try_emplace(j, Item{j}).first->second;
+    // Initialize singleton records before changing any fields: the
+    // structural roots and semantic representatives can name the same id.
+    this->data[a] = A;
+    this->data[b] = B;
+    if(i != a) this->data[i] = I;
+    if(j != b) this->data[j] = J;
     this->united.push_back(p);
     this->united.push_back(q);
     if(I.size < J.size)
     {
-      I.parent = j;
-      J.size += I.size;
+      this->data[i].parent = j;
+      this->data[j].size += I.size;
     }
     else
     {
-      J.parent = i;
-      I.size += J.size;
+      this->data[j].parent = i;
+      this->data[i].size += J.size;
     }
+    xid_type const representative = I.size < J.size ? j : i;
+    if(A.rank < B.rank) std::swap(a, b);
+    this->data[b].link = a;
+    this->data[a].representative = representative;
+    if(A.rank == B.rank) ++this->data[a].rank;
   }
 
   inline xid_type UnionFind::get(xid_type i) const
   {
     auto const item = this->data.find(i);
     return item == this->data.end() ? i : item->second.parent;
-  }
-
-  inline xid_type UnionFind::set(xid_type i, xid_type j) const
-  {
-    return (this->data.at(i).parent = j);
   }
 
   inline std::ostream & operator<<(std::ostream & os, UnionFind const & self)

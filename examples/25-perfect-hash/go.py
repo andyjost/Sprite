@@ -1,7 +1,7 @@
 # Find a perfect hash function for the Java keywords by searching the
 # programs over three operations, shortest first; then do the same search
-# in plain Python and compare the time.
-import itertools, sys, time
+# in plain Python.
+import itertools
 import os
 import curry
 curry.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,15 +15,13 @@ throw throws transient try void volatile while'''.split()
 SIZE = 512
 
 for n in (1, 2, 3):
-  t0 = time.perf_counter()
   with curry.eval(H.perfect(KEYWORDS, SIZE, n)) as results:
     found = next(results, None)
   print(f'length {n}: {9 ** n} programs; {found}')
-  print(f'curry length {n}: {time.perf_counter() - t0:.6f} s', file=sys.stderr)
   if found is not None:
     break
 
-# The same search in Python over the same space, for the comparison.
+# The same search in Python over the same space.
 M32 = 4294967296
 def key(s):
   h = 7
@@ -35,10 +33,8 @@ def apply(ops, x):
     x = (x * c) % M32 if name == 'Mul' else x // (2 ** c) if name == 'Shr' else (x + c) % M32
   return x
 keys = [key(k) for k in KEYWORDS]
-t0 = time.perf_counter()
 for n in (1, 2, 3):
   hit = next((ops for ops in itertools.product(OPS, repeat=n)
               if len({apply(ops, k) % SIZE for k in keys}) == len(keys)), None)
   if hit: break
 print(f'python: length {n}: {hit}')
-print(f'python search: {time.perf_counter() - t0:.6f} s', file=sys.stderr)

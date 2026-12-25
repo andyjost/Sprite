@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-'''Compile a clean library copy and compare versioned PAKCS reference products.
+'''Compile a clean library copy and compare versioned recipe reference products.
 
 Use a matching staged Sprite installation. --write-reference generates a
-baseline from a trusted PAKCS binary; normal runs select references by version.
+baseline from the trusted binary of the recipe; normal runs select references by version.
 '''
 import argparse
 import difflib
@@ -55,7 +55,7 @@ def main():
   parser.add_argument('--binary', type=Path, required=True)
   parser.add_argument('--output', type=Path, required=True)
   parser.add_argument('--baseline', type=Path, default=ROOT / 'frontend/reference')
-  parser.add_argument('--write-reference', type=Path, help='generate a versioned reference from the trusted PAKCS binary')
+  parser.add_argument('--write-reference', type=Path, help='generate a versioned reference from the trusted recipe binary')
   args = parser.parse_args()
   from curry import config
   subdir = config.frontend_subdir()

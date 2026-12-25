@@ -76,13 +76,12 @@ def _bind(interp, path, header, attachment=None):
   # compilation wait or JIT work is allowed between this check and the bind.
   if header.session is not interp._session:
     raise exceptions.StaleError('the interpreter was reset during an import; import again')
-  native = curryrt.Module.getall(interp._its)
   for name, raw in header.inputs.items():
     module = interp.modules.get(name)
     if module is None or getHandle(module).icurry is not raw:
       raise _AttachmentChanged('module %r changed before image attachment' % name)
     if (getattr(module, '.session', None) is not interp._session
-        or getHandle(module).backend_handle is not native.get(name)):
+        or getHandle(module).backend_handle is not curryrt.Module.find(interp._its, name)):
       raise exceptions.StaleError(
           'module %r does not belong to the current native session; import again' % name)
   owner = bom = None
@@ -101,7 +100,7 @@ def _bind(interp, path, header, attachment=None):
       # Also cover an interrupt at the return of find_or_create. This gate
       # excludes a competing attachment of the same name.
       if owner is None:
-        owner = curryrt.Module.getall(interp._its).get(header['name'])
+        owner = curryrt.Module.find(interp._its, header['name'])
       if owner is not None:
         discard(interp, owner, bom)
     raise
@@ -296,7 +295,6 @@ def _from_bom(bom, source):
 
 def _summaries(interp, module, currypath=None, retry=False):
   '''Prepare read-only import summaries before taking a product lock.'''
-  from ...utility import curryname
   _import_images(interp, module.imports, currypath)
   summaries = []
   pending = list(module.imports)
@@ -319,7 +317,7 @@ def _summaries(interp, module, currypath=None, retry=False):
     if raw.filename:
       summaries.append((dep, raw))
       pending.extend(raw.imports)
-  for prefix in list(curryname.prefixes(module.fullname))[:-1]:
+  for prefix in interp._namespace_prefixes(module.fullname, parents=True, missing=True):
     if prefix not in interp.modules:
       package = icurry.IPackage(prefix)
       package.filename = os.path.dirname(module.filename or '')
@@ -340,7 +338,7 @@ def _summaries(interp, module, currypath=None, retry=False):
 def optimize(interp, module, currypath=None, summaries=None):
   if summaries is None:
     summaries = _summaries(interp, module, currypath)
-  with interp._private_modules(), contextlib.ExitStack() as stack:
+  with interp._private_modules(module), contextlib.ExitStack() as stack:
     # The passes only need ICurry declarations, including for the local
     # module. Do not create runtime tables while holding a product lock.
     entries = [(module.fullname, module)] + [
@@ -461,14 +459,11 @@ class Resolver:
 
   def refresh(self):
     module = self.module
-    self.local = set(module.functions)
     self.local_tags = {}
     for datatype in module.types.values():
       for tag, ctor in enumerate(datatype.constructors):
-        name = ctor.name
-        self.local.add(name)
-        # The former lookup chose the first match in declaration order.
-        self.local_tags.setdefault(name, tag)
+        self.local_tags.setdefault(ctor.name, tag)
+    self.local = set(module.functions) | self.local_tags.keys()
 
   def symbol(self, name):
     prefix = self.module.fullname + '.'
@@ -479,8 +474,9 @@ class Resolver:
   def tag(self, name):
     ref = self.symbol(name)
     if ref[1] == self.module.fullname:
-      if ref[2] in self.local_tags:
-        return self.local_tags[ref[2]]
+      tag = self.local_tags.get(ref[2])
+      if tag is not None:
+        return tag
     return self.tags[name]
 
   def datatype(self, name):

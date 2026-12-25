@@ -79,15 +79,16 @@ class TestIssue462(cytest.TestCase):
     self.assertEqual(curry.typeof(pair, defaulted=True), 'Pair (Box Float)')
     self.assertIs(type(value.args[0]), int)
 
-  def test_mutable_fields_are_not_newly_aliased(self):
+  def test_shared_mutable_fields_keep_aliases(self):
     M = self.module
     child = M.Leaf([1, 2])
     value = M.Both(0, child, child)
     left, right = value.args[1:]
     self.assertIsNot(left, child)
-    self.assertIsNot(left, right)
+    self.assertIs(left, right)
+    self.assertIs(left.args[0], right.args[0])
     left.args[0].append(3)
-    self.assertEqual(right.args[0], [1, 2])
+    self.assertEqual(right.args[0], [1, 2, 3])
     self.assertEqual(child.args[0], [1, 2])
     child.args[0].append(9)
     self.assertEqual(M.LabelI(1, child).args[1].args[0], [1, 2])

@@ -1,0 +1,10 @@
+{- AbstractCurry 3.0 -}
+CurryProg "Data.FloatBits"
+[]
+Nothing
+ []
+ []
+ []
+ [CFunc ("Data.FloatBits","floatToBits") 1 Public (CQualType (CContext []) (CFuncType (CTCons ("Prelude","Float")) (CTCons ("Prelude","Int")))) [],
+  CFunc ("Data.FloatBits","bitsToFloat") 1 Public (CQualType (CContext []) (CFuncType (CTCons ("Prelude","Int")) (CTCons ("Prelude","Float")))) []]
+ []
