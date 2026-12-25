@@ -601,7 +601,31 @@ class TestExampleDiagnostics(cytest.TestCase):
 
 
 class TestBuildSystemDriver(cytest.TestCase):
-  '''The lint lines of the driver of 24-build-system (make.py).'''
+  '''The driver of 24-build-system (make.py).'''
+
+  def test_build_queries_use_the_database(self):
+    child = cytest.run_in_subprocess(r'''
+import json, sys, curry
+curry.reset(interpret='all', jit='off')
+sys.path.insert(0, %r)
+from make import Make, Build, ask
+work = []
+for n in (8, 16):
+    files = [chr(97 + i) for i in range(n)]
+    module = curry.compile('rule "all" ' + json.dumps(files) + ' = "ok"')
+    b = Build(module, [], None, 'all', 1, None)
+    assert b.names == files + ['all'] and b.targets == ['all']
+    before = curry.stats()['steps']
+    assert ask(Make.names, b.build) == b.names
+    assert ask(Make.targets, b.build) == b.targets
+    assert ask(Make.needs, b.build, 'all') == files
+    work.append(curry.stats()['steps'] - before)
+    assert ask(Make.missing, b.build, []) == [(s, ['all']) for s in files]
+print('database query steps', work, flush=True)
+assert 0 < work[0] and work[1] <= 2 * work[0]
+''' % os.path.join(EXAMPLES_DIR, '24-build-system'), timeout=60)
+    self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
+    print(child.stdout, end='')
 
   def test_show_recipes(self):
     '''
