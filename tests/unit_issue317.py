@@ -12,6 +12,7 @@ from curry.objects.handle import Handle
 curry.reset(interpret='all', jit='off')
 interp = cytest.raw.interp()
 module = curry.compile('module Reader317 where\ndata Color = Red | Blue\n')
+old_input = getHandle(module).icurry
 old_symbols = getHandle(module).symbols
 expected = {name: old_symbols[name].info.tag for name in ('Red', 'Blue')}
 paused, changed = threading.Event(), threading.Event()
@@ -22,8 +23,7 @@ resolvers = []
 
 class Symbols(dict):
   def items(self):
-    # Both implementations have copied the registry and obtained this
-    # generation's symbols. Stop before they consume the first symbol.
+    # Stop after capturing the dependency, before consuming its symbols.
     paused.set()
     assert changed.wait(60), 'registry writer did not finish'
     return super().items()
@@ -37,7 +37,8 @@ def symbols(handle):
 
 def resolver(*args, **kwds):
   result = real_resolver(*args, **kwds)
-  if getattr(reader, 'active', False):
+  # A retry after reset cannot stand in for the interrupted generation.
+  if getattr(reader, 'active', False) and result.inputs.get('Reader317') is old_input:
     resolvers.append(result)
   return result
 
@@ -52,17 +53,22 @@ def replace():
 
 with tempfile.TemporaryDirectory() as directory:
   source = pathlib.Path(directory, 'ImageReader317.curry')
-  source.write_text('module ImageReader317 where\nvalue = True\n', encoding='ascii')
+  source.write_text('module ImageReader317 where\nimport Reader317\n'
+      'value Red = True\nvalue Blue = False\n', encoding='ascii')
+  # ensure can re-import Reader317 from its source after the reset.
+  search = [directory, os.path.dirname(module.__file__)]
   plan = plans.makeplan(interp, flags=plans.MAKE_ICURRY)
-  icyfile = curry.toolchain.makecurry(plan, str(source), [directory], is_sourcefile=True)
+  icyfile = curry.toolchain.makecurry(plan, str(source), search, is_sourcefile=True)
   def build():
     reader.active = True
     try:
-      path, header = image.ensure(interp, icyfile)
+      path, header = image.ensure(interp, icyfile, search)
       assert image.read(path) == header
       assert len(resolvers) == 1
       actual = {name: resolvers[0].tags['Reader317.' + name] for name in expected}
       assert actual == expected, ('mixed constructor generations', actual, expected)
+      for name in expected:
+        assert resolvers[0].symbol('Reader317.' + name) == ('R', 'Reader317', name)
     finally:
       reader.active = False
   with mock.patch.object(Handle, 'symbols', property(symbols)), \

@@ -243,8 +243,8 @@ def type(name):
 @_entry
 @_fork_work
 def typeof(value, *, defaulted=False):
-  from .objects.terms import check_live
-  check_live(value)
+  # The typed builder checks liveness, using the conversion snapshot for
+  # sequences. Reading the input here would sample a custom sequence twice.
   if isinstance(value, str):
     value = term(value)
   return _interpreter_.typeof(value, defaulted=defaulted)

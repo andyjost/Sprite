@@ -91,11 +91,11 @@ def parse_args(argv):
   parser.add_argument(
       '-r', '--repeat', type=int, default=None, metavar='N'
     , help='measured repetitions per item [default: throughput 5, compile 3, '
-           'import 5, memory 1, split 3, applications 3, community 5]'
+           'import 5, memory 1, split 3, applications 3, community 5, api 5]'
     )
   parser.add_argument(
       '-w', '--warmup', type=int, default=1, metavar='N'
-    , help='runs before the measured ones, not recorded [default: 1]'
+    , help='runs before the measured ones; API retains warm-up samples [default: 1]'
     )
   parser.add_argument(
       '--timeout', type=float, default=600, metavar='SEC'
@@ -145,7 +145,15 @@ def parse_args(argv):
     )
   parser.add_argument('--strict-inline-budget', action='store_true',
       help='fail a run when a loaded AOT budget differs or is unknown')
+  parser.add_argument('--strict-known', action='store_true',
+      help='api suite: fail when a known entry meets its measured bound')
+  parser.add_argument('--quick', action='store_true',
+      help='api suite: smaller sizes, three samples, under two minutes')
   args = parser.parse_args(argv)
+  if args.strict_known and args.suite != 'api':
+    parser.error('--strict-known is only for the api suite')
+  if args.quick and args.suite != 'api':
+    parser.error('--quick is only for the api suite')
   if args.backend is None:
     args.backend = suites.backends_for_suite(args.suite)
   if args.repeat is None:
@@ -304,7 +312,9 @@ def main(argv=None):
     return 0
   home = args.sprite_home or os.environ.get('SPRITE_HOME') \
                           or DEFAULT_SPRITE_HOME
-  if args.no_perf:
+  if args.suite == 'api':
+    perf, source = None, 'not measured: API timing protocol'
+  elif args.no_perf:
     perf, source = None, 'not measured: --no-perf'
   else:
     perf, source = measure.perf(), measure.instructions_source()
@@ -317,6 +327,12 @@ def main(argv=None):
     sys.exit(
         'run_benchmarks: sprite-exec not found at %s' % settings.sprite_exec
       )
+  if args.suite == 'api':
+    from . import api
+    try:
+      return api.run(args, settings, programs)
+    except ValueError as exc:
+      sys.exit('run_benchmarks: %s' % exc)
   workdir = tempfile.mkdtemp(prefix='sprite-benchmarks-')
   try:
     try:

@@ -291,11 +291,14 @@ class ImportEx(object):
     if imodule.filename and not self._saved_payload:
       _findcurry.reject_library_shadow(
           imodule.fullname, imodule.filename, self.interp)
-    parents = list(curryname.prefixes(imodule.fullname))[:-1]
-    for index, name in enumerate(parents):
-      directory = os.path.dirname(imodule.filename or '')
-      for _ in range(len(parents) - index - 1):
-        directory = os.path.dirname(directory)
+    parents = list(self.interp._namespace_prefixes(
+        imodule.fullname, parents=True, missing=True))
+    directories = []
+    directory = imodule.filename or ''
+    for _ in parents:
+      directory = os.path.dirname(directory)
+      directories.append(directory)
+    for name, directory in zip(parents, reversed(directories)):
       package = icurry.IPackage(name)
       package.filename = directory
       native_metadata(self._finish_package)(package, session)
@@ -331,7 +334,7 @@ class ImportEx(object):
         from ...backends.cxx import curryrtbindings as curryrt
         if (existing is None or getHandle(existing).icurry is not imodule
             or getHandle(existing).backend_handle is not owner
-            or curryrt.Module.getall(self.interp._its).get(imodule.fullname) is not owner):
+            or curryrt.Module.find(self.interp._its, imodule.fullname) is not owner):
           raise StaleError('module %r is no longer current; import again' % imodule.fullname)
       with _ImportTransaction(self.interp) as transaction:
         return self._finish_module(imodule, session, transaction)
@@ -343,7 +346,7 @@ class ImportEx(object):
     # resolution by the materializer. Parent bindings wait until the
     # completed module is published below: parent objects are shared.
     registry = self.interp.modules
-    with self.interp._private_modules():
+    with self.interp._private_modules(imodule):
       with _provisionalModule(self.interp, imodule, commit=False, enclosing=transaction) as moduleobj:
         imodule._import_owner = getHandle(moduleobj).backend_handle
         imodule._import_session = session

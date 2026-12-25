@@ -10,7 +10,8 @@ from ..utility.locking import synchronized, entry
 from ..utility import locking
 
 
-from collections.abc import Collection, Iterator, Sequence
+from collections import ChainMap, Counter, UserString
+from collections.abc import Collection, Iterator, Mapping, MappingView, Sequence
 import re
 from dataclasses import dataclass
 
@@ -78,20 +79,29 @@ class Symbol:
     if interface is None:
       return None
     generation = getattr(getattr(self._module, '.icurry'), '_loaded_generation', None)
-    if generation is not None:
-      text = generation.texts.get('.icurry', b'').decode('utf-8')
-    else:
-      try:
-        with open(exprtype.icurry_filename(interface.path), encoding='utf-8') as stream:
-          text = stream.read()
-      except OSError:
-        return None
-    for assoc, prec, names in re.findall(
-        r'^(infixl|infixr|infix)\s+(\d+)\s+(.+?);\s*$', text, re.M
-      ):
-      if info.name in [n.strip().strip('`') for n in names.split(',')]:
-        return '%s %s' % (assoc, prec)
-    return None
+    metadata = getattr(self._module, '.info')
+    with metadata._cache_lock:
+      if generation is not None:
+        source = generation.texts.get('.icurry', b'')
+        cached = getattr(metadata, '_fixities', None)
+        if cached is not None and cached[0] is generation and cached[1] is source:
+          return cached[2].get(info.name)
+        text = source.decode('utf-8')
+      else:
+        try:
+          with open(exprtype.icurry_filename(interface.path), encoding='utf-8') as stream:
+            text = stream.read()
+        except OSError:
+          return None
+      index = {}
+      for assoc, prec, names in re.findall(
+          r'^(infixl|infixr|infix)\s+(\d+)\s+(.+?);\s*$', text, re.M
+        ):
+        for name in names.split(','):
+          index.setdefault(name.strip().strip('`'), '%s %s' % (assoc, prec))
+      if generation is not None:
+        metadata._fixities = generation, source, index
+      return index.get(info.name)
 
   def __eq__(self, other):
     return isinstance(other, Symbol) and self._info is other._info
@@ -126,12 +136,18 @@ class DataType:
   fullname = property(lambda self: self._read(lambda datatype: datatype.fullname))
   module = property(lambda self: self._read(lambda datatype: self._module),
       lambda self, value: setattr(self, '_module', value))
-  constructors = property(lambda self: self._read(lambda datatype: tuple(
-      getattr(self._module, '.info').symbols[c.name]
-        for c in datatype.constructors
-    )))
+  constructors = property(lambda self: self._read(self._constructors))
   cls = property(lambda self: self._read(lambda datatype: self._cls),
       lambda self, value: setattr(self, '_cls', value))
+
+  @entry
+  def _constructors(self, datatype):
+    metadata = getattr(self._module, '.info')
+    symbols = getattr(self._module, '.symbols')
+    return metadata._read(lambda current: tuple(
+        current._symbol(c.name, symbols[c.name]) if c.name in symbols
+        else current._symbols[c.name] for c in datatype.constructors
+      ), cached=True)
 
   def __getattr__(self, name):
     return self._read(lambda datatype: getattr(datatype, name))
@@ -189,9 +205,14 @@ class ModuleInfo:
   def _symbol_cache(self):
     for name, info in getattr(self._module, '.symbols').items():
       if not name.startswith(('_impl#', '_inst#')):
-        if name not in self._symbols or self._symbols[name]._info is not info:
-          self._symbols[name] = Symbol(info, self._module)
+        self._symbol(name, info)
     return self._symbols
+
+  def _symbol(self, name, info):
+    symbol = self._symbols.get(name)
+    if symbol is None or symbol._info is not info:
+      symbol = self._symbols[name] = Symbol(info, self._module)
+    return symbol
 
   @property
   @entry
@@ -265,6 +286,26 @@ class IteratorSource:
           return
       yield self.items[index]
       index += 1
+
+class _StoredSymbol:
+  """Track private replacements without consulting public record fields."""
+
+  def __get__(self, term, owner):
+    if term is None:
+      # This is instance metadata, not an attribute of the Term class.
+      raise AttributeError('.symbol')
+    return object.__getattribute__(term, '.stored_symbol')
+
+  def __set__(self, term, symbol):
+    state = object.__getattribute__(term, '__dict__')
+    if '_construction_forms' in state and state['.stored_symbol'] is not symbol:
+      # Public terms are immutable. A private rewrite breaks that guarantee
+      # for existing parents, which can have coalesced any number of children
+      # under the old symbol. Treat this session's forms as borrowed.
+      if term._interp._session is term._session:
+        term._interp._borrowed_forms_session = term._session
+    state['.stored_symbol'] = symbol
+
 
 class Term:
   '''A typed Curry expression held by Python.'''
@@ -411,7 +452,10 @@ class Term:
     _write_term(self, '_held_vars', tuple(dict.fromkeys(v for v in walk_forms(forms) if isinstance(v, Var))))
     _write_term(self, '_free_vars', named_vars(forms))
     _write_term(self, '_has_refs', has_refs(forms))
+    # An ascription owns the wrapper, not the child. Its summary already
+    # retains a borrowed child as a live leaf.
     if type(self) is Term and (owned or isinstance(form, CurryNodeInfo)
+                              or (annotation is not None and isinstance(form, Term))
                               or type(form) in (int, float, str, bool, Char)):
       _write_term(self, '_construction_forms', forms)
     if self._has_refs:
@@ -648,6 +692,8 @@ class Term:
     try:
       _convert(self._interp, left)
       _convert(self._interp, right)
+    except _ContainerCycle:
+      raise
     except ConversionError:
       return NotImplemented
     return self._interp._prelude[name](left, right)
@@ -677,19 +723,20 @@ class Term:
 
   @entry
   def _infix(self, op, other, reflected):
-    modules = [self._interp._prelude]
-    for value in walk_forms((self, other)):
-      if isinstance(value, Term):
+    modules = {self._interp._prelude: None}
+    for value in walk_forms((self, other), construction=True):
+      if isinstance(value, (Term, _TermDependencies)):
         symbol = getattr(value, '.symbol')
-        held = ([symbol.module] if symbol is not None else [])
-        held.extend(getattr(value, '_operator_modules', ()))
-        for module in held:
-          if module not in modules:
-            modules.append(module)
+        if symbol is not None:
+          modules[symbol.module] = None
+        for module in getattr(value, '_operator_modules', ()):
+          modules[module] = None
     for module in modules:
       if op in getattr(module, '.symbols'):
         try:
           _convert(self._interp, other)
+        except _ContainerCycle:
+          raise
         except ConversionError:
           return NotImplemented
         return module[op](other, self) if reflected else module[op](self, other)
@@ -738,6 +785,12 @@ class Term:
     if symbol is not None:
       return getattr(symbol._info, name)
     raise AttributeError(name)
+
+
+# A dotted instance slot is not a public class attribute for autodoc.
+_stored_symbol = _StoredSymbol()
+_stored_symbol.__doc__ = ':meta private:'
+setattr(Term, '.symbol', _stored_symbol)
 
 
 class Data(Term):
@@ -1098,6 +1151,14 @@ class Values(Term, Collection):
   def __eq__(self, other):
     if not isinstance(other, Values):
       return Term.__eq__(self, other)
+    if len(self) != len(other):
+      return False
+    try:
+      keys = _ValueKeys()
+      return keys.counts(self) == keys.counts(other)
+    except TypeError:
+      # Lists and other unhashable values still match by equality alone.
+      pass
     remaining = list(other)
     for item in self:
       for index, candidate in enumerate(remaining):
@@ -1111,10 +1172,58 @@ class Values(Term, Collection):
   __hash__ = None
 
 
+class _ValueKeys:
+  """One exact interning table for both multisets, never an expanded tuple."""
+  def __init__(self):
+    self.table = {}
+    self.memo = {}
+    self.constructors = {}
+
+  def intern(self, key):
+    return self.table.setdefault(key, len(self.table))
+
+  def counts(self, values):
+    counts = Counter()
+    variables = None
+    for item in values:
+      if isinstance(item, float) and item != item:
+        # Top-level comparison uses ==, not a dict's identity shortcut.
+        counts[object()] += 1
+        continue
+      if not isinstance(item, (tuple, Term)):
+        counts[self.intern(('scalar', item))] += 1
+        continue
+      stack, results = [(item, False)], []
+      while stack:
+        value, finish = stack.pop()
+        identity = id(value)
+        if finish:
+          size = len(value)
+          children = tuple(results[-size:]) if size else ()
+          if size:
+            del results[-size:]
+          key = self.memo[identity] = self.intern(('tuple', children))
+        elif identity in self.memo:
+          key = self.memo[identity]
+        elif isinstance(value, tuple):
+          stack.append((value, True))
+          stack.extend((child, False) for child in reversed(value))
+          continue
+        elif isinstance(value, Term) and not isinstance(value, (Var, Values)):
+          if variables is None:
+            variables = variable_nodes(values._items)
+          key = self.memo[identity] = _graph_key(value._node, variables, pool=self)
+        else:
+          key = self.intern(('scalar', value))
+        results.append(key)
+      counts[results[0]] += 1
+    return counts
+
+
 def variable_nodes(term):
   from ..typecheck.builder import _follow
   out = {}
-  for value in walk_forms(term):
+  for value in walk_forms(term, construction=True):
     if isinstance(value, Var):
       node = value._marker._shared(value._interp)
       if node is not None:
@@ -1133,19 +1242,34 @@ def _unapplied_key(info):
   return (('node', id(info), 0),)
 
 
-def _graph_key(root, variables=None):
-  key = _constructor_key(root, variables)
-  return _graph_key_general(root, variables) if key is None else key
+def _graph_key(root, variables=None, *, pool=None):
+  # Constructor classes compare against the same unapplied symbol without
+  # needing to allocate a graph for it.
+  from .. import backends
+  if isinstance(root, backends.Node) and not (variables and root.id() in variables):
+    if not root.info.arity:
+      key = _unapplied_key(root.info)
+    elif root.info.is_partial and root.info.arity == 2 \
+        and root.successor(0) == root.partial_head.arity:
+      key = _unapplied_key(root.partial_head)
+    else:
+      key = None
+    if key is not None:
+      return key if pool is None else pool.intern(('unapplied', key))
+  return _graph_key_general(root, variables, pool=pool)
 
 
 class _ConstructorKey:
   '''A postorder DAG, with sharing-independent hashes and exact equality.'''
   def __init__(self, records):
     self.records = records
-    hashes = []
-    for label, children in records:
-      hashes.append(hash((label, tuple(hashes[i] for i in children))))
-    self.hash = hashes[-1]
+    self.hash = self._fold(hash)
+
+  def _fold(self, intern):
+    ids = []
+    for label, children in self.records:
+      ids.append(intern((label, tuple(ids[i] for i in children))))
+    return ids[-1]
 
   def __hash__(self):
     return self.hash
@@ -1157,105 +1281,109 @@ class _ConstructorKey:
     # regardless of sharing, without comparing expanded tuples or relying
     # on a hash collision being unlikely.
     table = {}
-    def canonical(records):
-      ids = []
-      for label, children in records:
-        key = label, tuple(ids[i] for i in children)
-        ids.append(table.setdefault(key, len(table)))
-      return ids[-1]
-    return canonical(self.records) == canonical(other.records)
+    def intern(key):
+      return table.setdefault(key, len(table))
+    return self._fold(intern) == other._fold(intern)
 
 
-def _constructor_key(root, variables):
-  '''Compress acyclic constructor data; retain the old rules elsewhere.'''
+def _graph_key_general(root, variables=None, *, compress=True, pool=None):
+  '''Postorder records for the first visit and for subsequent uses.
+
+  Constructor sharing is invisible, but computation sharing is observable.
+  On reuse of a constructor all computations below it have already been
+  seen. Keep that version too, with references in place of computations,
+  so neither version expands a shared subtree on acyclic inputs. On a
+  cycle the old path-dependent traversal emits the same record format:
+  a preorder reference can match even across these two cases.
+  '''
   from .. import backends, inspect
   from ..backends.cxx import curryrtbindings as curryrt
-  if not isinstance(root, backends.Node) or not root.info.arity:
-    return None
-  records, completed, active, results = [], {}, set(), []
+  records, completed, seen, results = [], {}, {}, []
+  # Computation references are local to one element. Only a subtree
+  # containing neither computations nor their references can cross roots.
+  computations = 0
+  def record(label, children=()):
+    if pool is not None:
+      return pool.intern((label, children))
+    records.append((label, children))
+    return len(records) - 1
+
   pending = [(False, root)]
   while pending:
     leave, node = pending.pop()
     if leave:
-      identity, label, size = node
-      children = tuple(results[-size:]) if size else ()
+      identity, label, size, constructor, before = node
+      children = results[-size:] if size else ()
       if size:
         del results[-size:]
-      index = len(records)
-      records.append((label, children))
-      completed[identity] = index
-      active.remove(identity)
-      results.append(index)
-    elif not isinstance(node, backends.Node):
-      results.append(len(records))
-      records.append((('literal', type(node), node), ()))
-    else:
-      identity = node.id()
-      if identity in completed:
-        results.append(completed[identity])
-        continue
-      if identity in active or not inspect.isa_ctor(node) \
-          or node.info.is_partial \
-          or variables and identity in variables \
-          or curryrt.is_handle(node.info) or curryrt.is_io_ref(node.info):
-        return None
-      children = tuple(node.successors)
-      label = ('node', id(node.info), len(children))
-      active.add(identity)
-      pending.append((True, (identity, label, len(children))))
-      pending.extend((False, child) for child in reversed(children))
-  return _ConstructorKey(records)
-
-
-def _graph_key_general(root, variables=None):
-  from .. import backends, inspect
-  from ..backends.cxx import curryrtbindings as curryrt
-  seen = {}
-  key = []
-  pending = [root]
-  while pending:
-    node = pending.pop()
-    if isinstance(node, tuple) and len(node) == 2 and node[0] == 'leave':
-      seen.pop(node[1])
+      first = tuple(a for a, b in children)
+      if constructor:
+        seen.pop(identity)
+      if not compress:
+        initial = repeat = record(label, first)
+      elif constructor:
+        later = tuple(b for a, b in children)
+        repeat = record(label, later)
+        initial = repeat if first == later else record(label, first)
+      else:
+        repeat = record(('ref', seen[identity]))
+        initial = record(label, first)
+      if compress:
+        completed[identity] = repeat
+        if pool is not None and constructor and computations == before:
+          pool.constructors[identity] = repeat
+      results.append((initial, repeat))
       continue
     if not isinstance(node, backends.Node):
-      key.append(('literal', type(node), node))
-    elif variables and node.id() in variables:
-      key.append(('variable', variables[node.id()]))
+      index = record(('literal', type(node), node))
+    elif (identity := node.id()) in completed:
+      index = completed[identity]
+      if pool is not None and identity not in pool.constructors:
+        computations += 1
+    elif pool is not None and identity in pool.constructors:
+      index = pool.constructors[identity]
+    elif variables and identity in variables:
+      index = record(('variable', variables[identity]))
     elif inspect.isa_freevar(node):
-      key.append(('variable', node.id()))
+      index = record(('variable', identity))
     elif curryrt.is_handle(node.info):
-      key.append(('Handle', node.successor(0)))
+      index = record(('Handle', node.successor(0)))
     elif curryrt.is_io_ref(node.info):
-      key.append(('IORef', node.id()))
-    elif node.id() in seen:
-      key.append(('ref', seen[node.id()]))
+      index = record(('IORef', identity))
+    elif identity in seen:
+      if compress:
+        # Seen but not completed: a back edge. Restart once with the
+        # original preorder numbering, unfolding constructors along each
+        # path. A reference into one ancestry cannot be reused in another.
+        return _graph_key_general(root, variables, compress=False, pool=pool)
+      index = record(('ref', seen[identity]))
     else:
-      seen[node.id()] = len(seen)
+      # As in the preorder key, only ancestors and computations own
+      # reference numbers. A constructor releases its number on exit.
+      seen[identity] = len(seen)
       children = tuple(node.successors)
       info = node.info
-      if not children and not info.arity:
-        key.extend(_unapplied_key(info))
-      elif info.is_partial and len(children) == 2 \
-          and children[0] == node.partial_head.arity:
-        key.extend(_unapplied_key(node.partial_head))
-        children = ()
-      else:
-        identity = ('partial', info.arity) if info.is_partial else id(info)
-        key.append(('node', identity, len(children)))
-      # Constructor sharing does not distinguish equal data values. Keep
-      # ancestors until their children finish, so cycles still terminate.
-      if inspect.isa_ctor(node):
-        pending.append(('leave', node.id()))
-      pending.extend(reversed(children))
-  return tuple(key)
+      head = ('partial', info.arity) if info.is_partial else id(info)
+      label = ('node', head, len(children))
+      constructor = inspect.isa_ctor(node)
+      if not constructor:
+        computations += 1
+      pending.append((True, (identity, label, len(children), constructor, computations)))
+      pending.extend((False, child) for child in reversed(children))
+      continue
+    results.append((index, index))
+  return _ConstructorKey(records) if pool is None else results[0][0]
 
 
 def _has_term(value):
-  if isinstance(value, Term):
-    return True
-  if isinstance(value, (list, tuple)):
-    return any(_has_term(v) for v in value)
+  pending, seen = [value], set()
+  while pending:
+    item = pending.pop()
+    if isinstance(item, Term):
+      return True
+    if isinstance(item, (list, tuple)) and id(item) not in seen:
+      seen.add(id(item))
+      pending.extend(item)
   return False
 
 
@@ -1283,6 +1411,9 @@ def _call_symbol(interp, symbol, args, previous=(), plan=None):
       try:
         values.append(_convert(interp, arg, memo))
       except ConversionError as error:
+        if isinstance(error, _ContainerCycle):
+          # repr(arg) can itself overflow the Python stack.
+          raise
         where = 'argument %d of %s :: %s' % (
             index, symbol.fullname, symbol.signature)
         raise ConversionError('cannot convert %r at %s: %s' % (arg, where, error),
@@ -1332,11 +1463,31 @@ def _conversion_error(error, value):
       expected=error.expected, actual=error.actual, value=value)
 
 
+class _ContainerCycle(ConversionError):
+  def __init__(self, active, index):
+    # The ordered active map holds one incoming edge per ancestor. Render
+    # only on failure; copying the path on descent would be quadratic.
+    path = ['$']
+    for key in (*active.values(), index):
+      if isinstance(key, tuple):
+        if len(key) == 1:
+          path.append('.keys()[%d]' % key)
+          continue
+        number, name = key
+        simple = type(name) in (str, float, bool, type(None)) or (
+            type(name) is int and name.bit_length() <= 64)
+        path.append('[%r]' % name if simple else '.values()[%d]' % number)
+      elif key is not None:
+        path.append('[%r]' % key)
+    where = ''.join(path)
+    super().__init__('cyclic Python container contains itself at ' + where, where=where)
+
+
 def _convert(interp, value, memo=None):
   # Containers can be deeper than the Python call stack. Convert their
   # elements in source order and assemble tuples after their children.
   memo = {} if memo is None else memo
-  active = set()
+  active = {}
   root = [None]
   stack = [(value, root, 0, False)]
   while stack:
@@ -1347,9 +1498,9 @@ def _convert(interp, value, memo=None):
       if isinstance(value, tuple):
         converted = target[index] = tuple(converted)
       memo[identity] = value, converted
-      active.remove(identity)
+      del active[identity]
     elif identity in active:
-      raise ConversionError('cannot convert a cyclic Python container to a Curry value')
+      raise _ContainerCycle(active, index)
     elif identity in memo:
       target[index] = memo[identity][1]
     elif isinstance(value, _ScalarValues):
@@ -1359,21 +1510,33 @@ def _convert(interp, value, memo=None):
       memo[identity] = value, scalars
     elif isinstance(value, (tuple, Sequence)) and not isinstance(value, (str, bytes)):
       if isinstance(value, tuple) and (len(value) == 1 or len(value) > 15):
-        raise ConversionError('a Curry tuple has zero or 2 to 15 components')
+        error = ConversionError('a Curry tuple has zero or 2 to 15 components')
+        break
       converted = ValueList([None] * len(value))
-      active.add(identity)
+      active[identity] = None if target is root else index
       target[index] = converted
       stack.append((value, target, index, True))
-      stack.extend((value[i], converted, i, False)
-          for i in reversed(range(len(value))))
+      stack.extend((child, converted, i, False)
+          for i, child in zip(reversed(range(len(value))), reversed(value)))
     else:
-      target[index] = _convert_leaf(interp, value)
+      try:
+        target[index] = _convert_leaf(interp, value)
+      except ConversionError as exc:
+        error = exc
+        break
       # Bare iterators are streams: each occurrence consumes what remains.
       # A held IteratorSource, like a held term, still shares its source.
       if not isinstance(value, (bool, int, float, str, bytes, type(None), Iterator)) \
           and value is not anonymous:
         memo[identity] = value, target[index]
-  return root[0]
+  else:
+    return root[0]
+  # An invalid element can contain or precede a back edge. Finish only
+  # the pending container edges, without converting any more leaves.
+  stack.append((value, target, None if target is root else index, False))
+  for _ in _walk_construction_forms(None, unfinished=stack, active=active, converted=memo):
+    pass
+  raise error
 
 
 def _convert_leaf(interp, value):
@@ -1435,7 +1598,13 @@ def term(interp, value, type=None):
     if type is None:
       plans[1][scalars.kind] = _literal_metadata(result)
     return result
-  check_live(value)
+  # Even a malformed tuple or an Answer can contain stale terms. Check
+  # their owners before conversion, but let _convert be the sole reader
+  # of user-defined sequences, including those inside lists and tuples.
+  if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+    check_live(value, converting=True)
+  else:
+    check_live(value)
   check_refs(value)
   # An unannotated Python int keeps Num polymorphism. Cache that derivation,
   # not the node or value, and invalidate it with the interpreter session.
@@ -1449,9 +1618,9 @@ def term(interp, value, type=None):
   converted = _convert(interp, value)
   if isinstance(converted, Term) and type is None:
     return converted
-  # Literal conversion creates its own typed wrapper. An externally supplied
-  # compatibility wrapper still enters Term through the borrowed-form path.
-  owned = converted if isinstance(value, (int, float, str)) else None
+  # Conversion owns the snapshot, including its nested containers. A form
+  # supplied directly to Term still takes the borrowed-form path.
+  owned = converted if isinstance(converted, (ValueList, tuple, _TypedForm, int)) else None
   result = Term(interp, converted, annotation=type, _owned_form=owned)
   if integer:
     metadata = _literal_metadata(result)
@@ -1546,7 +1715,7 @@ class Reference(Term):
 
 
 class _ConstructionForms(tuple):
-  """An immutable dependency frontier, recognized once by check_live."""
+  """An immutable dependency frontier of records and live leaves."""
   __slots__ = ()
 
 
@@ -1557,13 +1726,13 @@ class _TermDependencies:
   change. Var and externally supplied forms are never replaced by this record.
   No expression node is kept here, and no Term equality or hash is invoked.
   """
-  def __init__(self, term):
+  def __init__(self, term, *, scoped=False):
     self._interp = term._interp
     self._session = term._session
     setattr(self, '.symbol', getattr(term, '.symbol'))
-    self._operator_modules = term._operator_modules
-    self._iterator_sessions = term._iterator_sessions
-    self._has_refs = term._has_refs
+    self._operator_modules = getattr(term, '_operator_modules', ())
+    self._iterator_sessions = getattr(term, '_iterator_sessions', ())
+    self._has_refs = not scoped and term._has_refs
     self.key = (id(self._interp), id(self._session), id(getattr(self, '.symbol')),
         tuple(map(id, self._operator_modules)), tuple(map(id, self._iterator_sessions)),
         self._has_refs)
@@ -1580,6 +1749,9 @@ def _construction_summary(root, *, owned=False):
   and named-variable identity. Equal provenance is checked only once.
   """
   from ..expressions import typed
+  scoped = owned and isinstance(root, LetForm)
+  if scoped:
+    root = [root.body, *root.bindings.values()]
   found, seen = {}, set()
   pending = list(reversed(root)) if owned and isinstance(root, list) else [root]
   while pending:
@@ -1595,9 +1767,22 @@ def _construction_summary(root, *, owned=False):
       continue
     if isinstance(value, _ScalarValues):
       continue
-    if isinstance(value, Term) and '_construction_forms' in value.__dict__:
+    if owned and isinstance(value, (ValueList, tuple)):
+      pending.extend(reversed(value))
+      continue
+    if isinstance(value, Term) and '_construction_forms' in value.__dict__ \
+        and getattr(value._interp, '_borrowed_forms_session', None) is not value._session:
       pending.extend(reversed(value._construction_forms))
-      value = _TermDependencies(value)
+      value = _TermDependencies(value, scoped=scoped)
+    elif scoped:
+      # A bound reference still depends on its session, but cannot expose
+      # an unbound name to the parent. Merge that provenance like any other
+      # dependency instead of nesting one summary per enclosing let.
+      if isinstance(value, Reference) or isinstance(value, _TermDependencies) and value._has_refs:
+        value = _TermDependencies(value, scoped=True)
+      elif isinstance(value, Term) and not isinstance(value, Var):
+        # A borrowed form may change. Keep its scope barrier and live reads.
+        value = LetForm(value, {})
     key = (type(value), value.key if isinstance(value, _TermDependencies) else id(value))
     found.setdefault(key, value)
   return _ConstructionForms(found.values())
@@ -1630,38 +1815,89 @@ def walk_forms(root, *, construction=False):
       stack.extend(reversed(list(value.values())))
     elif isinstance(value, LetForm):
       stack.extend(reversed([value.body, *value.bindings.values()]))
-    elif isinstance(value, typed):
+    elif isinstance(value, typed) and not isinstance(value, _ScalarValues):
       stack.append(value.value)
 
 
-def _walk_construction_forms(root):
+def _walk_construction_forms(root, *, unfinished=None, active=None, converted=None,
+                             converting=False):
   from ..expressions import typed
-  seen = set()
-  stack = [root]
+  # Dictionaries are not Curry inputs. Inspect only their container edges,
+  # never treating their contents as terms or dependencies.
+  seen, opaque = {}, {}
+  active = {} if active is None else active
+  leave = object()
+  if unfinished is None:
+    stack = [(root, None, False)]
+  else:
+    stack = [(leave, id(v), True) if finish else (v, i, True)
+             for v, _, i, finish in unfinished]
   while stack:
-    value = stack.pop()
-    yield value
+    value, index, hidden = stack.pop()
+    if value is leave:
+      del active[index]
+      continue
+    if not hidden:
+      yield value
+    if isinstance(value, (int, float, str, bytes, bytearray, range, memoryview, UserString)):
+      continue
+    mapping = isinstance(value, Mapping)
+    view = isinstance(value, MappingView)
+    if mapping or view or isinstance(value, Sequence):
+      if converting and not isinstance(value, (list, tuple, Bindings)):
+        # Conversion checks these edges, including the unfinished stack
+        # after a rejected mapping. No preliminary sample of a Sequence.
+        continue
+      identity = id(value)
+      if identity in active:
+        raise _ContainerCycle(active, index)
+      if identity in seen or converted is not None and identity in converted:
+        continue
+      hidden = hidden or view or (mapping and not isinstance(value, Bindings))
+      # A view can generate temporary tuples. Keep the objects alive so
+      # their identities cannot be recycled during this walk.
+      if hidden:
+        if identity in opaque:
+          continue
+        opaque[identity] = value
+      else:
+        seen[identity] = value
+      active[identity] = index
+      stack.append((leave, identity, hidden))
+      if mapping:
+        if isinstance(value, ChainMap):
+          # Resolve shadowing once instead of looking through all preceding
+          # maps again for each key.
+          merged = {}
+          for layer in reversed(value.maps):
+            merged.update(layer.items())
+          value = merged
+        for i, (key, child) in reversed(list(enumerate(value.items()))):
+          stack.append((child, (i, key), hidden))
+          stack.append((key, (i,), True))
+      elif view:
+        stack.extend((child, i, True) for i, child in reversed(list(enumerate(value))))
+      else:
+        stack.extend((child, i, hidden)
+            for i, child in zip(reversed(range(len(value))), reversed(value)))
+      continue
+    if hidden:
+      continue
     if isinstance(value, Term):
       if id(value) in seen or isinstance(value, Reference):
         continue
-      seen.add(id(value))
+      seen[id(value)] = value
       if hasattr(value, '_text'):
-        stack.extend(reversed(list(value._free_vars.values())))
-      elif '_construction_forms' in value.__dict__:
-        stack.extend(reversed(value._construction_forms))
+        stack.extend((v, None, False) for v in reversed(value._free_vars.values()))
+      elif (forms := getattr(value, '_construction_forms', None)) is not None \
+          and getattr(value._interp, '_borrowed_forms_session', None) is not value._session:
+        stack.extend((v, None, False) for v in reversed(forms))
       else:
-        stack.append(value._form)
-    elif isinstance(value, (list, tuple)):
-      if id(value) in seen:
-        continue
-      seen.add(id(value))
-      stack.extend(reversed(value))
-    elif isinstance(value, Bindings):
-      stack.extend(reversed(list(value.values())))
+        stack.append((value._form, None, False))
     elif isinstance(value, LetForm):
-      stack.extend(reversed([value.body, *value.bindings.values()]))
-    elif isinstance(value, typed):
-      stack.append(value.value)
+      stack.extend((v, None, False) for v in reversed([value.body, *value.bindings.values()]))
+    elif isinstance(value, typed) and not isinstance(value, _ScalarValues):
+      stack.append((value.value, None, False))
 
 
 def named_vars(root):
@@ -1744,21 +1980,22 @@ def operator_modules(root):
   return tuple(found)
 
 
-def check_live(root):
+def check_live(root, *, converting=False):
   from ..utility.procfork import check
   check()
   from . import CurryModule
   from .classes import constructor_term
   seen, modules = set(), set()
-  # Ordinary reads visit Terms only. Choose the construction record alternative
-  # once, rather than imposing its type check on every node of a full read.
-  term_types = (Term, _TermDependencies) if isinstance(root, _ConstructionForms) else Term
-  for value in walk_forms(root):
+  # Recheck live owners on the dependency frontier. Borrowed forms remain
+  # on it as objects, so their current contents are still inspected.
+  forms = (_walk_construction_forms(root, converting=True) if converting
+           else walk_forms(root, construction=True))
+  for value in forms:
     if id(value) in seen:
       continue
     seen.add(id(value))
     value = constructor_term(value)
-    if isinstance(value, term_types):
+    if isinstance(value, (Term, _TermDependencies)):
       check_term(value, modules)
     elif isinstance(value, CurryModule):
       check_module(value, modules)
@@ -1786,7 +2023,7 @@ def has_refs(root):
         continue
       seen.add(id(value))
       stack.extend(value)
-    elif isinstance(value, typed):
+    elif isinstance(value, typed) and not isinstance(value, _ScalarValues):
       stack.append(value.value)
   return False
 
@@ -1876,8 +2113,10 @@ def choice(interp, first, second, *more):
 
 
 def let(interp, body, bindings):
-  return Term(interp, LetForm(_convert(interp, body),
-      {name: _convert(interp, value) for name, value in bindings.items()}))
+  memo = {}
+  form = LetForm(_convert(interp, body, memo),
+      {name: _convert(interp, value, memo) for name, value in bindings.items()})
+  return Term(interp, form, _owned_form=form)
 
 
 def parse(interp, text, imports=()):

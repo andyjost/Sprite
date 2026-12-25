@@ -8,7 +8,7 @@ variant such as the state of a cache.  The fields, in order:
     schema       The number of this format: 2.  Schema 1 lacked the field
                  instructions; see below.
     suite        throughput, compile, import, memory, split, applications,
-                 or community.
+                 community, or api.
     program      The program, or the name of the item of the suite; an
                  origin/program name in the community suite.
     backend      cxx, or pakcs; in the applications suite also an
@@ -91,6 +91,13 @@ variant such as the state of a cache.  The fields, in order:
                  object replacements detected by the final identity check.
                  The object's ABI input receipt supplies these budgets;
                  a regenerated image need not describe an older AOT object.
+
+API records additionally carry an api block: probe declaration, windows,
+work counts, verdict, known-bound entry and reproducer. Their standard sample
+is the first-window process only; larger confirmation processes remain in
+api.confirmation_processes. eval_wall is the first window's largest-size
+median. meta.api_mode, meta.api_toolchain and meta.api_workload, with the processor identity,
+form the API variant and history key; other suites retain their old keys.
 
 The medians cover the successful measured repetitions only.  A median of an
 even number of values is the mean of the middle two.
@@ -269,10 +276,26 @@ def _counters_text(s, reference):
 
 
 def key(record):
-  '''The identity of a measurement: suite, program, backend, variant.'''
-  return (
-      record['suite'], record['program'], record['backend'], record['variant']
-    )
+  '''Suite/program/backend/variant; API also requires hardware and mode.'''
+  variant = record['variant']
+  if record['suite'] == 'api':
+    # Keep a four-part key for existing consumers. The API variant also
+    # carries this identity so chart series and comparisons agree.
+    variant = api_identity(record.get('meta', {}))
+  return (record['suite'], record['program'], record['backend'], variant)
+
+
+def api_identity(meta):
+  """API hardware, mode and workload key; incomplete records fail closed."""
+  required = ('cpu_model', 'cores', 'python', 'api_mode', 'api_toolchain', 'api_workload')
+  mode = meta.get('api_mode') or {}
+  if (any(meta.get(k) is None for k in required)
+      or mode.get('jit_version') in ('', 'unknown')
+      or any(mode.get(k) is None for k in
+          ('interpret', 'jit', 'jit_backend', 'jit_version'))):
+    raise ValueError('API history record lacks hardware/mode identity')
+  return json.dumps({k: meta[k] for k in required}, sort_keys=True,
+                    separators=(',', ':'))
 
 
 def add_ratios(recs):

@@ -602,11 +602,12 @@ from curry import config
 class TestLoadFallback(cytest.TestCase):
   def test_source_fallback_keeps_held_dependency_objects(self):
     from unit_free_threading import CHILD
-    from unit_issue323 import FIXTURE
+    from unit_issue323 import FIXTURE, scenario_modules
     from unit_issue336 import PREPARE
     with tempfile.TemporaryDirectory() as directory:
       prefix = CHILD + FIXTURE + '\ndirectory = %r\n' % directory
-      prepared = cytest.run_in_subprocess(prefix + PREPARE, 180,
+      prepared = cytest.run_in_subprocess(
+          scenario_modules(prefix + PREPARE, 'OneContent'), 180,
           address_space=2_000_000_000)
       self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
       code = r'''
@@ -628,7 +629,8 @@ assert datatype.name == 'Color'
 assert dep.Red is not None
 print('ok')
 '''
-      result = cytest.run_in_subprocess(prefix + code, 180,
+      result = cytest.run_in_subprocess(
+          scenario_modules(prefix + code, 'OneContent'), 180,
           address_space=2_000_000_000)
       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
       self.assertEqual(result.stdout.splitlines(), ['ok'])
