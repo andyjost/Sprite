@@ -11,6 +11,8 @@
 
 namespace curryrt
 {
+  StoreCounters store_counters;
+
   // The free list of configuration blocks.  A block holds the link to the
   // next free block.  The memory is not returned to the system.
   static void * g_free_configurations = nullptr;

@@ -166,9 +166,11 @@ def show_float(f):
   back to the same value.  The text has a decimal point.  An exponent is
   used when the point falls more than three places before the digits or
   more than 15 places after them.  A negative float is in parentheses.
+  Non-finite values use the Haskell names accepted by the ICurry reader.
   '''
   if not math.isfinite(f):
-    raise ValueError('cannot show %r as a Curry float' % (f,))
+    text = show_haskell_float(f)
+    return '(%s)' % text if f < 0 else text
   sign = '-' if math.copysign(1.0, f) < 0 else ''
   digits, decpt = float_digits(f)
   if decpt <= 0:

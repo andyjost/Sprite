@@ -15,6 +15,7 @@ import tempfile, unittest
 import importlib.util
 from pathlib import Path
 import tarfile
+from unit_modules_review import copytree_excluding_pch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 CONDA = os.path.join(ROOT, 'conda')
@@ -797,9 +798,9 @@ class TestPackageRules(cytest.TestCase):
       raise unittest.SkipTest('the installed library has no current object')
     with tempfile.TemporaryDirectory(dir=ENV['TMPDIR']) as tmpdir:
       copy = os.path.join(os.path.realpath(tmpdir), 'env', 'opt', 'sprite')
-      shutil.copytree(
+      copytree_excluding_pch(
           original, copy, symlinks=True
-        , ignore=shutil.ignore_patterns('*.gch', '__pycache__', 'libcurryrt.a')
+        , extra_ignore=('__pycache__', 'libcurryrt.a')
         )
       # The rewrite of the manager: the prefix of the environment in place
       # of the prefix of the build, in every stamp.
