@@ -3,10 +3,13 @@
 #include "curryrt/currylib/library.hpp"
 #include "curryrt/builtins.hpp"
 #include "curryrt/currylib/setfunctions.hpp"
+#include "curryrt/evaluation.hpp"
+#include "curryrt/exceptions.hpp"
 #include "curryrt/graph/copy.hpp"
 #include "curryrt/graph/forward.hpp"
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/graph/node.hpp"
+#include "curryrt/utf8.hpp"
 #include <vector>
 
 namespace curryrt
@@ -98,7 +101,7 @@ namespace curryrt
       }
     };
 
-    template<typename Skipper>
+    template<typename Skipper, bool ConvertStrings = false>
     struct GraphCopier
     {
       GraphCopier(memo_type & memo, Set * skipgrd=nullptr)
@@ -114,6 +117,52 @@ namespace curryrt
       ForwardMemo forwards;
       // The number of free variables copied.
       size_t      freevars = 0;
+
+      ResultStrings * strings = nullptr;
+      bool partial_string = false;
+
+      // Only the outer, normalized configuration takes this path. Follow
+      // transparent links in the copier's private memo, never in the graph.
+      // A guard, variable or thunk is not evidence of immutable text.
+      bool read_string(Node * root)
+      {
+        std::u32string text;
+        Node * cell = root;
+        Node * checkpoint = root;
+        while(cell->info == &Cons_Info)
+        {
+          Node * head = forwards.resolve(cell->successor(0));
+          if(!is_char(*head->info)) break;
+          auto cp = NodeU{head}.char_->value;
+          text.push_back(cp > MAX_CODE_POINT ? REPLACEMENT_CHAR : cp);
+          if((++strings->visits & 4095) == 0)
+          {
+            ++strings->polls;
+            if(strings->cancelled->load(std::memory_order_relaxed))
+              throw EvaluationError("evaluation interrupted");
+            host_poll();
+          }
+          cell = forwards.resolve(cell->successor(1));
+          // A suspended argument can hide a cycle. Brent's checkpoints
+          // require neither a second walk nor a visited set per string.
+          if(cell == checkpoint) break;
+          if(!(text.size() & (text.size() - 1))) checkpoint = cell;
+          // A prior failed prefix has already been snapshotted. Stop at
+          // that suffix instead of rescanning it for every partial list.
+          if(partial_string)
+          {
+            auto known = memo.find(cell);
+            if(known != memo.end() && known->second.node != cell) break;
+          }
+        }
+        if(cell->info != &Nil_Info)
+        {
+          if(!text.empty()) partial_string = true;
+          return false;
+        }
+        strings->texts.emplace_back(root, std::move(text));
+        return true;
+      }
 
       // A node whose copy is under construction.  ``copy`` starts as a
       // shallow copy of ``node``.  The copies of the successors replace the
@@ -135,6 +184,7 @@ namespace curryrt
       Arg operator()(Cursor expr)
       {
         std::vector<Frame> stack;
+        size_t suspended = 0;
         Cursor cur = expr;
         Arg value;
         while(true)
@@ -160,6 +210,19 @@ namespace curryrt
               break;
             }
             Node * node = cur;
+            if constexpr(ConvertStrings)
+            {
+              // Only a list root can produce a Python string. In particular
+              // do not retry every tail of a failed candidate.
+              if(!suspended && node->info == &Cons_Info &&
+                  (stack.empty() || stack.back().node->info != &Cons_Info ||
+                   stack.back().next != 1) && read_string(node))
+              {
+                value = node;
+                this->memo[node] = value;
+                break;
+              }
+            }
             if(is_shared(node))
             {
               // The value shares the node of a free variable.  It still
@@ -182,6 +245,12 @@ namespace curryrt
               break;
             }
             stack.push_back(Frame{node, copy, 0});
+            // Normalization stops at opaque values and partial applications.
+            // Copy their unevaluated children without looking for text.
+            if constexpr(ConvertStrings)
+              if(!suspended && (node->info->tag < T_CTOR || is_partial(*node->info)
+                               || (node->info->flags & F_OPAQUE)))
+                suspended = stack.size();
             cur = node->successor(0);
           }
           // Deliver ``value`` to the innermost frame.  Finished frames
@@ -198,6 +267,8 @@ namespace curryrt
               break;
             }
             value = frame.copy;
+            if constexpr(ConvertStrings)
+              if(suspended == stack.size()) suspended = 0;
             stack.pop_back();
           }
         }
@@ -221,6 +292,18 @@ namespace curryrt
         *forward_reads += copier.forwards.reads;
       return value;
     }
+  }
+
+  Expr copy_result(Cursor expr, ResultStrings & strings, size_t & freevars,
+                   size_t & forward_reads)
+  {
+    memo_type memo;
+    GraphCopier<SkipFwd, true> copier(memo);
+    copier.strings = &strings;
+    Expr value{copier(expr), expr.kind};
+    freevars += copier.freevars;
+    forward_reads += copier.forwards.reads;
+    return value;
   }
 
   Expr copy_graph(

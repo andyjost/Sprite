@@ -3442,6 +3442,14 @@
         "tests": 21
       }
     },
+    "unit_string_result.py": {
+      "cxx": {
+        "duration_s": 4.0,
+        "failures": 0,
+        "peak_rss_mb": 160,
+        "tests": 10
+      }
+    },
     "unit_stub_errors.py": {
       "cxx": {
         "duration_s": 3.5,
