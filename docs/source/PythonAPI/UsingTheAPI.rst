@@ -43,9 +43,7 @@ Consume results
 ``eval`` and ``solve`` return lazy ``Results`` iterators.  ``next`` asks
 for the next answer; ``one()`` checks that exactly one answer exists by
 running to the end or finding a second.  ``list`` collects every answer of
-a finite search.  Equal answers may be reported more than once; how often
-is not specified and may change between versions.
-:ref:`Lesson 01 <example-01>` shows all three.
+a finite search.  :ref:`Lesson 01 <example-01>` shows all three.
 
     >>> with curry.eval(H.number) as results:
     ...   for value in results:

@@ -8,7 +8,9 @@ Unreleased
 ``Control.SetFunctions`` adds ``distinctValues`` to list each value once
 in ascending order and ``distinctValuesBy`` to keep one representative
 per tie under a total preorder.  How often a set function produces a value
-is not specified and may change between versions (#522).
+is not specified (#522).  Which of several tied values
+``distinctValuesBy`` keeps is not specified either.  The two names exist
+only in Sprite.
 
 The experimental :ref:`definition metadata <definition-digests>` scheme
 ``sprite-definitions-sha256-draft1`` adds ``closure_digest`` to function

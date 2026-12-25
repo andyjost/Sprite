@@ -104,13 +104,14 @@ using that value in later comparisons.
 Set functions
 -------------
 
-A set function collects the values of a function.  A value may occur
-more than once in the collection.  How often it occurs is not specified
-and may change between versions.  The set of values is specified, and so
-are the results of ``isEmpty``, ``notEmpty``, ``distinctValues``,
-``minValue`` and ``maxValue``.  Use ``distinctValues`` to list each value
-once in ascending order.  When folding, use an operation for which extra
-copies make no difference, or fold over ``distinctValues``.
+A set function collects the values of a function, so a program can ask
+whether a search has a value or which is the smallest, without leaving
+the program.  A value may occur more than once in the collection; how
+often is not specified.  ``isEmpty``, ``notEmpty``, ``distinctValues``,
+``minValue`` and ``maxValue`` do not depend on how often a value occurs.
+Use ``distinctValues`` to list each value once in ascending order.  When
+folding, use an operation for which extra copies make no difference, or
+fold over ``distinctValues``.
 
 ``set1 f`` is the set function of
 the unary ``f`` and ``set0`` to ``set7`` cover the other arities.  The
