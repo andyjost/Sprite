@@ -65,6 +65,7 @@ if '_interpreter_' in globals():
     if getattr(_interpreter_, '_its', None) is not None:
       _llvmjit.invalidate(_interpreter_._its)
     _interpreter_._session = object()
+    _interpreter_._invalidate_module_facades()
     _interpreter_._expression_modules = []
     _interpreter_._unlink_modules()
     old_prelude = _interpreter_.modules.pop('Prelude', None)

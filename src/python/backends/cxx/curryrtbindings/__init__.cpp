@@ -1,4 +1,5 @@
 #include "pybind11/pybind11.h"
+#include <structmember.h>
 #include "curryrt/evaluation.hpp"
 #include "curryrt/exceptions.hpp"
 #include "curryrt/platform.hpp"
@@ -658,6 +659,268 @@ namespace
     }
   };
 
+  PyObject * fast_fork_error = nullptr;
+  PyObject * fast_reentrancy_error = nullptr;
+
+  PyObject * descriptor_session_key = nullptr;
+  PyObject * descriptor_interp_key = nullptr;
+  PyObject * descriptor_retired_key = nullptr;
+
+  struct SymbolDescriptor
+  {
+    PyObject_HEAD
+    PyObject * name;
+    PyObject * info;
+    PyObject * reader;
+    PyObject * public_value;
+    PyObject * session;
+    char warm;
+  };
+
+  int symbol_descriptor_init(PyObject * self, PyObject * args, PyObject *)
+  {
+    auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    PyObject * name = nullptr, * info = nullptr, * reader = nullptr;
+    PyObject * public_value = nullptr, * session = nullptr;
+    if(!PyArg_ParseTuple(args, "OOO|OO", &name, &info, &reader,
+        &public_value, &session)) return -1;
+    if(descriptor->name != nullptr)
+    {
+      PyErr_SetString(PyExc_TypeError, "symbol descriptors are immutable");
+      return -1;
+    }
+    Py_INCREF(name);
+    Py_INCREF(info);
+    Py_INCREF(reader);
+    Py_XINCREF(public_value);
+    Py_XINCREF(session);
+    descriptor->name = name;
+    descriptor->info = info;
+    descriptor->reader = reader;
+    descriptor->public_value = public_value;
+    descriptor->session = session;
+    descriptor->warm = public_value != nullptr;
+    return 0;
+  }
+
+  int symbol_descriptor_traverse(PyObject * self, visitproc visit, void * arg)
+  {
+    auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    Py_VISIT(descriptor->name);
+    Py_VISIT(descriptor->info);
+    Py_VISIT(descriptor->reader);
+    Py_VISIT(descriptor->public_value);
+    Py_VISIT(descriptor->session);
+    return 0;
+  }
+
+  int symbol_descriptor_clear(PyObject * self)
+  {
+    auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    Py_CLEAR(descriptor->name);
+    Py_CLEAR(descriptor->info);
+    Py_CLEAR(descriptor->reader);
+    Py_CLEAR(descriptor->public_value);
+    Py_CLEAR(descriptor->session);
+    return 0;
+  }
+
+  void symbol_descriptor_dealloc(PyObject * self)
+  {
+    PyObject_GC_UnTrack(self);
+    symbol_descriptor_clear(self);
+    Py_TYPE(self)->tp_free(self);
+  }
+
+  bool set_check_reentrancy_error()
+  {
+    try
+    {
+      curryrt::check_reentrancy();
+    }
+    catch(curryrt::ForkError const & error)
+    {
+      PyErr_SetString(fast_fork_error, error.what());
+      return true;
+    }
+    catch(curryrt::ReentrancyError const & error)
+    {
+      PyErr_SetString(fast_reentrancy_error, error.what());
+      return true;
+    }
+    return false;
+  }
+
+  int descriptor_dict_get(PyObject * dict, PyObject * key, PyObject ** result)
+  {
+#if defined(Py_GIL_DISABLED) && PY_VERSION_HEX >= 0x030D0000
+    return PyDict_GetItemRef(dict, key, result);
+#else
+    *result = PyDict_GetItemWithError(dict, key);
+    if(*result != nullptr) return 1;
+    return PyErr_Occurred() ? -1 : 0;
+#endif
+  }
+
+  void descriptor_dict_release(PyObject * value)
+  {
+#if defined(Py_GIL_DISABLED) && PY_VERSION_HEX >= 0x030D0000
+    Py_XDECREF(value);
+#else
+    (void) value;
+#endif
+  }
+
+  int descriptor_weakref_get(PyObject * ref, PyObject ** result)
+  {
+#if PY_VERSION_HEX >= 0x030D0000
+    return PyWeakref_GetRef(ref, result);
+#else
+    PyObject * value = PyWeakref_GetObject(ref);
+    if(value == nullptr) return -1;
+    if(value == Py_None)
+    {
+      *result = nullptr;
+      return 0;
+    }
+    Py_INCREF(value);
+    *result = value;
+    return 1;
+#endif
+  }
+
+  PyObject * symbol_descriptor_get(PyObject * self, PyObject * obj, PyObject *)
+  {
+    auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    if(descriptor->name == nullptr)
+    {
+      PyErr_SetString(PyExc_TypeError, "uninitialized symbol descriptor");
+      return nullptr;
+    }
+    if(obj == nullptr)
+    {
+      Py_INCREF(self);
+      return self;
+    }
+    // Publication of a submodule writes the instance dict directly. Only
+    // interpret our own metadata; let __getattr__ restore a deleted entry.
+    PyObject * dict = PyModule_GetDict(obj);
+    if(dict == nullptr) return nullptr;
+    PyObject * entry = nullptr;
+    int found = descriptor_dict_get(dict, descriptor->name, &entry);
+    if(found <= 0)
+    {
+      if(found == 0) PyErr_SetObject(PyExc_AttributeError, descriptor->name);
+      return nullptr;
+    }
+    if(entry != descriptor->info)
+    {
+      Py_INCREF(entry);
+      descriptor_dict_release(entry);
+      return entry;
+    }
+    descriptor_dict_release(entry);
+    if(descriptor->public_value != nullptr)
+    {
+      PyObject * public_value = nullptr;
+      int weak_status = descriptor_weakref_get(descriptor->public_value, &public_value);
+      if(weak_status < 0) return nullptr;
+      if(weak_status > 0)
+      {
+        PyObject * session = nullptr, * interp = nullptr, * retired = nullptr;
+        int status = descriptor_dict_get(dict, descriptor_session_key, &session);
+        if(status >= 0)
+          status = descriptor_dict_get(dict, descriptor_interp_key, &interp);
+        if(status >= 0)
+          status = descriptor_dict_get(dict, descriptor_retired_key, &retired);
+        auto release = [&] {
+            descriptor_dict_release(session);
+            descriptor_dict_release(interp);
+            descriptor_dict_release(retired);
+          };
+        if(status < 0)
+        {
+          Py_DECREF(public_value);
+          release();
+          return nullptr;
+        }
+        bool current_ids = session == descriptor->session
+            && session != nullptr && interp != nullptr;
+        int retired_truth = 0;
+        if(current_ids && retired != nullptr) retired_truth = PyObject_IsTrue(retired);
+        if(retired_truth < 0)
+        {
+          Py_DECREF(public_value);
+          release();
+          return nullptr;
+        }
+        bool current = current_ids && !retired_truth;
+        if(current)
+        {
+          if(set_check_reentrancy_error())
+          {
+            Py_DECREF(public_value);
+            release();
+            return nullptr;
+          }
+          release();
+          return public_value;
+        }
+        Py_DECREF(public_value);
+        release();
+      }
+    }
+    return PyObject_CallFunctionObjArgs(
+        descriptor->reader, obj, descriptor->info, self, nullptr);
+  }
+
+  int symbol_descriptor_set(PyObject * self, PyObject * obj, PyObject * value)
+  {
+    auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    if(descriptor->name == nullptr)
+    {
+      PyErr_SetString(PyExc_TypeError, "uninitialized symbol descriptor");
+      return -1;
+    }
+    Py_INCREF(self);
+    int result;
+    if(PyObject_DelAttr(reinterpret_cast<PyObject *>(Py_TYPE(obj)), descriptor->name) < 0)
+      result = -1;
+    else if(value == nullptr)
+      result = PyObject_DelAttr(obj, descriptor->name);
+    else
+      result = PyObject_SetAttr(obj, descriptor->name, value);
+    Py_DECREF(self);
+    return result;
+  }
+
+  PyMemberDef symbol_descriptor_members[] = {
+    {"name", T_OBJECT_EX, offsetof(SymbolDescriptor, name), READONLY, nullptr},
+    {"info", T_OBJECT_EX, offsetof(SymbolDescriptor, info), READONLY, nullptr},
+    {"warm", T_BOOL, offsetof(SymbolDescriptor, warm), READONLY, nullptr},
+    {nullptr, 0, 0, 0, nullptr}
+  };
+
+  PyTypeObject SymbolDescriptorType = { PyVarObject_HEAD_INIT(nullptr, 0) };
+
+  bool prepare_symbol_descriptor_type()
+  {
+    if(SymbolDescriptorType.tp_name != nullptr) return true;
+    SymbolDescriptorType.tp_name = "_curryrtbindings.SymbolDescriptor";
+    SymbolDescriptorType.tp_basicsize = sizeof(SymbolDescriptor);
+    SymbolDescriptorType.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC;
+    SymbolDescriptorType.tp_traverse = symbol_descriptor_traverse;
+    SymbolDescriptorType.tp_clear = symbol_descriptor_clear;
+    SymbolDescriptorType.tp_dealloc = symbol_descriptor_dealloc;
+    SymbolDescriptorType.tp_init = symbol_descriptor_init;
+    SymbolDescriptorType.tp_new = PyType_GenericNew;
+    SymbolDescriptorType.tp_free = PyObject_GC_Del;
+    SymbolDescriptorType.tp_descr_get = symbol_descriptor_get;
+    SymbolDescriptorType.tp_descr_set = symbol_descriptor_set;
+    SymbolDescriptorType.tp_members = symbol_descriptor_members;
+    return PyType_Ready(&SymbolDescriptorType) == 0;
+  }
+
   void register_host_locks(pybind11::module_ mod)
   {
     namespace py = pybind11;
@@ -784,6 +1047,23 @@ PYBIND11_MODULE(_curryrtbindings, mod, pybind11::mod_gil_not_used())
     (void) new pybind11::object(std::move(value));
   });
   mod.def("_check_reentrancy", &curryrt::check_reentrancy);
+  {
+    pybind11::object exceptions = pybind11::module_::import("curry.exceptions");
+    fast_fork_error = pybind11::object(exceptions.attr("ForkError")).release().ptr();
+    fast_reentrancy_error = pybind11::object(exceptions.attr("ReentrancyError")).release().ptr();
+    descriptor_session_key = PyUnicode_FromString(".session");
+    descriptor_interp_key = PyUnicode_FromString(".interp");
+    descriptor_retired_key = PyUnicode_FromString(".retired");
+    if(descriptor_session_key == nullptr || descriptor_interp_key == nullptr
+        || descriptor_retired_key == nullptr)
+      throw pybind11::error_already_set();
+    PyUnicode_InternInPlace(&descriptor_session_key);
+    PyUnicode_InternInPlace(&descriptor_interp_key);
+    PyUnicode_InternInPlace(&descriptor_retired_key);
+    if(!prepare_symbol_descriptor_type()) throw pybind11::error_already_set();
+    mod.add_object("_SymbolDescriptor", pybind11::reinterpret_borrow<pybind11::object>(
+        reinterpret_cast<PyObject *>(&SymbolDescriptorType)));
+  }
   register_host_locks(mod);
   curryrt::set_host_lock_held(&python_lock_held);
   // Group native metadata operations and their Python publication without
