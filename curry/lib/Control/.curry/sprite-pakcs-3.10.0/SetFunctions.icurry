@@ -14,6 +14,8 @@ applyS 2 :: PartialS (a -> b) -> a -> PartialS b;
 captureS 2 :: PartialS (a -> b) -> a -> PartialS b;
 choose 1 :: Prelude.Eq a => Values a -> (a, Values a);
 chooseValue 1 :: Prelude.Eq a => Values a -> a;
+distinctValues 0 :: Prelude.Ord a => Values a -> [a];
+distinctValuesBy 2 :: (a -> a -> Prelude.Bool) -> Values a -> [a];
 evalS 1 :: PartialS a -> Values a;
 exprS 1 :: a -> PartialS a;
 filterValues 2 :: (a -> Prelude.Bool) -> Values a -> Values a;
@@ -60,8 +62,8 @@ instance Prelude.Data a => Prelude.Data (Values a) {
 hiding data PartialS a;
 hiding data SetEval a;
 hiding class Prelude.Eq a;
-hiding data Prelude.Bool;
 hiding class Prelude.Eq a => Prelude.Ord a;
+hiding data Prelude.Bool;
 hiding data Prelude.Ordering;
 hiding class Prelude.Show a;
 hiding data Prelude.IO a;

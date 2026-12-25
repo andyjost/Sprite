@@ -133,7 +133,9 @@ strings.
 
 ``:eval EXPR``
     Compiles the expression, evaluates it and prints each value on a line
-    of its own.  Class constraints are defaulted as described below.
+    of its own.  Equal answers may be reported more than once; how often
+    is not specified and may change between versions.
+    Class constraints are defaulted as described below.
 
 ``:type EXPR``
     Prints the type of the expression as the front end infers it, with its

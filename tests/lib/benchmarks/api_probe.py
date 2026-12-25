@@ -78,6 +78,8 @@ PROBES = [
     Probe('typeof-defaulted', 'typeof', 'L'),
     Probe('arithmetic', 'Term', 'R'),
     Probe('values-iterate', 'Values', 'A'),
+    Probe('values-distinct', 'Values', 'A', bound='O(n log n)'),
+    Probe('values-distinct-by', 'Values', 'A', bound='O(n log n)'),
     Probe('char', 'Char', 'R'),
     Probe('term-str', 'Term', 'L', bound='output-sensitive', output='rendered characters'),
     Probe('show-list', 'show', 'L', bound='output-sensitive',
@@ -114,6 +116,8 @@ bag :: Int -> Values Tree
 bag n = set0 (Leaf (pick [1..n]))
 revbag :: Int -> Values Tree
 revbag n = set0 (Leaf (pick (reverse [1..n])))
+numbers :: Int -> Values Int
+numbers n = set0 (pick [1..n] ? pick [1..n])
 lenInt :: [Int] -> Int
 lenInt xs = length xs
 lenFloat :: [Float] -> Int
@@ -352,6 +356,13 @@ def prepare(name, n, ctx):
       check = lambda result: require(result is True)
     else:
       call = lambda: (list(left), len(left), bool(left), -1 in left)
+  elif name in ('values-distinct', 'values-distinct-by'):
+    sf = c.import_('Control.SetFunctions')
+    values = c.eval(ctx.module.numbers(n)).one()
+    descending = name == 'values-distinct-by'
+    goal = sf.distinctValuesBy(p['>='], values) if descending else sf.distinctValues(values)
+    call = lambda: c.eval(goal).one()
+    check = lambda result: require(result == sorted(range(1, n + 1), reverse=descending))
   elif name.startswith('definition-'):
     call, check = definition_probe(name, n, ctx)
   elif name == 'metadata':

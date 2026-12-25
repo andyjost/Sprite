@@ -5,6 +5,11 @@ Release Notes
 Unreleased
 ==========
 
+``Control.SetFunctions`` adds ``distinctValues`` to list each value once
+in ascending order and ``distinctValuesBy`` to keep one representative
+per tie under a total preorder.  How often a set function produces a value
+is not specified and may change between versions (#522).
+
 The experimental :ref:`definition metadata <definition-digests>` scheme
 ``sprite-definitions-sha256-draft1`` adds ``closure_digest`` to function
 symbols and data types. It covers the referenced definitions, including
