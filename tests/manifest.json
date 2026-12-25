@@ -1054,6 +1054,12 @@
         "tests": 16
       }
     },
+    "unit_fixrev.py": {
+      "cxx": {
+        "duration_s": null,
+        "peak_rss_mb": null
+      }
+    },
     "unit_fixsession.py": {
       "cxx": {
         "duration_s": 10.0,

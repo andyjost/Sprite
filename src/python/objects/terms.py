@@ -1899,7 +1899,12 @@ def _walk_construction_forms(root, *, unfinished=None, active=None, converted=No
         continue
       seen[id(value)] = value
       if hasattr(value, '_text'):
-        stack.extend((v, None, False) for v in reversed(value._free_vars.values()))
+        # Converted values can hold a forward-only Mapping (e.g. IORef).
+        variables = value._free_vars
+        values = variables.values()
+        if type(variables) is not dict:
+          values = list(values)
+        stack.extend((v, None, False) for v in reversed(values))
       elif (forms := getattr(value, '_construction_forms', None)) is not None \
           and getattr(value._interp, '_borrowed_forms_session', None) is not value._session:
         stack.extend((v, None, False) for v in reversed(forms))
