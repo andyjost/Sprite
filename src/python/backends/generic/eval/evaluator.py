@@ -215,8 +215,10 @@ class Evaluator(object):
     self.rts.stepcounter.global_limit = limit
 
 
-def evaluate(interp, goal, steplimit=None, *, search=None):
+def evaluate(interp, goal, steplimit=None, *, search=None, string_results=False):
   evaluator = Evaluator(interp, goal, search=search)
+  if string_results:
+    evaluator.rts._string_results = True
   if steplimit is not None:
     evaluator.set_global_step_limit(steplimit)
   return evaluator.evaluate()

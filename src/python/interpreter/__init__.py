@@ -16,7 +16,7 @@ from ..utility.procfork import work as fork_work, check as fork_check
 import importlib
 from ..utility.binding import binding
 from ..utility import curryname, formatDocstring
-import contextlib, contextvars, logging, os, sys, threading
+import contextlib, contextvars, logging, os, sys, threading, weakref
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ class Interpreter(object):
     _flagmod.check_flags(self._flags)
     self._backend = backends.IBackend(self._flags['backend'])
     self._modules = {}
+    self._module_facades = weakref.WeakSet()
     self._module_view = contextvars.ContextVar('sprite_module_view', default=None)
     self._path_view = contextvars.ContextVar('sprite_path_view', default=None)
     self._state_lock = _SpriteRLock()
@@ -182,12 +183,18 @@ class Interpreter(object):
     return native_metadata(self._reset_state)(flags)
     return self._reset_state(flags)
 
+  def _invalidate_module_facades(self):
+    from ..objects import _invalidate_module_symbols
+    for module in list(getattr(self, '_module_facades', ())):
+      _invalidate_module_symbols(module)
+
   def _reset_state(self, flags):
     from ..backends.cxx import llvmjit
     if getattr(self, '_its', None) is not None:
       llvmjit.invalidate(self._its)
     with self._state_lock:
       self._session = object()
+      self._invalidate_module_facades()
       self._expression_modules = [] # see compile.py
       self._conversion_symbols = None
     self.stdin = sys.stdin

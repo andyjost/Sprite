@@ -99,8 +99,10 @@ namespace curryrt
     // evaluation.  Count them, so that a later goal that holds the value is
     // walked.  See InterpreterState::external_freevars.
     size_t freevars = 0;
-    Expr value = copy_graph(root, SKIPFWD, this->S(), nullptr, &freevars,
-                            &this->istate.copy_forward_reads);
+    // Set evaluation consumes a Curry value, never a Python result.
+    Expr value = result_strings && !in_recursive_call() && !S()
+        ? copy_result(root, *result_strings, freevars, istate.copy_forward_reads)
+        : copy_graph(root, SKIPFWD, S(), nullptr, &freevars, &istate.copy_forward_reads);
     this->istate.external_freevars += freevars;
     return value;
   }

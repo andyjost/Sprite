@@ -58,7 +58,7 @@ namespace
 
   // Mixed graphs use one Python memo across every constructor boundary.
   // Entirely builtin graphs use the native memo below.
-  bool conversion_native(Node * root)
+  bool conversion_native(Node * root, py::object const & texts)
   {
     std::vector<Node *> pending{root};
     std::unordered_set<Node *> seen;
@@ -72,6 +72,7 @@ namespace
       if(is_list(*info))
       {
         if(!seen.insert(node).second) continue;
+        if(!texts.is_none() && texts.contains(py::int_(uintptr_t(node)))) continue;
         while(node->info == &Cons_Info)
         {
           pending.push_back(conversion_target(node->successors()[0].node));
@@ -95,11 +96,11 @@ namespace
   // Frames avoid using the C++ call stack for deeply nested normal forms.
   py::object convert_value(Node * node, py::function fallback, py::object char_type,
       py::function list_type, py::function component_types,
-      bool strings, py::object type, py::object type_keys)
+      bool strings, py::object type, py::object type_keys, py::object texts)
   {
     py::gil_scoped_acquire gil;
     GcClamp clamp;
-    if(!conversion_native(node))
+    if(!conversion_native(node, texts))
       return fallback(py::cast(node, reference), strings, type);
     // GcClamp keeps native addresses stable until the local memo is gone.
     // Mutable lists and characters obey the same identity rule as tuples.
@@ -135,6 +136,11 @@ namespace
     auto remember = [&](Key key, py::object const & value) {
       memo.emplace(key, value);
     };
+    auto list_policy = [&](py::object const & ty) {
+      auto & cached = policy_for(ty).list;
+      if(!cached) cached = list_type(ty);
+      return cached.cast<py::tuple>();
+    };
     struct Frame
     {
       std::vector<Node *> children;
@@ -153,6 +159,9 @@ namespace
       auto saved = key.first ? memo.find(key) : memo.end();
       if(saved != memo.end())
         result = saved->second;
+      else if(!texts.is_none() && info == &Cons_Info && strings &&
+              list_policy(type)[1].cast<int>() && texts.contains(py::int_(uintptr_t(node))))
+        result = texts[py::int_(uintptr_t(node))][py::int_(1)];
       else if(is_int(*info))
         result = curryrt::python::integer_to_python(node);
       else if(is_float(*info)) result = py::float_(NodeU{node}.float_->value);
@@ -167,9 +176,7 @@ namespace
         result = py::bool_(info == &True_Info);
       else if(is_list(*info))
       {
-        auto & cached = policy_for(type).list;
-        if(!cached) cached = list_type(type);
-        auto policy = cached.cast<py::tuple>();
+        auto policy = list_policy(type);
         py::object elemtype = policy[0];
         int mode = policy[1].cast<int>();
         std::vector<Node *> children;

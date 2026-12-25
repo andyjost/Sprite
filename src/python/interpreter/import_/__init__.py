@@ -130,8 +130,10 @@ class _ImportTransaction:
     if not self.committed:
       # A reader may have retained a wrapper during publication. Revoke it
       # before restoring bindings or allowing its native tables to be reused.
+      from ...objects import _invalidate_module_symbols
       for module in self.modules:
         setattr(module, '.retired', True)
+        _invalidate_module_symbols(module)
       # A per-binding commit is not a transaction commit. Even an interrupt
       # between those commits must restore all the bindings.
       for publication in reversed(self.undos):
@@ -363,6 +365,8 @@ class ImportEx(object):
           if name in vars(moduleobj) or name in getattr(moduleobj, '.symbols'):
             raise ValueError("cannot alias previously defined name %r" % name)
           setattr(moduleobj, name, _raw_symbol(moduleobj, target))
+        from ...objects import _install_symbol_descriptors
+        _install_symbol_descriptors(moduleobj)
         imports = self.import_path
         if imports is None:
           imports = curryname.makeCurryPath(self.interp.path)

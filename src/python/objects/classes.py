@@ -107,6 +107,16 @@ class _ConstructorMeta(type):
     return getattr(cls, '.comparison_key') == _graph_key(other._node, variable_nodes(other))
   def __bool__(cls): return bool(constructor_term(cls))
 
+  def __setattr__(cls, name, value):
+    owner = None
+    if name == 'symbol':
+      symbol = getattr(cls, 'symbol', None)
+      owner = getattr(symbol, '_module', None)
+    type.__setattr__(cls, name, value)
+    if owner is not None:
+      from . import _invalidate_module_symbols
+      _invalidate_module_symbols(owner)
+
 
 def _forward(name):
   def method(cls, *args):
@@ -121,6 +131,9 @@ for _name in (
   , '__choice__', '__rchoice__', '__infix__', '__rinfix__'
   ):
   setattr(_ConstructorMeta, _name, _forward(_name))
+
+from . import _set_constructor_meta
+_set_constructor_meta(_ConstructorMeta)
 
 
 # The inspection visitor accepts constructor terms in its second slot.
@@ -355,7 +368,8 @@ def build_classes(interp, module):
   metadata = getattr(module, '.info')
   # A deliberate rebuild must not serve classes or values from the old table.
   # Invalidate before any class is replaced, including a partial rebuild.
-  getattr(module, '.public_symbols').clear()
+  from . import _invalidate_module_symbols
+  _invalidate_module_symbols(module)
   if not getattr(module, '.types'):
     return
   metadata._fields = _record_fields(module)

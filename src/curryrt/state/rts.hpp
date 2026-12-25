@@ -239,6 +239,8 @@ namespace curryrt
     bool escalated = false;
     bool escalation_requested = false;
     std::atomic<bool> cancelled{false};
+    // Borrowed for one Python result pull, including worker handoff.
+    struct ResultStrings * result_strings = nullptr;
 
     #ifdef SPRITE_SCHEDULER_COUNTERS
     // The scheduler counters of an instrumented build (make COUNTERS=1).

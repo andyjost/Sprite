@@ -156,6 +156,9 @@ RuntimeStateBase.interp = property(
 
 
 class RuntimeState(RuntimeStateBase):
+  # Low-level pulls, stream events and raw-node clients need full snapshots.
+  _string_results = False
+
   def __init__(self, interp, goal=None, *, search=None):
     self.interp = interp
     self._search = search
@@ -199,7 +202,7 @@ class RuntimeState(RuntimeStateBase):
     try:
       while True:
         _flush_stdout()
-        result = next_event(counts)
+        result = next_event(counts, self._string_results)
         if result is None:
           return
         yield result
