@@ -335,7 +335,7 @@ def product_receipts(icyfile):
 
 def write_source_receipt(icyfile, digest):
   cache.write_file(icyfile + '.source', json.dumps(dict(
-      version=1, source=digest, products=product_receipts(icyfile)), sort_keys=True))
+      version=1, compiler=cache.compiler_identity(), source=digest, products=product_receipts(icyfile)), sort_keys=True))
 
 
 def receipt_source(text):
@@ -425,6 +425,7 @@ def _source_matches(curryfile, icyfile, library):
       return receipt_source(text) == source_digest(curryfile)
     recorded = json.loads(text)
     return recorded['version'] == 1 \
+        and recorded.get('compiler') == cache.compiler_identity() \
         and recorded['source'] == source_digest(curryfile) \
         and recorded['products'] == product_receipts(icyfile)
   except (OSError, ValueError, KeyError, TypeError):
@@ -572,8 +573,10 @@ class Curry2ICurryConverter(object):
       cmd = self.command(file_in, file_out, currypath)
       try:
         with open(file_out + '.source', encoding='ascii') as stream:
-          same_source = receipt_source(stream.read()) == digest
-      except (OSError, UnicodeError):
+          receipt = json.loads(stream.read())
+          same_source = (receipt['source'] == digest
+              and receipt.get('compiler') == cache.compiler_identity())
+      except (OSError, UnicodeError, ValueError, KeyError, TypeError):
         same_source = False
       # Missing bundle members require repair, but do not invalidate the
       # front end's file when its source text and imported interfaces match.

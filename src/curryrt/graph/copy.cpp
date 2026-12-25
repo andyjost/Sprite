@@ -4,6 +4,7 @@
 #include "curryrt/builtins.hpp"
 #include "curryrt/currylib/setfunctions.hpp"
 #include "curryrt/graph/copy.hpp"
+#include "curryrt/graph/forward.hpp"
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/graph/node.hpp"
 #include <vector>
@@ -68,14 +69,6 @@ namespace curryrt
       Node ** operator()(Node *, Set *) { return nullptr; }
     };
 
-    struct SkipFwd
-    {
-      Node ** operator()(Node * expr, Set *)
-      {
-        return expr->info->tag == T_FWD ? &NodeU{expr}.fwd->target : nullptr;
-      }
-    };
-
     struct SkipGrd
     {
       Node ** operator()(Node * expr, Set * skipgrd)
@@ -118,6 +111,7 @@ namespace curryrt
       // The memo is keyed by the addresses of the nodes: no node may move
       // while the copier lives.
       GcClamp     gc_clamp;
+      ForwardMemo forwards;
       // The number of free variables copied.
       size_t      freevars = 0;
 
@@ -153,16 +147,17 @@ namespace curryrt
               value = cur ? *cur.arg : Arg();
               break;
             }
+            cur = forwards.resolve(cur, [this](Node * node) -> Node ** {
+              Node ** target = this->skip(node, this->skipgrd);
+              // An entry supplied by the caller takes precedence over
+              // skipping, including in the middle of a chain.
+              return target && !this->memo.count(node) ? target : nullptr;
+            });
             auto p = this->memo.find(cur.id());
             if(p != this->memo.end())
             {
               value = p->second;
               break;
-            }
-            if(Node ** target = this->skip(cur, this->skipgrd))
-            {
-              cur = Cursor(*target);
-              continue;
             }
             Node * node = cur;
             if(is_shared(node))
@@ -215,32 +210,35 @@ namespace curryrt
     template<typename Skipper>
     Expr copy_with(
         Cursor expr, memo_type & memo, Set * skipgrd, size_t * freevars
+      , size_t * forward_reads
       )
     {
       GraphCopier<Skipper> copier(memo, skipgrd);
       Expr value{copier(expr), expr.kind};
       if(freevars)
         *freevars += copier.freevars;
+      if(forward_reads)
+        *forward_reads += copier.forwards.reads;
       return value;
     }
   }
 
   Expr copy_graph(
       Cursor expr, SkipOpt skipfwd, Set * skipgrd, memo_type * memo
-    , size_t * freevars
+    , size_t * freevars, size_t * forward_reads
     )
   {
     if(!memo)
     {
       memo_type memo_;
-      return copy_graph(expr, skipfwd, skipgrd, &memo_, freevars);
+      return copy_graph(expr, skipfwd, skipgrd, &memo_, freevars, forward_reads);
     }
     switch((skipfwd ? 2 : 0) + (skipgrd ? 1 : 0))
     {
-      case 2 | 1: return copy_with<SkipBoth>(expr, *memo, skipgrd, freevars);
-      case 2 | 0: return copy_with<SkipFwd>(expr, *memo, nullptr, freevars);
-      case 0 | 1: return copy_with<SkipGrd>(expr, *memo, skipgrd, freevars);
-      case 0 | 0: return copy_with<SkipNothing>(expr, *memo, nullptr, freevars);
+      case 2 | 1: return copy_with<SkipBoth>(expr, *memo, skipgrd, freevars, forward_reads);
+      case 2 | 0: return copy_with<SkipFwd>(expr, *memo, nullptr, freevars, forward_reads);
+      case 0 | 1: return copy_with<SkipGrd>(expr, *memo, skipgrd, freevars, forward_reads);
+      case 0 | 0: return copy_with<SkipNothing>(expr, *memo, nullptr, freevars, forward_reads);
       default: __builtin_unreachable();
     }
   }

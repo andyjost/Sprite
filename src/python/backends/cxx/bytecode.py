@@ -438,7 +438,12 @@ class _Emitter(object):
       self.emit('RET_REF')
       self.pop()
     elif isinstance(expr, icurry.IString):
-      self.emit('RET_STRING', self.string(expr))
+      if '\0' in strings.ensure_str(expr.value):
+        self.expr(expr)
+        self.emit('RET_REF')
+        self.pop()
+      else:
+        self.emit('RET_STRING', self.string(expr))
     elif isinstance(expr, icurry.IPartialCall):
       self.expr(expr)
       self.emit('RET_REF')
@@ -564,8 +569,21 @@ class _Emitter(object):
 
   @expr.when(icurry.IString)
   def expr(self, istring):
-    self.emit('MAKE_STRING', self.string(istring))
+    text = strings.ensure_str(istring.value)
+    if '\0' not in text:
+      self.emit('MAKE_STRING', self.string(istring))
+      self.push()
+      return
+    # Packed strings use a C terminator. Lower only embedded-NUL literals
+    # to ordinary Char/cons nodes, iteratively, in every bytecode consumer.
+    for char in text:
+      self.emit('PUSH_CONST', self.literal(icurry.IChar(char)))
+      self.push()
+    self.emit('MAKE', self.symbol('Prelude.[]'), 0)
     self.push()
+    for _ in text:
+      self.emit('MAKE', self.symbol('Prelude.:'), 2)
+      self.pop()
 
   @expr.when(icurry.ILiteral)
   def expr(self, lit):

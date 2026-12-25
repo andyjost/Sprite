@@ -211,7 +211,7 @@ def _standing_in(interp, cymodule, imodule):
   keep seeing the loaded module, including if optimization raises.
   '''
   h = handle.getHandle(cymodule)
-  with interp._private_modules():
+  with interp._private_modules(imodule):
     # Analysis looks up full module names before traversing namespaces.
     # The shallow registry copy still shares its package objects, so do
     # not bind into a namespace's ICurry (issue #308).

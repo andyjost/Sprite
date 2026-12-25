@@ -427,9 +427,11 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
               % (size, len(seen), native, slots, follows.call_count))
 
   def test_repeated_list_root_work_counts(self):
+    from curry.objects.terms import _ScalarValues
     from curry.typecheck.exprtype import parse_type
     interp = cytest.raw.interp()
     ty, _ = parse_type(interp, '[[Int]]')
+    boxes_ty, _ = parse_type(interp, '[BoundarySharing.Box [Int]]')
     for size in (20, 40):
       item = cytest.raw.expr(91827)
       shared = cytest.raw.expr([item] * size)
@@ -453,6 +455,20 @@ print('doubling depth=40 runs=7 in_ms=%.3f out_ms=%.3f search_out_ms=%.3f'
         self.assertEqual(len(visits), 0 if native else 3)
         print('repeated root n=%d native=%s distinct_list_slots=%d python_visits=%d'
               % (size, native, len(result) + len(result[0]), len(visits)))
+
+      # Distinct constructors must also share the list's source snapshot
+      # and variable metadata, not just the public Python list.
+      boxes = cytest.raw.expr([cytest.raw.expr(self.module.Box, shared)
+                               for _ in range(size)])
+      with patch.object(_ScalarValues, 'of', wraps=_ScalarValues.of) as snapshots:
+        result = ToPython(interp=interp)(boxes, typeexpr=boxes_ty)
+      self.assertEqual(len({id(box) for box in result}), size)
+      self.assertEqual(snapshots.call_count, 1)
+      for box in result:
+        self.assertIs(box.args[0], result[0].args[0])
+        self.assertIs(box._args[0], result[0]._args[0])
+        self.assertIs(box._free_vars.parts[0], result[0]._free_vars.parts[0])
+      print('shared box fields n=%d snapshots=%d' % (size, snapshots.call_count))
 
   def test_constructor_chain_depth_100000(self):
     M = self.module

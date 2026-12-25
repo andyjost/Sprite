@@ -380,25 +380,42 @@ namespace curryrt
       }                                                              \
     } while(0)
 
-  static mps_res_t scan_configurations(mps_ss_t ss, void *, size_t)
+  static mps_res_t scan_configurations(mps_ss_t ss, void *, size_t) try
   {
+    // Each invocation (including a retry after a failed fix) starts fresh.
+    // Shared leaves are fixed in place for every configuration using them.
+    StoreScanMemo stores;
     MPS_SCAN_BEGIN(ss)
     {
+      mps_res_t result = MPS_RES_OK;
+      auto binding = [&](auto & pair)
+      {
+        auto fix = [&]() -> mps_res_t
+        {
+          CURRYRT_FIX_EXACT(pair.second);
+          return MPS_RES_OK;
+        };
+        result = fix();
+        return result == MPS_RES_OK;
+      };
       for(Queue * Q: g_queues)
       {
-        for(auto & pair: Q->absorbed)
-          CURRYRT_FIX_EXACT(pair.second);
+        if(!Q->absorbed.gc_scan(stores, binding)) return result;
         for(Configuration * C: *Q)
         {
           CURRYRT_FIX_EXACT(C->root_storage);
-          for(auto & pair: *C->bindings)
-            CURRYRT_FIX_EXACT(pair.second);
+          if(!C->bindings->gc_scan(stores, binding)) return result;
           CURRYRT_FIX_EXACT(C->error.first);
         }
       }
     }
     MPS_SCAN_END(ss);
     return MPS_RES_OK;
+  }
+  catch(std::bad_alloc const &)
+  {
+    // Let MPS retry with a new memo after allocation pressure subsides.
+    return MPS_RES_MEMORY;
   }
 
   static mps_res_t scan_scans(mps_ss_t ss, void *, size_t)

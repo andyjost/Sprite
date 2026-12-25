@@ -1,8 +1,8 @@
 #pragma once
 #include "curryrt/fwd.hpp"
+#include "curryrt/densemap.hpp"
 #include <algorithm>
 #include <iosfwd>
-#include <unordered_map>
 #include <vector>
 
 namespace curryrt
@@ -10,20 +10,25 @@ namespace curryrt
   struct UnionFind
   {
     UnionFind() = default;
-    UnionFind(UnionFind const & other)
-      : data(other.data)
+    struct Item
     {
-      united.reserve(std::max(other.united.capacity(), other.united.size() + 2));
-      united.assign(other.united.begin(), other.united.end());
-    }
-    struct Item { xid_type parent; size_t size=1; };
+      xid_type parent;
+      size_t size = 1;
+      // The rank forest is independent of the representative chosen by
+      // the historical weights above (which can double and wrap). Only
+      // its roots use representative/rank. This preserves every public
+      // group id while bounding a find by log2(number of members) links.
+      xid_type link;
+      xid_type representative;
+      unsigned rank = 0;
+    };
     // Absent identifiers are singleton classes. Only identifiers passed to
     // unite need entries, independently of the process-wide counter.
-    mutable std::unordered_map<xid_type, Item> data;
+    DenseMap<Item> data;
     // Endpoints of real unions, in insertion order. Every member of a
     // non-singleton class occurs here, so the collector can keep its free
     // variable alive without scanning the identifier space.
-    std::vector<xid_type> united;
+    StoreLog united;
 
     xid_type root(xid_type) const;
     bool find(xid_type, xid_type) const;
@@ -34,7 +39,8 @@ namespace curryrt
   private:
 
     xid_type get(xid_type) const;
-    xid_type set(xid_type, xid_type) const;
+    xid_type leader(xid_type) const;
+    Item item(xid_type) const;
   };
 }
 

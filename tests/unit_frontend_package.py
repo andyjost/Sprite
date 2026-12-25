@@ -2,6 +2,7 @@
 import importlib.util
 import hashlib, json, os, pathlib, runpy, shutil, subprocess, sys, tempfile, unittest
 import sysconfig, zipfile
+from unittest import mock
 
 
 @unittest.skipIf(sys.platform == 'win32', 'executes POSIX shell scripts or shebang fixtures')
@@ -228,16 +229,46 @@ class TestCurrentFrontend(unittest.TestCase):
         for name, digest in manifest['products'].items():
           self.assertEqual(hashlib.sha256((reference / name).read_bytes()).hexdigest(), digest)
 
+  def test_patch_provenance_is_bound_to_binary(self):
+    root = pathlib.Path(__file__).resolve().parent.parent
+    read = runpy.run_path(str(root / 'frontend/package.py'))['patch_provenance']
+    with tempfile.TemporaryDirectory() as tmp:
+      binary = pathlib.Path(tmp) / 'curry-frontend'
+      binary.write_bytes(b'patched binary')
+      receipt = binary.with_name('patches.json')
+      patches = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+          for p in (root / 'frontend/patches/3.1.0').glob('*.patch')}
+      data = dict(binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(), patches=patches)
+      receipt.write_text(json.dumps(data))
+      self.assertEqual(read(binary, '3.1.0'), patches)
+      patch_bytes = sum(p.stat().st_size for p in (root / 'frontend/patches/3.1.0').glob('*.patch'))
+      for size in (256, 512):
+        binary.write_bytes(b'x' * size)
+        data['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+        receipt.write_text(json.dumps(data))
+        with mock.patch.object(hashlib, 'sha256', wraps=hashlib.sha256) as digest:
+          self.assertEqual(read(binary, '3.1.0'), patches)
+        self.assertEqual(sum(len(call.args[0]) for call in digest.call_args_list), size + patch_bytes)
+
+      binary.write_bytes(b'unpatched binary')
+      with self.assertRaisesRegex(ValueError, 'does not match'):
+        read(binary, '3.1.0')
+      data['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
+      data['patches'] = {}
+      receipt.write_text(json.dumps(data))
+      with self.assertRaisesRegex(ValueError, 'complete recipe'):
+        read(binary, '3.1.0')
+
   @unittest.skipUnless(os.environ.get('CURRY_FRONTEND_TEST_WHEEL'),
       'set CURRY_FRONTEND_TEST_WHEEL to smoke the real local 3.1.0 wheel')
   def test_local_current_wheel(self):
     wheel = pathlib.Path(os.environ['CURRY_FRONTEND_TEST_WHEEL']).resolve()
     with zipfile.ZipFile(wheel) as archive:
-      metadata = archive.read('curry_frontend-3.1.0.post2.dist-info/METADATA').decode()
-      self.assertIn('Version: 3.1.0.post2\n', metadata)
+      metadata = archive.read('curry_frontend-3.1.0.post3.dist-info/METADATA').decode()
+      self.assertIn('Version: 3.1.0.post3\n', metadata)
       info = json.loads(archive.read('curry_frontend/build-info.json'))
       self.assertEqual(info['version'], '3.1.0')
-      self.assertEqual(info['packaging_version'], '3.1.0.post2')
+      self.assertEqual(info['packaging_version'], '3.1.0.post3')
       self.assertIn('curry_frontend/licenses/LICENSE.curry-frontend', archive.namelist())
       if 'libgmp.so.10' in info['needed']:
         self.assertIn('curry_frontend/bin/libgmp.so.10', archive.namelist())
@@ -251,6 +282,36 @@ class TestCurrentFrontend(unittest.TestCase):
       result = subprocess.run(['timeout', '30', str(env / 'bin/curry-frontend'),
           '--numeric-version'], capture_output=True, text=True, timeout=40)
       self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '3.1.0\n', ''))
+
+
+
+
+
+class TestPatchGate(unittest.TestCase):
+  def test_only_prelude_pi_is_the_upstream_exception(self):
+    root = pathlib.Path(__file__).resolve().parent.parent
+    upstream_pi = runpy.run_path(str(root / 'frontend/check-patches.py'))['upstream_pi']
+    corrected = b'Floatc 3.141592653589793)'
+    old = b'Floatc 3.1415926535897927)'
+    for suffix in ('.fcy', '.acy'):
+      self.assertEqual(upstream_pi(pathlib.Path('Prelude.curry'), suffix, corrected), old)
+      self.assertIs(upstream_pi(pathlib.Path('Other.curry'), suffix, corrected), corrected)
+      with self.assertRaises(AssertionError):
+        upstream_pi(pathlib.Path('Prelude.curry'), suffix, corrected + corrected)
+    for suffix in ('.fint', '.icurry'):
+      self.assertIs(upstream_pi(pathlib.Path('Prelude.curry'), suffix, corrected), corrected)
+    for size in (256, 512):
+      visited = []
+      class Counted(bytes):
+        def count(self, *args):
+          visited.append(len(self))
+          return super().count(*args)
+        def replace(self, *args):
+          visited.append(len(self))
+          return super().replace(*args)
+      data = Counted(corrected + b' ' * size)
+      self.assertEqual(upstream_pi(pathlib.Path('Prelude.curry'), '.fcy', data), old + b' ' * size)
+      self.assertEqual(visited, [len(data), len(data)])
 
 
 if __name__ == '__main__':

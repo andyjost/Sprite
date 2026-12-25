@@ -358,6 +358,7 @@ namespace curryrt
   tag_type not_used(RuntimeState *, Configuration *);
   std::string extract_string(Node *);
   Node * build_curry_string(char const *);
+  Node * build_curry_string(char const *, size_t);
   enum IOErrorKind { IO_ERROR, USER_ERROR, FAIL_ERROR, NONDET_ERROR };
   InfoTable const * ioerror_info(RuntimeState *, IOErrorKind);
   // The text of the error for a choice in a monadic action.  The Python

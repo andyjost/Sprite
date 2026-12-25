@@ -1,21 +1,31 @@
 """Private library interfaces for front-end and translator commands."""
 from contextlib import contextmanager
 from pathlib import Path
-import atexit
 import hashlib
 import shutil
 import os
 import tempfile
+import weakref
 from .. import config
+from ..utility.locking import Lock
 
 
 _views = {}
+_views_lock = Lock()
+_MAX_VIEWS = 2
 
 
 def _remove_view(owner, directory):
   # A fork child must not remove a view still in use by its parent.
   if os.getpid() == owner:
     shutil.rmtree(directory, ignore_errors=True)
+
+
+class _View:
+  def __init__(self, directory):
+    # Cache entries and active context managers both pin this owner. Eviction
+    # cannot remove a directory while another translation still reads it.
+    self.cleanup = weakref.finalize(self, _remove_view, os.getpid(), directory)
 
 
 def interface_view(outdir, sources=False):
@@ -83,14 +93,15 @@ def _view(outdir, loaded_only, sources=False):
          config.frontend_subdir(), config.intermediate_subdir(), str(outdir))
   stamp = [(name, suffix, time, digest)
            for name, suffix, _, time, digest in products]
-  cached = _views.get(key)
+  with _views_lock:
+    cached = _views.get(key)
   if cached and cached[0] == stamp and Path(cached[1]).is_dir():
     yield cached[1]
     return
   # Translation can hold a product lock: allocating this file-only view
   # must not enter the native metadata gate.
   work = Path(tempfile.mkdtemp(prefix='sprite-interfaces-'))
-  atexit.register(_remove_view, os.getpid(), work)
+  owner = _View(work)
   library = work.joinpath('interfaces', *(['parent'] * outdir.parts.count('..')))
   library.mkdir(parents=True)
   for name, suffix, product, _, _ in products:
@@ -111,5 +122,10 @@ def _view(outdir, loaded_only, sources=False):
         Path(str(nested) + suffix).write_bytes(product)
       else:
         shutil.copy2(product, str(nested) + suffix)
-  _views[key] = stamp, str(library)
+  with _views_lock:
+    _views[key] = stamp, str(library), owner
+    # Keep two reusable views (installed and loaded), not one complete copy
+    # for every prefix of a growing session. Active evicted views stay pinned.
+    while len(_views) > _MAX_VIEWS:
+      del _views[next(iter(_views))]
   yield str(library)
