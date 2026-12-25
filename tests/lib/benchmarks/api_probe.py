@@ -7,6 +7,7 @@ interval, except the first-answer check in the early-close lifecycle.
 """
 import argparse
 import cProfile
+from contextlib import ExitStack
 from dataclasses import dataclass
 import json
 import math
@@ -50,6 +51,10 @@ PROBES = [
     Probe('term-scalar', 'term', 'R'),
     Probe('goal-list', 'Term', 'L'),
     Probe('module-attribute', 'Module', 'M', (64, 128, 256, 512), bound='O(1)', batch=64),
+    Probe('definition-index', 'Symbol.takes_dictionaries', 'M', cache='cold index'),
+    Probe('definition-unavailable', 'DefinitionUnavailableError', 'M', cache='missing interface'),
+    Probe('definition-rollup', 'Symbol.closure_digest', 'U', cache='indexed; cold graph'),
+    Probe('definition-warm', 'CompilationInfo', 'M', bound='O(1)', cache='warm metadata'),
     Probe('instance-check', 'DataClass', 'M', (64, 128, 256, 512), bound='O(1)', batch=64),
     Probe('held-application', 'Term', 'L', (64, 128, 256, 512), bound='O(1)', batch=4),
     Probe('shared-hash', 'Term', 'D', (1, 2, 4, 8)),
@@ -146,6 +151,59 @@ class Context:
 
 def repeat(n, call):
   return [call() for _ in range(n)]
+
+
+def definition_probe(name, n, ctx):
+  c = ctx.c
+  if name == 'definition-rollup':
+    # A diamond at each level, with no dependencies on Prelude.
+    if n not in ctx.population:
+      source = 'f0 x = x\nf1 x = f0 x\n' + ''.join(
+          'f%d x = f%d (f%d x)\n' % (i, i-1, i-2) for i in range(2, n))
+      ctx.population[n] = c.compile(source, name='ApiDigest%d' % n)
+    module = ctx.population[n]
+    info = c.info(module)
+    root = getattr(module, 'f%d' % (n-1)).symbol
+    # timed_batch prepares all calls before running any. Give each its own
+    # indexed but unvisited graph, even when the batch has several calls.
+    from curry.objects import definitions as dd
+    index = dd._Index(module)
+    def call():
+      info._definition_index = index
+      return root.closure_digest
+    return call, lambda value: require(len(value) == 64)
+
+  module = ctx.populated(n)
+  info = c.info(module)
+  symbol = module.f0.symbol
+  if name == 'definition-index':
+    def call():
+      vars(info).pop('_definition_index', None)
+      return symbol.takes_dictionaries
+    return call, lambda value: require(value is False)
+  if name == 'definition-unavailable':
+    texts = getattr(module, '.icurry')._loaded_generation.texts
+    def call():
+      interface = texts.pop('.fint')
+      try:
+        return symbol.definition_digest
+      except c.DefinitionUnavailableError as exc:
+        return str(exc)
+      finally:
+        texts['.fint'] = interface
+    return call, lambda value: require(module.__name__ in value)
+
+  datatype = info.types['Box']
+  def call():
+    record = info.compilation
+    return ((record.scheme, record.build_digest, record.route, record.route_version,
+             record.frontend_version, record.frontend_digest, record.options),
+            symbol.definition_digest, symbol.closure_digest, symbol.references,
+            symbol.takes_dictionaries, datatype.definition_digest,
+            datatype.closure_digest, datatype.references)
+  expected = call()
+  require(isinstance(info.compilation, c.CompilationInfo) and expected[0] == info.compilation)
+  return call, lambda value: require(value == expected)
 
 
 def prepare(name, n, ctx):
@@ -294,6 +352,8 @@ def prepare(name, n, ctx):
       check = lambda result: require(result is True)
     else:
       call = lambda: (list(left), len(left), bool(left), -1 in left)
+  elif name.startswith('definition-'):
+    call, check = definition_probe(name, n, ctx)
   elif name == 'metadata':
     ctx.module
     call = lambda: repeat(n, lambda: (c.symbol('ApiSweep.Leaf'),
@@ -433,6 +493,28 @@ def label(code):
          str(code.co_firstlineno) + ':' + code.co_name
 
 
+def count_definitions(stack, counts):
+  from curry import inspect as inspection
+  from curry.objects import definitions as dd
+  from unittest.mock import patch
+
+  def wrap(owner, attr):
+    original = getattr(owner, attr)
+    key = 'definition:' + attr
+    counts[key] = 0
+    def counted(*args, **kwargs):
+      counts[key] += 1
+      return original(*args, **kwargs)
+    stack.enter_context(patch.object(owner, attr, counted))
+
+  wrap(inspection, '_is_placeholder')
+  wrap(dd, '_instance_head')
+  wrap(dd, 'compilation')
+  wrap(dd, 'metadata')
+  wrap(dd, '_record')
+  wrap(dd._Node, 'edges')
+
+
 def profile(probe, n, ctx, control=False):
   runs = []
   for _ in range(2):
@@ -453,15 +535,18 @@ def profile(probe, n, ctx, control=False):
       return original(text, i, iend)
     if probe.name == 'parse-list':
       lex.tokenize_number = counted_number
+    calls = {}
     try:
-      value = profiler.runcall(call)
+      with ExitStack() as stack:
+        if probe.name.startswith('definition-'):
+          count_definitions(stack, calls)
+        value = profiler.runcall(call)
     finally:
       lex.tokenize_number = original
     after = dict(ctx.c.stats()).get('steps', 0)
     check(value)
     # Count callees, including builtins and the Python controls. Never depend
     # on a caller frame (comprehensions are inlined starting with 3.12).
-    calls = {}
     total = 0
     for entry in profiler.getstats():
       total += entry.callcount
@@ -513,6 +598,10 @@ def main(argv=None):
     parser.error('use positive sizes and repeats, and nonnegative warm-up')
   if probe.name == 'parse-list':
     os.environ['SPRITE_CACHE_FILE'] = ''
+  if probe.name == 'definition-rollup':
+    # Keep the compiler from expanding the shared paths during setup.
+    import curry
+    curry.reset(inline_budget=0)
   with tempfile.TemporaryDirectory(prefix='api-sweep-') as directory:
     if probe.name == 'parse-list-warm' and not os.environ.get('SPRITE_CACHE_FILE'):
       os.environ['SPRITE_CACHE_FILE'] = str(Path(directory) / 'icurry.db')

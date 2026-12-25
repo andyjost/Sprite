@@ -892,6 +892,16 @@
         "tests": 9
       }
     },
+    "unit_definition_digests.py": {
+      "cxx": {
+        "duration_s": 23.0,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 150,
+        "tests": 17
+      }
+    },
     "unit_dissect.py": {
       "cxx": {
         "duration_s": 0.5,

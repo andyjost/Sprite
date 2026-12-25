@@ -5,6 +5,14 @@ Release Notes
 Unreleased
 ==========
 
+The experimental :ref:`definition metadata <definition-digests>` scheme
+``sprite-definitions-sha256-draft1`` adds ``closure_digest`` to function
+symbols and data types. It covers the referenced definitions, including
+those in imported modules, without evaluating a goal. ``definition_digest``
+and ``references`` expose the finer view. ``curry.info(M)`` adds
+``definitions`` and ``compilation``. Missing definition text raises
+``DefinitionUnavailableError``. The scheme makes no cross-release promise.
+
 The front-end build recipe is now ``curry-frontend`` 3.1.0.post3, a minimal
 patch-carrying fork of 3.1.0. Decimal float literals use Haskell's ``read``
 through the lexer hunks of

@@ -20,6 +20,7 @@ from .. import exceptions
 from ..typecheck import builder
 from ..toolchain.flat2icurry import flatcurry as fc
 from . import CurryNodeInfo, _raw_symbol
+from . import definitions as _definitions
 from .results import Bindings, Results
 
 _QUALIFIER = re.compile(r"(?<![A-Za-z0-9_'.])(?:[A-Z][A-Za-z0-9_']*\.)+(?=[A-Z])")
@@ -31,6 +32,13 @@ _write_term = object.__setattr__
 
 def unqualify(text):
   return _QUALIFIER.sub('', text)
+
+def _definition_property(field, *, datatype=False):
+  @property
+  @entry
+  def read(self):
+    return self._read(lambda item: _definitions.metadata(self._module, item, field, datatype))
+  return read
 
 class Symbol:
   '''The metadata of a function or constructor, separate from its term.'''
@@ -66,6 +74,10 @@ class Symbol:
   fields = property(lambda self: self._read(lambda info:
       getattr(self._module, '.info')._fields.get(info.name)))
   info = property(lambda self: self._read(lambda info: info.info))
+  closure_digest = _definition_property('closure_digest')
+  definition_digest = _definition_property('definition_digest')
+  references = _definition_property('references')
+  takes_dictionaries = _definition_property('takes_dictionaries')
 
   @property
   @entry
@@ -139,6 +151,9 @@ class DataType:
   constructors = property(lambda self: self._read(self._constructors))
   cls = property(lambda self: self._read(lambda datatype: self._cls),
       lambda self, value: setattr(self, '_cls', value))
+  closure_digest = _definition_property('closure_digest', datatype=True)
+  definition_digest = _definition_property('definition_digest', datatype=True)
+  references = _definition_property('references', datatype=True)
 
   @entry
   def _constructors(self, datatype):
@@ -189,6 +204,8 @@ class ModuleInfo:
 
   name = property(lambda self: self._read(lambda current: current._module.__name__))
   file = property(lambda self: self._read(ModuleInfo._file))
+  compilation = property(entry(lambda self: self._read(_definitions.compilation)))
+  definitions = property(entry(lambda self: self._read(_definitions.definitions)))
 
   def _file(self):
     source = getattr(self._module, '.source_file', None)

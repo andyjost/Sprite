@@ -56,6 +56,7 @@ __all__ = [
   , 'Module'
   , 'Symbol'
   , 'DataType'
+  , 'CompilationInfo'
   , 'Term'
   , 'Data'
   , 'DataClass'
@@ -97,6 +98,7 @@ __all__ = [
   , 'ModuleExistsError'
   , 'SymbolLookupError'
   , 'TypeLookupError'
+  , 'DefinitionUnavailableError'
   , 'StaleError'
   , 'ForkError'
   , 'LoadError'
@@ -454,6 +456,12 @@ class Symbol:
   fixity: str | None
   #: For a record constructor: the field names, in order; None otherwise.
   fields: tuple[str, ...] | None
+  #: Experimental: roll-up, own text and direct references. Constructors use their type.
+  closure_digest: str
+  definition_digest: str
+  references: tuple[str, ...]
+  #: Experimental: the interface declares leading class dictionary parameters.
+  takes_dictionaries: bool
 
 @final
 class DataType:
@@ -463,6 +471,20 @@ class DataType:
   module: Module
   constructors: tuple[Symbol, ...]
   cls: _builtins.type[DataClass] | None
+  #: Experimental: roll-up, declaration with local instances, and direct references.
+  closure_digest: str
+  definition_digest: str
+  references: tuple[str, ...]
+
+class CompilationInfo(NamedTuple):
+  """Experimental installed context, not a receipt of the original compilation."""
+  scheme: str
+  build_digest: str
+  route: str
+  route_version: int
+  frontend_version: str
+  frontend_digest: str
+  options: tuple[str, ...]
 
 @final
 class Module(types.ModuleType):
@@ -763,6 +785,9 @@ class SymbolLookupError(CurryError, AttributeError):
 class TypeLookupError(CurryError, AttributeError):
   """``curry.type`` or ``info(module).types`` has no type of that name (A20)."""
 
+class DefinitionUnavailableError(CurryError, LookupError):
+  """Experimental definition metadata lacks verified text for a dependency."""
+
 class StaleError(CurryError, RuntimeError):
   """
   A term, variable or module of an earlier session (before ``reset``)
@@ -804,6 +829,9 @@ class _ModuleInfo:
   file: str | None
   symbols: Mapping[str, Symbol]
   types: Mapping[str, DataType]
+  #: Experimental: installed context and all ICurry functions by qualified name.
+  compilation: CompilationInfo
+  definitions: Mapping[str, Symbol]
 
 # The tools: sprite-exec FILE -g EXPR and python -m curry.tools.repl print
 # show(answer) per line, with bindings. No value: *** No value found! (2).

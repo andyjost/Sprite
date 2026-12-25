@@ -82,6 +82,54 @@
       "char"
     ]
   },
+  "CompilationInfo": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.build_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.frontend_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.frontend_version": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.options": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.route": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.route_version": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
+  "CompilationInfo.scheme": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
   "CompileError": {
     "status": "exempt",
     "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
@@ -198,6 +246,12 @@
     "status": "deferred",
     "reason": "Type lookup returns this metadata object, but constructor population and individual properties are not measured."
   },
+  "DataType.closure_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
   "DataType.cls": {
     "status": "deferred",
     "reason": "Class retrieval needs varying datatype population and repeated reads; metadata currently only returns the type object."
@@ -205,6 +259,12 @@
   "DataType.constructors": {
     "status": "deferred",
     "reason": "Constructor enumeration needs a datatype with growing constructor count; current datatypes have fixed arity and count."
+  },
+  "DataType.definition_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
   },
   "DataType.fullname": {
     "status": "deferred",
@@ -218,9 +278,21 @@
     "status": "deferred",
     "reason": "Datatype name access needs varying name length and a property-read control."
   },
+  "DataType.references": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
   "DefaultingError": {
     "status": "exempt",
     "reason": "Exception type declaration; malformed-input and cleanup scaling is deferred."
+  },
+  "DefinitionUnavailableError": {
+    "status": "tested",
+    "probes": [
+      "definition-unavailable"
+    ]
   },
   "DivisionByZeroError": {
     "status": "exempt",
@@ -440,6 +512,19 @@
     "status": "deferred",
     "reason": "Arity metadata needs varying function arities; the metadata workload only returns the symbol."
   },
+  "Symbol.closure_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-rollup",
+      "definition-warm"
+    ]
+  },
+  "Symbol.definition_digest": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
   "Symbol.fields": {
     "status": "deferred",
     "reason": "Field-name enumeration needs constructors of increasing width; existing constructors have fixed fields."
@@ -468,9 +553,22 @@
     "status": "deferred",
     "reason": "Visibility reads need public and private symbols; successful lookup of Leaf exercises neither branch independently."
   },
+  "Symbol.references": {
+    "status": "tested",
+    "probes": [
+      "definition-warm"
+    ]
+  },
   "Symbol.signature": {
     "status": "deferred",
     "reason": "Signature rendering needs growing types and constraints; lookup returns the Symbol without reading its signature."
+  },
+  "Symbol.takes_dictionaries": {
+    "status": "tested",
+    "probes": [
+      "definition-index",
+      "definition-warm"
+    ]
   },
   "SymbolLookupError": {
     "status": "exempt",
