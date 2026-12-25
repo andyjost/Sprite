@@ -9,6 +9,7 @@ from unittest import mock
 import curry, importlib.machinery, importlib.util, itertools, json, logging
 import os, re, runpy, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from unit_modules_review import copytree_excluding_pch
 
 SUBDIR = os.path.join('.curry', config.intermediate_subdir())
 
@@ -230,7 +231,7 @@ class TestStagedLibrary(cytest.TestCase):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
       source, prefix = root / 'source', root / 'prefix'
-      shutil.copytree(config.prefix(), prefix, symlinks=True)
+      copytree_excluding_pch(config.prefix(), prefix, symlinks=True)
       (source / 'src').mkdir(parents=True)
       for name in ('python', 'curryrt', 'export'):
         (source / 'src' / name).symlink_to(Path(SOURCE_ROOT) / 'src' / name,
