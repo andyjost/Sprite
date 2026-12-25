@@ -52,7 +52,7 @@ class CurryModule(types.ModuleType):
   def __new__(cls, interp, imodule):
     assert not isinstance(imodule, icurry.IPackage) or cls is CurryPackage
     assert not isinstance(imodule, icurry.IModule) or cls is CurryModule
-    module_type = type('_CurryModule', (cls,), {
+    module_type = type(cls.__name__, (cls,), {
         '__getattribute__': types.ModuleType.__getattribute__
       })
     self = types.ModuleType.__new__(module_type, imodule.name)
@@ -98,8 +98,7 @@ class CurryModule(types.ModuleType):
   def __getattribute__(self, name):
     value = types.ModuleType.__getattribute__(self, name)
     if isinstance(value, CurryNodeInfo):
-      public = _read_cached_module_symbol(self, value)
-      return _read_module_symbol(self, value) if public is _cache_miss else public
+      return _read_symbol_descriptor(self, value)
     return value
 
   def __getattr__(self, name):
@@ -295,15 +294,14 @@ def _install_symbol_descriptors(module):
     setattr(module_type, name, _make_symbol_descriptor(name, info))
 
 
-_cache_miss = object()
-
-
-def _read_cached_module_symbol(module, info):
+def _read_symbol_descriptor(module, info, descriptor=None):
   state = types.ModuleType.__getattribute__(module, '__dict__')
   cached = state['.public_symbols'].get(info)
   if cached is not None:
     public, symbol, cls = cached
-    if symbol._module is module and (cls is None or cls.symbol is symbol):
+    if symbol._module is not module or (cls is not None and cls.symbol is not symbol):
+      cached = None
+    else:
       # A reset also invalidates modules removed from the registry.
       # Missing private state must use check_module's AttributeError,
       # not the dictionary's KeyError. Keep stale before reentrancy.
@@ -315,20 +313,20 @@ def _read_cached_module_symbol(module, info):
         from .terms import check_module
         check_module(module)
       locking.check_entry()
-      return public if public is cls else _copy_module_value(public)
-  return _cache_miss
-
-
-def _read_symbol_descriptor(module, info, descriptor):
-  public = _read_cached_module_symbol(module, info)
-  if public is _cache_miss:
+      if public is not cls:
+        return _copy_module_value(public)
+  if cached is None:
     public = _read_module_symbol(module, info)
-  if type(public) is _constructor_meta:
+  if descriptor is not None and type(public) is _constructor_meta:
     module_type = type(module)
     name = descriptor.name
     if vars(module_type).get(name) is descriptor:
       replacement = _make_symbol_descriptor(name, info, public, module)
       setattr(module_type, name, replacement)
+      # Reset changes the session before invalidating. If it already
+      # passed this descriptor, the publisher must undo the warm-up.
+      if state['.session'] is not state['.interp']._session or state.get('.retired', False):
+        _invalidate_module_symbols(module)
   return public
 
 

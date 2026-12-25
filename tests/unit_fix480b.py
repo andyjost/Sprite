@@ -1,7 +1,11 @@
 '''Issue #480: qualified constructor patterns do not repeat cache lookups.'''
 import cytest # from ./lib; must be first
 import curry
-import gc, unittest, weakref
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+import gc, sys, tempfile, threading, unittest, weakref
 
 
 SOURCE = '''
@@ -73,6 +77,114 @@ class TestFix480B(cytest.TestCase):
       module.Not
     self.assertEqual(str(caught.exception),
         'module %s was held before curry.reset(); build it again from %s' % (name, name))
+
+  def test_invalidation_between_materialization_and_publication(self):
+    read = curry.objects._read_module_symbol
+    for retire in (False, True):
+      with self.subTest(retire=retire):
+        module = self.compile_formula('Fix480CPublish')
+        def interrupt(owner, info):
+          public = read(owner, info)
+          if owner is module:
+            if retire:
+              setattr(owner, '.retired', True)
+            else:
+              curry.reset()
+          return public
+        with patch.object(curry.objects, '_read_module_symbol', interrupt):
+          first = module.And
+        self.assertFalse(vars(type(module))['And'].warm)
+        with self.assertRaises(curry.StaleError):
+          module.And
+        self.assertIsNotNone(first)
+
+  def test_reset_racing_first_reads(self):
+    names = ['C%d' % i for i in range(60)]
+    source = 'data Many = ' + ' | '.join(name + ' Int' for name in names)
+    def reset(start):
+      start.wait()
+      curry.reset()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+      for trial in range(10):
+        module = curry.compile(source, name='Fix480CRace')
+        start = threading.Barrier(2)
+        done = pool.submit(reset, start)
+        start.wait()
+        for name in names:
+          try:
+            getattr(module, name)
+          except curry.StaleError:
+            break
+        done.result()
+        for name in names:
+          with self.assertRaises(curry.StaleError, msg=(trial, name)):
+            getattr(module, name)
+
+  def test_published_submodule_overrides_constructor(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      (root / 'Shape').mkdir()
+      (root / 'Shape.curry').write_text(
+          'module Shape where\ndata Shape = Circle Int | Square Int\n', encoding='ascii')
+      (root / 'Shape' / 'Circle.curry').write_text(
+          'module Shape.Circle where\nradius :: Int\nradius = 1\n', encoding='ascii')
+      shape = curry.import_('Shape', path=[directory])
+      shape.Circle
+      sub = curry.import_('Shape.Circle', path=[directory])
+      self.assertIs(shape.Circle, sub)
+
+  def test_dict_override_and_pop_on_cold_and_warm_reads(self):
+    module = self.compile_formula('Fix480CDict')
+    info = vars(module)['Not']
+    for warm in (False, True):
+      with self.subTest(warm=warm):
+        self.assertEqual(vars(type(module))['Not'].warm, warm)
+        vars(module)['Not'] = 99
+        self.assertEqual(module.Not, 99)
+        vars(module).pop('Not')
+        constructor = module.Not
+        self.assertIs(vars(module)['Not'], info)
+        self.assertIs(module.Not, constructor)
+        self.assertIs(vars(module).pop('Not'), info)
+        self.assertIs(module.Not, constructor)
+        self.assertIs(vars(module)['Not'], info)
+
+  def test_descriptor_work_at_two_sizes(self):
+    def count(frame, event, arg):
+      if event == 'call' and frame.f_globals is vars(curry.objects):
+        calls[frame.f_code.co_name] += 1
+    for n in (16, 128):
+      module = curry.compile(SOURCE + 'f :: Int -> Int\nf x = x\n', name='Fix480CWork%d' % n)
+      module.T, module.f
+      info = vars(module)['And']
+      calls = Counter()
+      previous = sys.getprofile()
+      try:
+        sys.setprofile(count)
+        for _ in range(n):
+          module.T, module.f, module.And
+          vars(module)['And'] = 99
+          self.assertEqual(module.And, 99)
+          vars(module)['And'] = info
+      finally:
+        sys.setprofile(previous)
+      self.assertEqual(calls['_read_symbol_descriptor'], 2 * n + 1)
+      self.assertEqual(calls['_make_symbol_descriptor'], 1)
+      self.assertEqual(calls['_copy_module_value'], 2 * n)
+      self.assertEqual(calls['_read_cached_module_symbol'], 0)
+
+  def test_facade_error_names_and_uninitialized_descriptor(self):
+    module = self.compile_formula('Fix480CErrors')
+    with self.assertRaisesRegex(AttributeError, "'CurryModule' object has no attribute"):
+      del module.missing
+    cls = type(vars(type(module))['Not'])
+    descriptor = cls.__new__(cls)
+    with self.assertRaises(TypeError):
+      descriptor.__get__(module)
+    with self.assertRaises(TypeError):
+      descriptor.__set__(module, 1)
+    with self.assertRaises(TypeError):
+      descriptor.__delete__(module)
 
   def test_compilation_again_under_the_same_name_keeps_old_reads_stale(self):
     old = self.compile_formula('Fix480BReplacement')

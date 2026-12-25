@@ -87,7 +87,7 @@ print(json.dumps({'windows': windows}))
 '''
 
 
-RETAINED_MEMORY = r'''
+CENSUS = r'''
 import gc, json, sys, sysconfig
 import curry
 from curry.backends.cxx import curryrtbindings as curryrt
@@ -99,11 +99,10 @@ def sample():
   blocks = sys.getallocatedblocks()
   objects = gc.get_objects()
   counts = {'blocks': blocks, 'objects': len(objects)}
-  for name, cls in (
-    ('interpreters', curry.interpreter.Interpreter),
-    ('python_modules', curry.objects.CurryModule),
-  ):
-    counts[name] = sum(type(obj) is cls for obj in objects)
+  interpreter = curry.interpreter.Interpreter
+  module = curry.objects.CurryModule
+  counts['interpreters'] = sum(type(obj) is interpreter for obj in objects)
+  counts['python_modules'] = sum(isinstance(obj, module) for obj in objects)
   del objects
   for name in ('gc_node_count', 'gc_num_roots', 'gc_literal_count',
                'gc_freevar_count', 'gc_configuration_count', 'gc_queue_count',
@@ -115,7 +114,9 @@ def sample():
   counts['session_modules'] = len(curryrt.Module.getall(curry._interpreter_._its))
   counts['retired_libraries'] = len(_retired_libraries)
   return counts
+'''
 
+RETAINED_MEMORY = CENSUS + r'''
 # Warm the measuring machinery too, before the 60-reset warm-up.
 json.dumps(sample())
 free_threaded = bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
@@ -240,6 +241,18 @@ print(json.dumps({'before': before, 'after': after, 'growth': after - before}))
       sample['objects'] = 1100
     retained[-1]['objects'] += 15
     self.check_samples([100] * 5, False, retained)
+
+  def test_census_counts_held_facades(self):
+    counts = self.measure(CENSUS + r'''
+held = []
+curry.import_('Prelude')
+before = sample()['python_modules']
+for _ in range(5):
+  held.append(curry.import_('Prelude'))
+  curry.reset()
+print(json.dumps(dict(before=before, after=sample()['python_modules'])))
+''', 'all', 'off')
+    self.assertEqual(counts['after'] - counts['before'], 5, counts)
 
   def test_retired_libraries_bounded(self):
     """Repeated resets keep compiled-library reference growth bounded."""

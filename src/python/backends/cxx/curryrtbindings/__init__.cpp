@@ -792,11 +792,34 @@ namespace
   PyObject * symbol_descriptor_get(PyObject * self, PyObject * obj, PyObject *)
   {
     auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    if(descriptor->name == nullptr)
+    {
+      PyErr_SetString(PyExc_TypeError, "uninitialized symbol descriptor");
+      return nullptr;
+    }
     if(obj == nullptr)
     {
       Py_INCREF(self);
       return self;
     }
+    // Publication of a submodule writes the instance dict directly. Only
+    // interpret our own metadata; let __getattr__ restore a deleted entry.
+    PyObject * dict = PyModule_GetDict(obj);
+    if(dict == nullptr) return nullptr;
+    PyObject * entry = nullptr;
+    int found = descriptor_dict_get(dict, descriptor->name, &entry);
+    if(found <= 0)
+    {
+      if(found == 0) PyErr_SetObject(PyExc_AttributeError, descriptor->name);
+      return nullptr;
+    }
+    if(entry != descriptor->info)
+    {
+      Py_INCREF(entry);
+      descriptor_dict_release(entry);
+      return entry;
+    }
+    descriptor_dict_release(entry);
     if(descriptor->public_value != nullptr)
     {
       PyObject * public_value = nullptr;
@@ -804,12 +827,6 @@ namespace
       if(weak_status < 0) return nullptr;
       if(weak_status > 0)
       {
-        PyObject * dict = PyModule_GetDict(obj);
-        if(dict == nullptr)
-        {
-          Py_DECREF(public_value);
-          return nullptr;
-        }
         PyObject * session = nullptr, * interp = nullptr, * retired = nullptr;
         int status = descriptor_dict_get(dict, descriptor_session_key, &session);
         if(status >= 0)
@@ -859,8 +876,13 @@ namespace
 
   int symbol_descriptor_set(PyObject * self, PyObject * obj, PyObject * value)
   {
-    Py_INCREF(self);
     auto descriptor = reinterpret_cast<SymbolDescriptor *>(self);
+    if(descriptor->name == nullptr)
+    {
+      PyErr_SetString(PyExc_TypeError, "uninitialized symbol descriptor");
+      return -1;
+    }
+    Py_INCREF(self);
     int result;
     if(PyObject_DelAttr(reinterpret_cast<PyObject *>(Py_TYPE(obj)), descriptor->name) < 0)
       result = -1;
@@ -879,7 +901,7 @@ namespace
     {nullptr, 0, 0, 0, nullptr}
   };
 
-  PyTypeObject SymbolDescriptorType = {};
+  PyTypeObject SymbolDescriptorType = { PyVarObject_HEAD_INIT(nullptr, 0) };
 
   bool prepare_symbol_descriptor_type()
   {
