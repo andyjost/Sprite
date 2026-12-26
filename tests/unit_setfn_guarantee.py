@@ -13,13 +13,21 @@ import setfn_oracle as oracle
 MAIN = 'data/curry/setfn_guarantee/Guarantee.curry'
 FIELDS = 'data/curry/setfn_guarantee/FailureProbes.curry'
 GATES = 'data/curry/setfn_guarantee/GateProbes.curry'
+ORDERS = 'data/curry/setfn_guarantee/Orders.curry'
+
+# Strong guarantee: two valued Bool worlds, no failing slice at any level.
+STRONG = 'matchL matchR plusL plusR pairL pairR nestL nestR keepL keepR bothL bothR'.split()
+OUTSIDE = '''
+  failedMatchL failedMatchR failedPlusL failedPlusR failedPairL failedPairR
+  outerL outerR level
+'''.split()
 
 # #527: the two covers agree, as do the distinct outer results of r4m.
 PROGRAMS = '''
   r2m raceTuple r4m mem2 sizeM failA failB failAdeep xy yx dead zero lost
   lostC found wait wake inner twice cross arg bound member countMember late
   lateBoth split twoCaps topC n1 n2 n2slow n2nest n2cnt failZ failZT failZF
-  failZpre failZpreR failZc e1 notB main1 main2 main3 reopen1 reopen2 reopen3
+  failZpre failZpreR failZc e1 equalB notB main1 main2 main3 reopen1 reopen2 reopen3
   reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedBooleanCall
   mergedClassCall openBindingCall strictApplyCall normalApplyCall patternCall
   sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
@@ -29,7 +37,7 @@ PROGRAMS = '''
   onlyWait loopL
 '''.split()
 FINITE = '''
-  pin pinE mix mixMin mixFold mixEmpty mixChoose mixSelect pz pinG p16
+  pin pinE mix mixMin mixFold mixEmpty mixChoose plainOne pz pinG p16
   sharedIntegerCall integer ordering
 '''.split()
 # Also keep the two-choice runs: an unfinished three-way choice discards
@@ -53,11 +61,13 @@ GATE_PROGRAMS = '''
 # Intentionally non-extensional observers, and controls outside termination.
 # A disagreement here checks the detector, not a promise of list order.
 OBSERVERS = 'hd2 headN reader selB v2l rawR4m rawSizeM rawCountMember rawSplit'.split()
+INT_OBSERVERS = ['mixSelect']
 
 
 def sweep(jit='off'):
   reports = oracle.check_many(MAIN, PROGRAMS + OBSERVERS, failed=True, jit=jit)
-  reports.update(oracle.check_many(MAIN, FINITE, ints=(0, 2), jit=jit))
+  reports.update(oracle.check_many(MAIN, FINITE + INT_OBSERVERS, ints=(0, 2), jit=jit))
+  reports.update(oracle.check_many(ORDERS, STRONG + OUTSIDE, jit=jit))
   for name, report in oracle.check_many(MAIN, ORDINARY, jit=jit).items():
     reports['ordinary_' + name] = report
   fields = oracle.check_many(FIELDS, FIELD_PROGRAMS, failed=True, jit=jit)
@@ -84,11 +94,11 @@ def known(names, kinds, modes, worlds=((),), schedules=ALL):
 # #520: field failures and rejecting a successful False argument.
 FAIL = [('failed',)]
 BOOL = [('False',), ('True',)]
-known('m5 s1 s2 t1 t3 k1 b1 fieldA d2a d3c p1 p4', 'INCOMPLETE', 'ground')
+known('m5 s1 s2 t1 t3 k1 b1 fieldA failedPairL d2a d3c p1 p4', 'INCOMPLETE', 'ground')
 known('c1 c3 fa zero', 'INCOMPLETE', 'ground free', FAIL)
 known('failAdeep', 'INCOMPLETE', 'ground free choice', FAIL)
 known('cj', 'INCOMPLETE', 'ground free choice', [('False',)])
-known('n2 n2nest n2cnt', 'GROUND INCOMPLETE', 'ground', schedules=ALL[1:])
+known('n2 n2nest n2cnt', 'INCOMPLETE', 'ground')
 known('n2slow', 'GROUND INCOMPLETE', 'ground', schedules=ALL[3:])
 known('failA', 'GROUND INCOMPLETE', 'ground', FAIL, ALL[1:])
 known('failA', 'INCOMPLETE', 'free', FAIL, ALL[1:])
@@ -104,8 +114,11 @@ known('lateBoth', 'UNSOUND', 'choice', [('False', 'failed')], ALL[:3:2])
 known('lateBoth', 'UNSOUND', 'choice', [('True', 'failed'), ('failed', 'failed')], ALL[1:2])
 known('lateBoth', 'UNSOUND', 'free', [('True', 'failed')], ALL[2:3])
 known('failZT failZF', 'GROUND INCOMPLETE', 'ground', schedules=ALL[2:])
-known('failZ failZc', 'GROUND INCOMPLETE', 'ground', BOOL + FAIL, ALL[2:])
-known('failZ failZc', 'INCOMPLETE', 'free', FAIL, ALL[2:])
+known('failZ failZc', 'GROUND INCOMPLETE', 'ground', BOOL, ALL[2:])
+# In the failing world only fair/2 gives the required answer. Ground
+# disagreement is relative to fair/1, not to the stated fact.
+known('failZ failZc', 'GROUND', 'ground', FAIL, ALL[1:2])
+known('failZ failZc', 'INCOMPLETE', 'ground free', FAIL, ALL[:1] + ALL[2:])
 known('failZpre failZpreR', 'GROUND INCOMPLETE', 'ground', BOOL, ALL[2:])
 known('failZ failZc failZpreR', 'INCOMPLETE', 'free choice', [('False',)], DFS)
 known('failZpre', 'INCOMPLETE', 'free', [('True',)], DFS)
@@ -122,7 +135,8 @@ known('sharedCallCapsule', 'UNSOUND INCOMPLETE', 'free', [('True',)])
 UNEQUAL = [(x, y) for x, y in product('012', repeat=2) if x != y]
 known('pin pinE mix mixMin mixFold', 'UNSOUND INCOMPLETE', 'free', UNEQUAL)
 known('mixChoose', 'UNSOUND', 'free', UNEQUAL)
-known('notB', 'UNSOUND INCOMPLETE', 'free', [('False', 'True'), ('True', 'False')])
+known('notB equalB', 'UNSOUND INCOMPLETE', 'free', [('False', 'True'), ('True', 'False')])
+known('plainOne', 'UNSOUND INCOMPLETE', 'free', [('0',), ('2',)])
 known('pz pinG p16', 'INCOMPLETE', 'free', list(product('02', '012')))
 known('gate_p7 gate_p7b', 'INCOMPLETE', 'free', [(x,) for x in '023'])
 known('gate_vvR gate_vv gate_oneRead gate_outsideRead gate_p13',
@@ -133,6 +147,9 @@ known('gate_p11', 'INCOMPLETE', 'free', [(x, x) for x in '0123'])
 known('gate_concurrent', 'INCOMPLETE', 'free', [('3', '3')])
 known('gate_p8 gate_concurrentL gate_concurrentR', 'INCOMPLETE', 'free', [('3',) * 3])
 known('gate_p8b gate_p8c', 'INCOMPLETE', 'free', [('3',) * 4])
+
+# Competing origins: the innermost level alone currently decides (rule d3).
+known('level nin1 nin2 nin3 nin4 d3b', 'UNSOUND', 'ground')
 
 # Missing streams, including every affected run of a failed Bool slice.
 CLOSED = [('ground', ())]
@@ -171,6 +188,20 @@ print(json.dumps(sweep()))
         self.assertEqual({(r['kind'], r['mode'], tuple(r['world']), r['schedule'])
                           for r in rows}, expected)
 
+  def test_strong_guarantee(self):
+    # Every schedule compares ground, free and tagged choice to a stated
+    # fact. A missing fact must not silently fall back to self-agreement.
+    for names, worlds, runs in ((STRONG, BOOL, 4), (OUTSIDE, [()], 1)):
+      for name in names:
+        with self.subTest(name=name):
+          report = self.reports[name]
+          self.assertEqual(report['runs'], 8 * runs)
+          self.assertEqual(report['reference'], [
+              dict(world=list(w), values=list(oracle._ORDER_FACTS[name](w))) for w in worlds])
+    for left, right in zip(STRONG[::2], STRONG[1::2], strict=True):
+      with self.subTest(left=left, right=right):
+        self.assertEqual(self.reports[left]['reference'], self.reports[right]['reference'])
+
   def test_failure_is_not_empty(self):
     for name, expected in [('none', ['[False,True]']), ('some', ['[True]']),
                            ('allNeed', []), ('mixed', []), ('inside', ['True'])]:
@@ -200,6 +231,12 @@ def program_test(name):
           [('NO RESULT', reason, mode, world, s) for mode, world in streams for s in schedules])
       if name == 'loopL':
         self.assertEqual(report['reference'], [dict(world=[], values=['False'])])
+    elif name == 'mixSelect':
+      # Selection can read order only when both alternatives succeed.
+      for row in report['reference'] + rows:
+        x, y = row['world']
+        values = row.get('values', row.get('found'))
+        self.assertTrue(values and set(values) <= ({'1', '2'} if x == y else {'1'}), row)
     elif name in OBSERVERS:
       allowed = {'1', '2'} if name.startswith('raw') else {
           'reader': {'(True,True)', '(False,False)'},
@@ -213,7 +250,7 @@ def program_test(name):
   return unittest.expectedFailure(test) if name in KNOWN else test
 
 
-for name in (PROGRAMS + FINITE + OBSERVERS +
+for name in (PROGRAMS + FINITE + OBSERVERS + INT_OBSERVERS + STRONG + OUTSIDE +
              ['field_e1' if n == 'e1' else n for n in FIELD_PROGRAMS] +
              ['ordinary_' + n for n in ORDINARY] +
              ['gate_' + n for n in GATE_PROGRAMS]):

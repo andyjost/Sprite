@@ -107,9 +107,12 @@ mixFold x y = foldValues (+) 0 (set2 mixBody x y)
 mixEmpty x y = isEmpty (set2 mixBody x y)
 mixChoose x y = chooseValue (set2 mixBody x y)
 mixSelect x y = selectValue (set2 mixBody x y)
+equalB :: Bool -> Bool -> Bool
+equalB x y = isEmpty (set2 (=:=) x y)
 notB x y = isEmpty (set2 (\a b -> (a =:= b) &> not a) x y)
 one :: Int -> Bool
 one 1 = True
+plainOne x = isEmpty (set1 one x)
 pz x y = isEmpty (set1 one x) &> pin x y
 ka :: Int -> Int
 ka 1 = 0

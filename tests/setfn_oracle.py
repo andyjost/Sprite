@@ -69,7 +69,8 @@ _FACTS = {
     **_on_success('arg', lambda w: '(False,%s)' % (w[0] == 'False')),
     'bound': lambda w: ('False',) if w == ('False',) else (),
     'same': lambda w: ('True',) if w[0] == w[1] != FAILED else (),
-    **_on_success('notB', lambda w: str(w[0] != w[1])),
+    **_on_success('notB equalB', lambda w: str(w[0] != w[1])),
+    **_on_success('plainOne', lambda w: str(w[0] != '1')),
     **_on_success('pin', lambda w: '[True]' if w[0] == w[1] else '[]'),
     **_on_success('pinE', lambda w: str(w[0] != w[1])),
     **_always('none', '[False,True]'),
@@ -80,7 +81,7 @@ _FACTS = {
     **_on_success('shared', lambda w: '[(%s,%s)]' % ((w[0] == 'False',) * 2)),
     **_on_success('vt', lambda w: '(Values [False,True],%s)' % w[0]),
     **_on_success('boxed', lambda w: 'Box (Values [False,True])'),
-    'vv': lambda w: None if FAILED in w else ('Values [Values [False,True]]',),
+    **_on_success('vv', lambda w: 'Values [Values [False,True]]'),
     **_on_success('lights', lambda w: str(w[0] == 'Green')),
     **_on_success('chooseOne chooseAny selectOne selectAny folded filtered '
                   'minimumOf maximumOf minimumBy maximumBy', lambda w: str(w[0] == 'False')),
@@ -102,23 +103,46 @@ _FACTS = {
 _FIELD_FACTS = {
     # An inside field failure settles the alternative, even under nesting.
     **_always('fieldA fa m4 m5 s1 s2 c3 c4 t1 t2 t3 k1 k2 b1 b2 b3 b4 '
-              'p1 p2 p3 p4 badFirst q2 q4 first exhaust', 'True'),
+              'p1 p2 p3 p4 badFirst q2 q4', 'True'),
     **_always('c1 c2 d2a d2b vals', '[True]'),
     **_always('d3c d3d r4 w15 w16', '[False]'),
     # Different alternatives do not cancel. A function only sees arguments
     # it demands; argFirst and badFirst distinguish the two orders.
     **_always('argFirst outside s3 s4 t4 e1 e2 e3 q1 q3 o1 o2 o3 o4 o5 '
-              'choices sharedBad w3 w4 w7 w8 w10 susA susB susC susD susOne '
-              'lpA lpB settled l1 oldR1'),
+              'choices sharedBad w10'),
+    # A failure from outside the outer call survives a competing level.
+    **_always('nin1 nin2 nin3 nin4 d3a d3b'),
     'cj': lambda w: () if FAILED in w else (str(w[0] == 'False'),),
-    **_always('eq21 r1 r2 r5 w5 w11 w12 w13 w14 w17 empty emptyFair settledValue', 'False'),
+    **_always('eq21 r1 r2 r5 w5 w11 w12 w13 w14 w17', 'False'),
     **_always('r3', 'Pair True True'),
+    # Regression pins, not consequences of the guarantee: stopping at a
+    # failed field beside a loop or wait, first values and copy counts.
+    **_always('w3 w4 w7 w8 susA susB susC susD susOne lpA lpB settled l1 oldR1'),
+    **_always('first exhaust', 'True'),
+    **_always('empty emptyFair settledValue', 'False'),
     **_always('w1 w2 w6 topOne topA topB fvOne fvA fvB cnt cntRec cntSus', '1'),
     **_always('w9 nestOne nestA nestB', '[1]'),
     **_always('sumAB', '2'),
 }
+
+_ORDER_FACTS = {
+    **_on_success('matchL plusL', lambda w: 'True'),
+    **_always('matchR plusR pairL pairR', 'True'),
+    **_on_success('nestL', lambda w: '[True]'),
+    **_always('nestR', '[True]'),
+    **_on_success('keepL keepR', lambda w: '[%s]' % (w[0] == 'False')),
+    **_on_success('bothL bothR', lambda w: '[False,True]'),
+    **_always('failedPairL failedPairR', 'True'),
+    # Provisional: left-first matches and addition; retain the origin
+    # of an escaping failure even when another level also failed.
+    **_always('failedMatchL failedPlusL level'),
+    **_always('failedMatchR failedPlusR', 'True'),
+    **_always('outerL', '[]'),
+    **_always('outerR', '[True]'),
+}
 _CORPUS = Path(__file__).resolve().parent / 'data/curry/setfn_guarantee'
 _REFERENCES = {_CORPUS / 'Guarantee.curry': _FACTS,
+               _CORPUS / 'Orders.curry': _ORDER_FACTS,
                _CORPUS / 'FailureProbes.curry': _FIELD_FACTS}
 
 
