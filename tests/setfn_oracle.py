@@ -1,17 +1,24 @@
 """Compare finite worlds of a Curry goal under eight schedules.
 
-  python setfn_oracle.py data/curry/setfn_guarantee/Guarantee.curry xy --json
-  python setfn_oracle.py M.curry g --ints -2 2 --failed
+  python setfn_oracle.py data/curry/setfn_guarantee/Guarantee.curry xy --failed --json
+  python setfn_oracle.py M.curry g --ints -2 2 --failed --jit eager
 
 Use a monomorphic goal with scalar parameters and finite first-order
-observations. Direct Values results ignore copies and order. An ordinary
+observations. Values at any depth ignore copies and order. An ordinary
 list is data; use nub . sortValues in Curry for a list representing a set.
 check_many owns the interpreter during a sweep; it resets once per schedule.
+For the bundled corpus files the reference includes the facts below. Other
+files use ground runs unless the caller supplies facts.
+For S schedules, W worlds and up to A answers per run, the oracle makes
+O(S * W) evaluations and compares O(S * A * W) answer instances.
 """
 import argparse
 from functools import partial
 from itertools import product
 import json
+from math import isfinite
+from pathlib import Path
+from time import monotonic
 from unittest.mock import patch
 
 import curry
@@ -21,6 +28,114 @@ from curry.backends.generic.eval import control, evaluator
 SCHEDULES = tuple(product(('fair', 'dfs'), (1, 2, 7, 65536)))
 FAILED = 'failed'
 STEPS = 400000
+SECONDS = 10
+
+
+# Independent references for the corpus. A fact gives the distinct answers
+# in one world: () means failure, ('[]',) an empty list, None no stated fact.
+def _always(names, *values):
+  return dict.fromkeys(names.split(), lambda world: values)
+
+
+def _on_success(names, result):
+  return dict.fromkeys(names.split(), lambda w: () if FAILED in w else (result(w),))
+
+
+def _alternatives(world):
+  # A value wins. Without one, any demanded outside failure escapes.
+  if 'True' in world:
+    return ('False',)
+  return () if FAILED in world else ('True',)
+
+
+_DIAGONAL = ('(False,False)', '(True,True)')
+_FACTS = {
+    **_always('failA failB failAdeep zero late n1 n2 n2slow failZ failZc '
+              'failZT failZF inside mem2 member nonemptyNow', 'True'),
+    **_always('r2m topC inner nested emptyNow found', 'False'),
+    **_always('twoCaps', '(False,False)'),
+    **_always('r4m', '[False]'),
+    **_always('sizeM countMember split n2nest', '[True]'),
+    **_always('n2cnt', '0'),
+    **_always('e1'),
+    'xy': _alternatives, 'yx': _alternatives,
+    # Only the last alternative can give a value or fail outside.
+    'lateBoth': lambda w: () if w[1] == FAILED else ('False',),
+    **_on_success('failZpre failZpreR', lambda w: 'True'),
+    **_on_success('raceTuple', lambda w: '(False,%s)' % w[0]),
+    **_on_success('pairResult', lambda w: 'Pair False ' + w[0]),
+    **_on_success('dead mixed wake onlyWait', lambda w: 'False'),
+    **_on_success('cross', lambda w: '(False,False)'),
+    **_on_success('arg', lambda w: '(False,%s)' % (w[0] == 'False')),
+    'bound': lambda w: ('False',) if w == ('False',) else (),
+    'same': lambda w: ('True',) if w[0] == w[1] != FAILED else (),
+    **_on_success('notB', lambda w: str(w[0] != w[1])),
+    **_on_success('pin', lambda w: '[True]' if w[0] == w[1] else '[]'),
+    **_on_success('pinE', lambda w: str(w[0] != w[1])),
+    **_always('none', '[False,True]'),
+    'some': lambda w: ('[False,True]' if w[0] == 'True' else '[True]',),
+    'direct': lambda w: ('Values [False,True]' if w[0] == 'True' else 'Values [True]',),
+    'twice': lambda w: ('(False,[False,True])' if w[0] == 'True' else '(False,[True])',),
+    **_on_success('allNeed', lambda w: '[False,True]'),
+    **_on_success('shared', lambda w: '[(%s,%s)]' % ((w[0] == 'False',) * 2)),
+    **_on_success('vt', lambda w: '(Values [False,True],%s)' % w[0]),
+    **_on_success('boxed', lambda w: 'Box (Values [False,True])'),
+    'vv': lambda w: None if FAILED in w else ('Values [Values [False,True]]',),
+    **_on_success('lights', lambda w: str(w[0] == 'Green')),
+    **_on_success('chooseOne chooseAny selectOne selectAny folded filtered '
+                  'minimumOf maximumOf minimumBy maximumBy', lambda w: str(w[0] == 'False')),
+    **_on_success('mapped', lambda w: '[%s]' % w[0]),
+    **_on_success('sortedBy', lambda w: '[%s]' % (w[0] == 'False')),
+    **dict.fromkeys(('patternCall sharedBooleanCall mergedClassCall openBindingCall '
+                     'strictApplyCall normalApplyCall').split(),
+                    lambda w: _DIAGONAL if all(x == 'True' for x in w) else ()),
+    'sharedCallCapsule': lambda w: ('[' + ','.join(_DIAGONAL) + ']',) if w == ('True',) else (),
+    'sharedIntegerCall': lambda w: ('(0,0)', '(1,1)') if w == ('1',) else (),
+    'lateRet': lambda w: {('False', 'True'): ('True',), ('True', 'False'): ('False',)}.get(w, ()),
+    'reopen1': lambda w: ('False',) if w == ('True',) else (),
+    'reopen2': lambda w: ('False',) if w == ('False',) else (),
+    'reopen3': lambda w: ('False',) if w == ('False',) else (),
+    'reopen4': lambda w: ('True',) if w == ('True',) else (),
+    **dict.fromkeys(('lost', 'lostC', 'wait'), lambda w: None if FAILED in w else ('False',)),
+}
+
+_FIELD_FACTS = {
+    # An inside field failure settles the alternative, even under nesting.
+    **_always('fieldA fa m4 m5 s1 s2 c3 c4 t1 t2 t3 k1 k2 b1 b2 b3 b4 '
+              'p1 p2 p3 p4 badFirst q2 q4 first exhaust', 'True'),
+    **_always('c1 c2 d2a d2b vals', '[True]'),
+    **_always('d3c d3d r4 w15 w16', '[False]'),
+    # Different alternatives do not cancel. A function only sees arguments
+    # it demands; argFirst and badFirst distinguish the two orders.
+    **_always('argFirst outside s3 s4 t4 e1 e2 e3 q1 q3 o1 o2 o3 o4 o5 '
+              'choices sharedBad w3 w4 w7 w8 w10 susA susB susC susD susOne '
+              'lpA lpB settled l1 oldR1'),
+    'cj': lambda w: () if FAILED in w else (str(w[0] == 'False'),),
+    **_always('eq21 r1 r2 r5 w5 w11 w12 w13 w14 w17 empty emptyFair settledValue', 'False'),
+    **_always('r3', 'Pair True True'),
+    **_always('w1 w2 w6 topOne topA topB fvOne fvA fvB cnt cntRec cntSus', '1'),
+    **_always('w9 nestOne nestA nestB', '[1]'),
+    **_always('sumAB', '2'),
+}
+_CORPUS = Path(__file__).resolve().parent / 'data/curry/setfn_guarantee'
+_REFERENCES = {_CORPUS / 'Guarantee.curry': _FACTS,
+               _CORPUS / 'FailureProbes.curry': _FIELD_FACTS}
+
+
+def _parameters(signature):
+  """Only outer arrows separate parameters. A function has no finite domain."""
+  depth = start = 0
+  for i, char in enumerate(signature):
+    if char in '([':
+      depth += 1
+    elif char in ')]':
+      depth -= 1
+    elif not depth and signature.startswith('->', i):
+      param = signature[start:i].strip()
+      if '->' in param:
+        raise ValueError('no finite domain for function parameter: ' + param)
+      yield param
+      start = i + 2
 
 
 def _domain(module, name, ints, failed):
@@ -66,14 +181,15 @@ def _covered(bindings, domains):
 
 
 def _instance(value, assignment):
-  """Substitute outside variables in a finite answer, preserving sharing."""
+  """Substitute first, then canonicalize sets from the leaves up."""
   memo = dict(assignment)
+  keys = {}
   stack = [(value, False)]
   while stack:
     node, ready = stack.pop()
     if id(node) in memo:
       continue
-    if isinstance(node, (tuple, list)):
+    if isinstance(node, (tuple, list, curry.Values)):
       children = node
     elif isinstance(node, curry.Data) and node.args:
       children = node.args
@@ -82,7 +198,16 @@ def _instance(value, assignment):
       continue
     if ready:
       args = [memo[id(x)] for x in children]
-      if isinstance(node, curry.Data):
+      if isinstance(node, curry.Values):
+        if len(args) > 1:
+          distinct = {}
+          for item in args:
+            if id(item) not in keys:
+              keys[id(item)] = curry.show(item)
+            distinct[keys[id(item)]] = item
+          args = [distinct[k] for k in sorted(distinct)]
+        memo[id(node)] = node.symbol.module[node.symbol.name](args)
+      elif isinstance(node, curry.Data):
         memo[id(node)] = node.symbol.module[node.symbol.name](*args)
       else:
         memo[id(node)] = tuple(args) if isinstance(node, tuple) else args
@@ -93,14 +218,7 @@ def _instance(value, assignment):
 
 
 def _show(value, assignment=None):
-  is_set = isinstance(value, curry.Values)
-  if is_set:
-    value = list(value)
-  if assignment:
-    value = _instance(value, assignment)
-  if is_set:
-    return 'Values [' + ','.join(sorted(set(map(curry.show, value)))) + ']'
-  return curry.show(value)
+  return curry.show(_instance(value, assignment or {}))
 
 
 def _apply(goal, args):
@@ -130,10 +248,10 @@ def _choices(goal, domains):
     yield tuple(k[i] for k, i in zip(keys, indices)), _show(value)
 
 
-def _schedule(module, name, ints, failed, schedule, report):
+def _schedule(module, name, ints, failed, schedule, report, seconds, fact):
   goal = module[name]
-  params = goal.symbol.signature.split(' -> ')[:-1]
-  domains = [_domain(module, p, ints, failed) for p in params]
+  domains = [_domain(module, p, ints, failed)
+             for p in _parameters(goal.symbol.signature)]
   ground = {}
 
   def record(kind, mode, world, expected, found, **detail):
@@ -143,22 +261,45 @@ def _schedule(module, name, ints, failed, schedule, report):
 
   def collect(mode, world, stream):
     report['runs'] += 1
+    deadline = monotonic() + seconds
+    answers = set()
     try:
-      return set(stream)
+      # Check on each pull, including exhaustion. The native step limit
+      # bounds a pull even when no value reaches Python.
+      for answer in stream:
+        if monotonic() >= deadline:
+          raise curry.EvaluationTimeout()
+        answers.add(answer)
+      if monotonic() >= deadline:
+        raise curry.EvaluationTimeout()
+      return answers
     except (control.E_TERMINATE, curry.EvaluationTimeout,
             curry.SuspensionError) as exc:
       record('NO RESULT', mode, world, None, None, reason=type(exc).__name__)
       return None
 
+  def compare(mode, world, expected, found):
+    if found - expected:
+      record('UNSOUND', mode, world, sorted(expected), sorted(found))
+    if expected - found:
+      record('INCOMPLETE', mode, world, sorted(expected), sorted(found))
+
+  first = report['first_ground']
   for world in product(*domains):
     args = [d[v] for d, v in zip(domains, world)]
     values = collect('ground', world, map(_show, curry.eval(_apply(goal, args))))
     if values is None:
       continue
-    ground[world] = values
-    baseline = report['reference'].setdefault(world, values)
+    baseline = first.setdefault(world, values)
     if baseline != values:
       record('GROUND', 'ground', world, sorted(baseline), sorted(values))
+    stated = fact(world) if fact else None
+    if stated is not None:
+      ground[world] = set(stated)
+      compare('ground', world, ground[world], values)
+    else:
+      ground[world] = values
+    report['reference'].setdefault(world, ground[world])
 
   if not domains:
     return
@@ -180,30 +321,36 @@ def _schedule(module, name, ints, failed, schedule, report):
       if mask not in opened:
         continue
       found = opened[mask].get(world, set())
-      if found - expected:
-        record('UNSOUND', mode, world, sorted(expected), sorted(found))
-      if expected - found:
-        record('INCOMPLETE', mode, world, sorted(expected), sorted(found))
+      compare(mode, world, expected, found)
 
 
-def check_many(module, names, *, ints=None, failed=False, steps=STEPS):
-  """Check named goals in a module (filename or import name), serially."""
+def check_many(module, names, *, ints=None, failed=False, steps=STEPS,
+               seconds=SECONDS, jit='off', facts=None):
+  """Check goals serially. facts[name](world) gives the expected strings
+  (empty for failure), or None to compare with this schedule's ground run.
+  """
   if steps <= 0:
     raise ValueError('steps must be positive')
-  reports = {name: dict(program=name, reference={}, runs=0, violations=[])
+  if not isfinite(seconds) or seconds <= 0:
+    raise ValueError('seconds must be finite and positive')
+  if facts is None:
+    facts = _REFERENCES.get(Path(module).resolve(), {})
+  reports = {name: dict(program=name, reference={}, first_ground={}, runs=0, violations=[])
              for name in names}
   # Keep solve's typed conversion and Var identities. Its evaluator has a
   # native per-search step limit but solve has no keyword for that limit.
   bounded = partial(evaluator.evaluate, steplimit=steps)
   for search, rotation in SCHEDULES:
     tick = 'steps:%d' % rotation
-    curry.reset(search=search, rotation=tick, jit='off', interpret='all')
+    curry.reset(search=search, rotation=tick, jit=jit, interpret='all')
     loaded = curry.import_(str(module))
     with patch.object(evaluator, 'evaluate', bounded):
       for name, report in reports.items():
         report['program'] = curry.info(loaded).name + '.' + name
-        _schedule(loaded, name, ints, failed, search + '/' + tick, report)
+        _schedule(loaded, name, ints, failed, search + '/' + tick, report,
+                  seconds, facts.get(name))
   for report in reports.values():
+    del report['first_ground']
     report['reference'] = [dict(world=w, values=sorted(v))
                            for w, v in report['reference'].items()]
   return reports
@@ -220,10 +367,12 @@ def main(argv=None):
   parser.add_argument('--ints', nargs=2, type=int, metavar=('LOW', 'HIGH'))
   parser.add_argument('--failed', action='store_true')
   parser.add_argument('--steps', type=int, default=STEPS)
+  parser.add_argument('--seconds', type=float, default=SECONDS)
+  parser.add_argument('--jit', choices=('off', 'eager'), default='off')
   parser.add_argument('--json', action='store_true')
   args = parser.parse_args(argv)
   report = check(args.module, args.goal, ints=args.ints, failed=args.failed,
-                 steps=args.steps)
+                 steps=args.steps, seconds=args.seconds, jit=args.jit)
   if args.json:
     print(json.dumps(report))
   elif report['violations']:

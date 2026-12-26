@@ -36,6 +36,7 @@ failB x = isEmpty (set1 (\a -> let t=bad in Pair t True ? Pair (not a) t) x)
 failAdeep x = isEmpty (set1 (\a -> let t=bad in (not a,[t]) ? (t,[True])) x)
 xy x y = isEmpty (set2 (\a b -> slow 40 (ok a) ? ok b) x y)
 yx x y = isEmpty (set2 (\a b -> ok b ? slow 40 (ok a)) x y)
+e1 = isEmpty (set2 (\a b -> ok a ? ok b) (False ? False) failed)
 dead x = isEmpty (set1 not x)
 zero x = isEmpty (set1 (\a -> Pair (not a) bad) x)
 lost x = isEmpty (set1 (\a -> not a ? loop) x)
@@ -186,6 +187,10 @@ signed x = (x,integer x)
 ordering :: Ordering -> Bool
 ordering x = isEmpty (set1 (\a -> a =:= EQ) x)
 direct x = set1 (\a -> (True ? True) ? not a) x
+vt x = (set1 (\a -> a ? not a) x, x)
+vv x = set1 (\a -> set1 (\b -> b ? not b) a) x
+data Box = Box (Values Bool)
+boxed x = Box (set1 (\a -> a ? a ? not a) x)
 pairResult x = Pair (r2m x) x
 same :: Bool -> Bool -> Bool
 same x y = x =:= y

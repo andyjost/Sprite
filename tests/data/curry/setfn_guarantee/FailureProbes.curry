@@ -90,6 +90,14 @@ sharedTrue = let t=replicate 32 True in count (set1 (\z -> alts 32 (z,t)) True)
 -- alternative differ from failures on opposite sides of a choice.
 left z = Pair z bad
 right z = Pair bad z
+both True y = y
+both False _ = failed
+fieldA = isEmpty (set1 (\z -> (z,bad)) (failed :: Bool))
+fa :: Bool -> Bool
+fa x = isEmpty (set1 (\z -> (z,bad)) x)
+argFirst = isEmpty (set1 (\z -> both z bad) failed)
+badFirst = isEmpty (set1 (\z -> both bad z) (failed :: Bool))
+cj x = isEmpty (set1 (\z -> z & True) x)
 m4 = isEmpty (set1 right failed)
 m5 = isEmpty (set1 left failed)
 outside = isEmpty (set1 id (failed :: Bool))

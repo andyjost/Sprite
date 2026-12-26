@@ -2,6 +2,7 @@
 import cytest  # from ./lib; must be first
 import contextlib
 import io
+from itertools import product
 import json
 import unittest
 from unittest.mock import patch
@@ -18,16 +19,22 @@ PROGRAMS = '''
   r2m raceTuple r4m mem2 sizeM failA failB failAdeep xy yx dead zero lost
   lostC found wait wake inner twice cross arg bound member countMember late
   lateBoth split twoCaps topC n1 n2 n2slow n2nest n2cnt failZ failZT failZF
-  failZpre failZpreR failZc pin pinE mix mixMin mixFold mixEmpty mixChoose
-  mixSelect notB pz pinG p16 main1 main2 main3 reopen1 reopen2 reopen3
-  reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedIntegerCall sharedBooleanCall
+  failZpre failZpreR failZc e1 notB main1 main2 main3 reopen1 reopen2 reopen3
+  reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedBooleanCall
   mergedClassCall openBindingCall strictApplyCall normalApplyCall patternCall
-  sharedCallCapsule nested integer ordering direct pairResult same emptyNow
+  sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
-  maximumBy sortedBy asList printed
+  maximumBy sortedBy asList printed none some allNeed shared mixed inside lights
+  onlyWait loopL
 '''.split()
-WITH_FAILED = 'none some allNeed shared mixed inside lights xy yx'.split()
+FINITE = '''
+  pin pinE mix mixMin mixFold mixEmpty mixChoose mixSelect pz pinG p16
+  sharedIntegerCall integer ordering
+'''.split()
+# Also keep the two-choice runs: an unfinished three-way choice discards
+# even the ordinary worlds. xy and yx are the original two-choice controls.
+ORDINARY = 'lost lostC found wait xy yx'.split()
 FIELD_PROGRAMS = '''
   r1 r2 r3 r4 r5 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17
   topOne topA topB fvOne fvA fvB nestOne nestA nestB sumAB susA susB susC
@@ -35,7 +42,8 @@ FIELD_PROGRAMS = '''
   settledValue exhaust cnt cntRec cntSus choices sharedBad sharedTrue
   m4 m5 outside eq21 vals d2a d2b d3a d3b d3c d3d d3strictA d3strictB two1
   two2 s1 s2 s3 s4 c1 c2 t1 t2 t3 t4 e1 e2 e3 k1 k2 b1 b2 b3 b4 p1 p2 p3
-  p4 o1 o2 o3 o4 o5 q1 q2 q3 q4 l1 oldR1
+  p4 o1 o2 o3 o4 o5 q1 q2 q3 q4 l1 oldR1 c3 c4 cntRev l2 oldR2
+  fieldA fa cj argFirst badFirst
 '''.split()
 GATE_PROGRAMS = '''
   vvR vvS vv bothRead oneRead neitherRead insideRead outsideRead p7 p7b
@@ -45,45 +53,101 @@ GATE_PROGRAMS = '''
 # Intentionally non-extensional observers, and controls outside termination.
 # A disagreement here checks the detector, not a promise of list order.
 OBSERVERS = 'hd2 headN reader selB v2l rawR4m rawSizeM rawCountMember rawSplit'.split()
-MAIN_UNFINISHED = ['onlyWait', 'loopL']
-FIELD_UNFINISHED = ['cntRev', 'l2', 'oldR2']
-UNFINISHED = MAIN_UNFINISHED + FIELD_UNFINISHED
-
-KNOWN = set('''
-  sharedIntegerCall sharedBooleanCall mergedClassCall openBindingCall
-  strictApplyCall normalApplyCall patternCall sharedCallCapsule
-'''.split())  # #251: sharing after lazy binding
-KNOWN.update('n2 n2slow n2nest n2cnt m5 s1 s2 t1 t3 k1 b1 c3'.split())  # #520
-KNOWN.update('failZ failZT failZF failZpre failZpreR failZc'.split())  # #528
-# Issue texts in REPORT-ORACLE1: inside equality, Int complement,
-# failed choices and False in conjunction.
-KNOWN.update('pin pinE mix mixMin mixFold mixChoose notB pz pinG p16'.split())
-KNOWN.update('xy_failed yx_failed p1 p4'.split())
-KNOWN.update('gate_' + n for n in '''
-  vvR vv bothRead oneRead neitherRead insideRead outsideRead p7 p7b
-  p8 p8b p8c p9d p11 p13 p14 concurrent concurrentL concurrentR
-'''.split())
-
-# Agreement alone cannot detect a uniformly wrong ground result.
-FACTS = {
-    **{name: ['True'] for name in 'm4 m5 s1 s2 t1 t2 t3 k1 k2 b1 b2 p1 p4'.split()},
-    'outside': [], 'eq21': ['False'], 'n2': ['True'], 'emptyNow': ['False'],
-    'nonemptyNow': ['True'], 'cntSus': ['1'], 'nested': ['False'],
-    'r4m': ['[False]'], 'sizeM': ['[True]'], 'countMember': ['[True]'],
-}
 
 
-def sweep():
-  reports = oracle.check_many(MAIN, PROGRAMS + OBSERVERS + MAIN_UNFINISHED,
-                              ints=(0, 2))
-  for name, report in oracle.check_many(MAIN, WITH_FAILED, failed=True).items():
-    reports[name + '_failed' if name in reports else name] = report
-  reports.update(oracle.check_many(FIELDS, FIELD_PROGRAMS + FIELD_UNFINISHED))
-  reports.update(oracle.check_many(FIELDS, ['c3', 'c4'], failed=True))
+def sweep(jit='off'):
+  reports = oracle.check_many(MAIN, PROGRAMS + OBSERVERS, failed=True, jit=jit)
+  reports.update(oracle.check_many(MAIN, FINITE, ints=(0, 2), jit=jit))
+  for name, report in oracle.check_many(MAIN, ORDINARY, jit=jit).items():
+    reports['ordinary_' + name] = report
+  fields = oracle.check_many(FIELDS, FIELD_PROGRAMS, failed=True, jit=jit)
+  fields['field_e1'] = fields.pop('e1')
+  reports.update(fields)
   # 3 is the first integer that survives all three gates.
-  for name, report in oracle.check_many(GATES, GATE_PROGRAMS, ints=(0, 3)).items():
+  for name, report in oracle.check_many(GATES, GATE_PROGRAMS, ints=(0, 3), jit=jit).items():
     reports['gate_' + name] = report
   return reports
+
+
+ALL = tuple('%s/steps:%d' % pair for pair in oracle.SCHEDULES)
+DFS = ALL[4:]
+KNOWN = {}
+
+
+def known(names, kinds, modes, worlds=((),), schedules=ALL):
+  """Record the exact witnesses, not just the first one."""
+  for name in names.split():
+    KNOWN.setdefault(name, set()).update(
+        product(kinds.split(), modes.split(), worlds, schedules))
+
+
+# #520: field failures and rejecting a successful False argument.
+FAIL = [('failed',)]
+BOOL = [('False',), ('True',)]
+known('m5 s1 s2 t1 t3 k1 b1 fieldA d2a d3c p1 p4', 'INCOMPLETE', 'ground')
+known('c1 c3 fa zero', 'INCOMPLETE', 'ground free', FAIL)
+known('failAdeep', 'INCOMPLETE', 'ground free choice', FAIL)
+known('cj', 'INCOMPLETE', 'ground free choice', [('False',)])
+known('n2 n2nest n2cnt', 'GROUND INCOMPLETE', 'ground', schedules=ALL[1:])
+known('n2slow', 'GROUND INCOMPLETE', 'ground', schedules=ALL[3:])
+known('failA', 'GROUND INCOMPLETE', 'ground', FAIL, ALL[1:])
+known('failA', 'INCOMPLETE', 'free', FAIL, ALL[1:])
+known('late', 'INCOMPLETE', 'ground free', FAIL, ALL[:3])
+known('late', 'GROUND', 'ground', FAIL, ALL[3:])
+
+# #528: an outside failure can be lost on another reading.
+known('e1', 'GROUND UNSOUND', 'ground', schedules=ALL[2:])
+known('xy', 'UNSOUND', 'choice', [('failed', 'False')], ALL[:3])
+known('yx', 'UNSOUND', 'choice', [('failed', 'False')], ALL[2:3])
+known('xy yx', 'UNSOUND', 'choice', [('failed', 'failed')], ALL[3:4])
+known('lateBoth', 'UNSOUND', 'choice', [('False', 'failed')], ALL[:3:2])
+known('lateBoth', 'UNSOUND', 'choice', [('True', 'failed'), ('failed', 'failed')], ALL[1:2])
+known('lateBoth', 'UNSOUND', 'free', [('True', 'failed')], ALL[2:3])
+known('failZT failZF', 'GROUND INCOMPLETE', 'ground', schedules=ALL[2:])
+known('failZ failZc', 'GROUND INCOMPLETE', 'ground', BOOL + FAIL, ALL[2:])
+known('failZ failZc', 'INCOMPLETE', 'free', FAIL, ALL[2:])
+known('failZpre failZpreR', 'GROUND INCOMPLETE', 'ground', BOOL, ALL[2:])
+known('failZ failZc failZpreR', 'INCOMPLETE', 'free choice', [('False',)], DFS)
+known('failZpre', 'INCOMPLETE', 'free', [('True',)], DFS)
+known('failZpre', 'INCOMPLETE', 'choice', [('False',)], DFS)
+
+# #251: sharing after lazy binding.
+known('sharedIntegerCall', 'UNSOUND', 'free', [('1',)])
+known('sharedBooleanCall strictApplyCall normalApplyCall', 'UNSOUND', 'free', [('True',)])
+known('mergedClassCall openBindingCall', 'UNSOUND', 'free', [('True', 'True')])
+known('patternCall', 'UNSOUND', 'ground free choice', [('True',)])
+known('sharedCallCapsule', 'UNSOUND INCOMPLETE', 'free', [('True',)])
+
+# Issue texts in REPORT-ORACLE2: inside equality and Int complements.
+UNEQUAL = [(x, y) for x, y in product('012', repeat=2) if x != y]
+known('pin pinE mix mixMin mixFold', 'UNSOUND INCOMPLETE', 'free', UNEQUAL)
+known('mixChoose', 'UNSOUND', 'free', UNEQUAL)
+known('notB', 'UNSOUND INCOMPLETE', 'free', [('False', 'True'), ('True', 'False')])
+known('pz pinG p16', 'INCOMPLETE', 'free', list(product('02', '012')))
+known('gate_p7 gate_p7b', 'INCOMPLETE', 'free', [(x,) for x in '023'])
+known('gate_vvR gate_vv gate_oneRead gate_outsideRead gate_p13',
+      'INCOMPLETE', 'free', [(x, x) for x in '023'])
+known('gate_bothRead gate_neitherRead gate_insideRead gate_p9d gate_p14',
+      'INCOMPLETE', 'free', [(x, x) for x in '03'])
+known('gate_p11', 'INCOMPLETE', 'free', [(x, x) for x in '0123'])
+known('gate_concurrent', 'INCOMPLETE', 'free', [('3', '3')])
+known('gate_p8 gate_concurrentL gate_concurrentR', 'INCOMPLETE', 'free', [('3',) * 3])
+known('gate_p8b gate_p8c', 'INCOMPLETE', 'free', [('3',) * 4])
+
+# Missing streams, including every affected run of a failed Bool slice.
+CLOSED = [('ground', ())]
+SLICE = [('ground', ('failed',)), ('free', ('failed',)), ('choice', ('*',))]
+UNFINISHED = {
+    'onlyWait': ('SuspensionError', [('free', ('*',))], ALL),
+    'loopL': ('E_TERMINATE', CLOSED, DFS),
+    'found': ('E_TERMINATE', SLICE, DFS),
+    'lost': ('E_TERMINATE', SLICE, ALL),
+    'lostC': ('E_TERMINATE', SLICE, ALL),
+    'wait': ('SuspensionError', SLICE, ALL),
+    'cntRev': ('E_TERMINATE', CLOSED, ALL),
+    'l2': ('E_TERMINATE', CLOSED, ALL),
+    'oldR2': ('SuspensionError', CLOSED, ALL),
+}
 
 
 class TestGuarantee(unittest.TestCase):
@@ -98,13 +162,14 @@ print(json.dumps(sweep()))
       raise AssertionError(child.stdout + child.stderr)
     cls.reports = json.loads(child.stdout)
 
-  def test_completion(self):
-    # Do not let an expectedFailure swallow a new timeout.
-    for name, report in self.reports.items():
-      if name not in UNFINISHED:
-        for row in report['violations']:
-          self.assertNotEqual(row['kind'], 'NO RESULT', row)
-    self.assertFalse(KNOWN - self.reports.keys())
+  def test_known_signatures(self):
+    # Outside expectedFailure: exceptions, new kinds and new worlds must fail.
+    # The sweep itself runs in setUpClass, also outside expectedFailure.
+    for name, expected in KNOWN.items():
+      with self.subTest(name=name):
+        rows = self.reports[name]['violations']
+        self.assertEqual({(r['kind'], r['mode'], tuple(r['world']), r['schedule'])
+                          for r in rows}, expected)
 
   def test_failure_is_not_empty(self):
     for name, expected in [('none', ['[False,True]']), ('some', ['[True]']),
@@ -116,11 +181,11 @@ print(json.dumps(sweep()))
     self.assertEqual([r['world'] for r in self.reports['lights']['reference']],
                      [['Red'], ['Amber'], ['Green'], ['failed']])
     self.assertEqual([r['values'] for r in self.reports['same']['reference']],
-                     [['True'], [], [], ['True']])
+                     [['True'], [], [], [], ['True'], [], [], [], []])
     self.assertEqual([r['values'] for r in self.reports['raceTuple']['reference']],
-                     [['(False,False)'], ['(False,True)']])
+                     [['(False,False)'], ['(False,True)'], []])
     self.assertEqual([r['values'] for r in self.reports['direct']['reference']],
-                     [['Values [True]'], ['Values [False,True]']])
+                     [['Values [True]'], ['Values [False,True]'], ['Values [True]']])
 
 
 def program_test(name):
@@ -128,8 +193,13 @@ def program_test(name):
     report = self.reports[name]
     rows = report['violations']
     if name in UNFINISHED:
-      self.assertTrue(rows)
-      self.assertEqual({r['kind'] for r in rows}, {'NO RESULT'})
+      reason, streams, schedules = UNFINISHED[name]
+      self.assertEqual(report['runs'], len(ALL) * (1 if streams == CLOSED else 6))
+      self.assertCountEqual(
+          [(r['kind'], r['reason'], r['mode'], tuple(r['world']), r['schedule']) for r in rows],
+          [('NO RESULT', reason, mode, world, s) for mode, world in streams for s in schedules])
+      if name == 'loopL':
+        self.assertEqual(report['reference'], [dict(world=[], values=['False'])])
     elif name in OBSERVERS:
       allowed = {'1', '2'} if name.startswith('raw') else {
           'reader': {'(True,True)', '(False,False)'},
@@ -140,27 +210,62 @@ def program_test(name):
         self.assertTrue(values and set(values) <= allowed, report)
     else:
       self.assertFalse(rows, rows[:1])
-      if name in FACTS:
-        self.assertEqual(report['reference'][0]['values'], FACTS[name])
-      if name == 'patternCall':  # #251 affects even the ground call
-        self.assertEqual(report['reference'][1]['values'],
-                         ['(False,False)', '(True,True)'])
   return unittest.expectedFailure(test) if name in KNOWN else test
 
 
-for name in (PROGRAMS + FIELD_PROGRAMS + OBSERVERS + UNFINISHED +
-             [n + '_failed' if n in PROGRAMS else n for n in WITH_FAILED] +
-             ['gate_' + n for n in GATE_PROGRAMS] +
-             ['c3', 'c4']):
+for name in (PROGRAMS + FINITE + OBSERVERS +
+             ['field_e1' if n == 'e1' else n for n in FIELD_PROGRAMS] +
+             ['ordinary_' + n for n in ORDINARY] +
+             ['gate_' + n for n in GATE_PROGRAMS]):
   setattr(TestGuarantee, 'test_' + name, program_test(name))
 
 
 class TestOracle(unittest.TestCase):
+  def test_function_parameter(self):
+    with self.assertRaisesRegex(ValueError, r'function parameter: \(Bool -> Int\)'):
+      list(oracle._parameters('Bool -> (Bool -> Int) -> Int'))
+    self.assertEqual(list(oracle._parameters('Int -> [(Bool -> Int)]')), ['Int'])
+
+  def test_time_budget(self):
+    # Time expires on the last pull, after a value. Use a fake clock.
+    with patch.object(oracle, 'SCHEDULES', oracle.SCHEDULES[:1]), \
+         patch.object(oracle, 'monotonic', side_effect=[0, 1, 3]), \
+         patch.object(oracle.curry, 'eval', return_value=[True]):
+      result = oracle.check(MAIN, 'nested', seconds=2)
+    self.assertEqual(result['reference'], [])
+    self.assertEqual([(v['kind'], v['reason']) for v in result['violations']],
+                     [('NO RESULT', 'EvaluationTimeout')])
+
+  def test_expansions(self):
+    # A copies of an unconstrained answer cover A * W worlds before dedup.
+    for answers, worlds in ((3, 4), (6, 8)):
+      x = oracle.curry.free()
+      domain = {str(i): i for i in range(worlds)}
+      with patch.object(oracle.curry, 'free', return_value=x), \
+           patch.object(oracle.curry, 'solve', return_value=[(x, {x: x})] * answers), \
+           patch.object(oracle, '_show', wraps=oracle._show) as show:
+        found = set(oracle._free(lambda arg: arg, [domain], [False]))
+      self.assertEqual(len(found), worlds)
+      self.assertEqual(show.call_count, answers * worlds)
+
+  def test_nested_copies(self):
+    oracle.curry.reset(jit='off', interpret='all')
+    module = oracle.curry.import_(MAIN)
+    values = oracle.curry.eval(module.direct(True)).one()
+    # Keep ordinary list order and copies. One shared set needs just two
+    # element keys and the final print, regardless of the number of uses.
+    for n in (10, 20):
+      with patch.object(oracle.curry, 'show', wraps=oracle.curry.show) as show:
+        text = oracle._show([(i, values) for i in range(n)])
+      self.assertEqual(show.call_count, 3)
+      self.assertEqual(text, '[' + ','.join('(%d,Values [False,True])' % i
+                                            for i in range(n)) + ']')
+
   def test_disagreement(self):
     # Synthetic discrepancies keep testing the detector as bugs get fixed.
     with patch.object(oracle, 'SCHEDULES', oracle.SCHEDULES[:2]):
       with patch.object(oracle.curry, 'eval', side_effect=[[True, True], [False]]):
-        ground = oracle.check(MAIN, 'nested')
+        ground = oracle.check(MAIN, 'nested', facts={})
       with patch.object(oracle, '_choices', return_value=[(('False',), 'True')]):
         opened = oracle.check(MAIN, 'dead')
     self.assertEqual(ground['violations'], [dict(program='Guarantee.nested',
