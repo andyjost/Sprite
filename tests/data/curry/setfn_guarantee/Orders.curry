@@ -3,6 +3,7 @@ module Orders where
 
 import Control.SetFunctions
 import Data.List (nub)
+import Data.Maybe (fromJust)
 
 bad :: Bool
 bad = head []
@@ -57,6 +58,13 @@ level = sortValues (set1 g2 failed)
 -- Examples in the User guide. Keep the choice with the set it produced.
 coinSets = let x = True ? False in (x, set1 not x)
 bodyFailure = isEmpty (set1 (\_ -> bad) True)
+failedFunction = isEmpty (set1 (failed :: Bool -> Bool) True)
+failedEntry = isEmpty (set1 (fromJust (lookup k t)) x)
+  where
+    k = True
+    t = [(k, failed :: Bool -> Bool)]
+    x = True
+ignored = isEmpty (set1 (const True) bad)
 force = isEmpty (set1 (const True) $! bad)
 shallow = isEmpty (set1 (const True) $! [bad])
 deep = isEmpty (set1 (const True) $!! [bad])

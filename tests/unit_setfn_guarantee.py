@@ -19,7 +19,8 @@ ORDERS = 'data/curry/setfn_guarantee/Orders.curry'
 STRONG = 'matchL matchR plusL plusR pairL pairR nestL nestR keepL keepR bothL bothR'.split()
 CLOSED_ORDERS = '''
   failedMatchL failedMatchR failedPlusL failedPlusR failedPairL failedPairR
-  outerL outerR level heldL heldR coinSets bodyFailure force shallow deep
+  outerL outerR level heldL heldR coinSets bodyFailure failedFunction failedEntry
+  ignored force shallow deep
 '''.split()
 
 # #527: the two covers agree, as do the distinct outer results of r4m.
@@ -34,7 +35,7 @@ PROGRAMS = '''
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
   maximumBy sortedBy asList printed none some cover allNeed shared mixed inside lights
-  onlyWait loopL
+  onlyWait loopOnly loopL
 '''.split()
 FINITE = '''
   pin pinE mix mixMin mixFold mixEmpty mixChoose plainOne pz pinG p16
@@ -156,6 +157,7 @@ CLOSED = [('ground', ())]
 SLICE = [('ground', ('failed',)), ('free', ('failed',)), ('choice', ('*',))]
 UNFINISHED = {
     'onlyWait': ('SuspensionError', [('free', ('*',))], ALL),
+    'loopOnly': ('E_TERMINATE', CLOSED, ALL),
     'loopL': ('E_TERMINATE', CLOSED, DFS),
     'found': ('E_TERMINATE', SLICE, DFS),
     'lost': ('E_TERMINATE', SLICE, ALL),

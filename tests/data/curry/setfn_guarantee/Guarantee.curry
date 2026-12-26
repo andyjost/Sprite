@@ -75,6 +75,7 @@ reader = let s = set1 (\_ -> slow 40 True ? False) True
 selB = selectValue (set1 three True)
 v2l = do xs <- values2list (set1 three True)
          return (nub xs)
+loopOnly = isEmpty (set1 (\_ -> loop) True)
 loopL = isEmpty (set1 (\_ -> loop ? True) True)
 budget = True ? loop
 

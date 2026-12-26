@@ -161,7 +161,7 @@ without captured variables is encapsulated whole::
 nondeterminism of an argument inside the set: ``evalS (set f `captureS`
 (1 ? 2))`` has one value, the set of ``f 1`` and ``f 2`` together.
 
-A function that fails has the empty set::
+If every alternative fails in the function's body, the set is empty::
 
     source :: String -> String
     source (stem ++ ".o") = stem ++ ".c"
@@ -169,9 +169,10 @@ A function that fails has the empty set::
     main8 :: Bool
     main8 = isEmpty (set1 source "main.c")   -- True
 
-A failure that comes from an argument is not a failure of the function.
-If no alternative gives a value and at least one needs a failing argument
-without failing on its own, the set function fails.
+A failure that comes from an argument is not a failure of the body.
+The set function fails if at least one alternative needs a failing
+argument without failing on its own, and every other alternative fails
+on its own.
 Thus ``isEmpty (set1 id failed)`` has no value and
 ``sortValues (set1 (\a -> a ? True) failed)`` is ``[True]``.
 An argument the function does not demand fails nothing. The same rule
@@ -184,5 +185,7 @@ holds for a failing captured variable::
 
 Sprite computes the values of a set as the program consumes them.
 With fair search, a looping alternative need not stop the others.
+Whether depth-first search must get past a looping left alternative
+is open.
 See :doc:`/SetFunctionGuarantee` for how to write calls that do not
 depend on pattern order, including calls inside other set functions.

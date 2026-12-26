@@ -110,7 +110,8 @@ _FIELD_FACTS = {
     # it demands; argFirst and badFirst distinguish the two orders.
     **_always('argFirst outside s3 s4 t4 e1 e2 e3 q1 q3 o1 o2 o3 o4 o5 '
               'choices sharedBad w10'),
-    # A failure from outside the outer call survives a competing level.
+    # Provisional: a failure outside both calls still makes the outer
+    # call fail even if another argument fails inside the outer call.
     **_always('nin1 nin2 nin3 nin4 d3a d3b'),
     'cj': lambda w: () if FAILED in w else (str(w[0] == 'False'),),
     **_always('eq21 r1 r2 r5 w5 w11 w12 w13 w14 w17', 'False'),
@@ -141,8 +142,8 @@ _ORDER_FACTS = {
     **_always('outerR', '[True]'),
     **_always('coinSets', '(False,Values [True])', '(True,Values [False])'),
     **_always('bodyFailure', 'True'),
-    **_always('force deep'),
-    **_always('shallow', 'False'),
+    **_always('failedFunction failedEntry force deep'),
+    **_always('ignored shallow', 'False'),
 }
 _CORPUS = Path(__file__).resolve().parent / 'data/curry/setfn_guarantee'
 _REFERENCES = {_CORPUS / 'Guarantee.curry': _FACTS,
