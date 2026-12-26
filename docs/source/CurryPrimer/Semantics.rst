@@ -170,10 +170,10 @@ A function that fails has the empty set::
     main8 = isEmpty (set1 source "main.c")   -- True
 
 A failure that comes from an argument is not a failure of the function.
-It drops the alternative that demands it and the set function fails when
-no alternative gives a value and an outside failure was recorded, as the semantics of
-weakly encapsulated search prescribes: ``isEmpty (set1 id failed)`` has no
-value and ``sortValues (set1 (\a -> a ? True) failed)`` is ``[True]``.
+If no alternative gives a value and at least one needs a failing argument
+without failing on its own, the set function fails.
+Thus ``isEmpty (set1 id failed)`` has no value and
+``sortValues (set1 (\a -> a ? True) failed)`` is ``[True]``.
 An argument the function does not demand fails nothing. The same rule
 holds for a failing captured variable::
 
@@ -182,5 +182,7 @@ holds for a failing captured variable::
     main10 :: [Int]
     main10 = let w = failed :: Int in sortValues (set0 (w ? 7))  -- [7]
 
-Sprite computes the values of a set as the program consumes them, and
-a choice that diverges inside a set function does not stop the others.
+Sprite computes the values of a set as the program consumes them.
+With fair search, a looping alternative need not stop the others.
+See :doc:`/SetFunctionGuarantee` for how to write calls that do not
+depend on pattern order, including calls inside other set functions.

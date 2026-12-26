@@ -53,3 +53,14 @@ h :: Bool -> Bool -> Bool
 h a b = a ? b
 g2 a = sortValues (set2 h a failed)
 level = sortValues (set1 g2 failed)
+
+-- Examples in the User guide. Keep the choice with the set it produced.
+coinSets = let x = True ? False in (x, set1 not x)
+bodyFailure = isEmpty (set1 (\_ -> bad) True)
+force = isEmpty (set1 (const True) $! bad)
+shallow = isEmpty (set1 (const True) $! [bad])
+deep = isEmpty (set1 (const True) $!! [bad])
+
+-- The function argument is a value, but its stored argument fails.
+heldL = isEmpty (set1 (\f -> g (f True) bad) (const bad))
+heldR = isEmpty (set1 (\f -> g bad (f True)) (const bad))

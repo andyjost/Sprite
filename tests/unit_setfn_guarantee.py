@@ -1,4 +1,4 @@
-"""One test per observer. See Developer Notes, The set function guarantee."""
+"""One test per observer. See the User guide, The set function guarantee."""
 import cytest  # from ./lib; must be first
 import contextlib
 import io
@@ -17,9 +17,9 @@ ORDERS = 'data/curry/setfn_guarantee/Orders.curry'
 
 # Strong guarantee: two valued Bool worlds, no failing slice at any level.
 STRONG = 'matchL matchR plusL plusR pairL pairR nestL nestR keepL keepR bothL bothR'.split()
-OUTSIDE = '''
+CLOSED_ORDERS = '''
   failedMatchL failedMatchR failedPlusL failedPlusR failedPairL failedPairR
-  outerL outerR level
+  outerL outerR level heldL heldR coinSets bodyFailure force shallow deep
 '''.split()
 
 # #527: the two covers agree, as do the distinct outer results of r4m.
@@ -33,7 +33,7 @@ PROGRAMS = '''
   sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
-  maximumBy sortedBy asList printed none some allNeed shared mixed inside lights
+  maximumBy sortedBy asList printed none some cover allNeed shared mixed inside lights
   onlyWait loopL
 '''.split()
 FINITE = '''
@@ -67,7 +67,7 @@ INT_OBSERVERS = ['mixSelect']
 def sweep(jit='off'):
   reports = oracle.check_many(MAIN, PROGRAMS + OBSERVERS, failed=True, jit=jit)
   reports.update(oracle.check_many(MAIN, FINITE + INT_OBSERVERS, ints=(0, 2), jit=jit))
-  reports.update(oracle.check_many(ORDERS, STRONG + OUTSIDE, jit=jit))
+  reports.update(oracle.check_many(ORDERS, STRONG + CLOSED_ORDERS, jit=jit))
   for name, report in oracle.check_many(MAIN, ORDINARY, jit=jit).items():
     reports['ordinary_' + name] = report
   fields = oracle.check_many(FIELDS, FIELD_PROGRAMS, failed=True, jit=jit)
@@ -191,7 +191,7 @@ print(json.dumps(sweep()))
   def test_strong_guarantee(self):
     # Every schedule compares ground, free and tagged choice to a stated
     # fact. A missing fact must not silently fall back to self-agreement.
-    for names, worlds, runs in ((STRONG, BOOL, 4), (OUTSIDE, [()], 1)):
+    for names, worlds, runs in ((STRONG, BOOL, 4), (CLOSED_ORDERS, [()], 1)):
       for name in names:
         with self.subTest(name=name):
           report = self.reports[name]
@@ -250,7 +250,7 @@ def program_test(name):
   return unittest.expectedFailure(test) if name in KNOWN else test
 
 
-for name in (PROGRAMS + FINITE + OBSERVERS + INT_OBSERVERS + STRONG + OUTSIDE +
+for name in (PROGRAMS + FINITE + OBSERVERS + INT_OBSERVERS + STRONG + CLOSED_ORDERS +
              ['field_e1' if n == 'e1' else n for n in FIELD_PROGRAMS] +
              ['ordinary_' + n for n in ORDINARY] +
              ['gate_' + n for n in GATE_PROGRAMS]):

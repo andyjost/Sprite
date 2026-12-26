@@ -62,7 +62,7 @@ _FACTS = {
     # Only the last alternative can give a value or fail outside.
     'lateBoth': lambda w: () if w[1] == FAILED else ('False',),
     **_on_success('failZpre failZpreR', lambda w: 'True'),
-    **_on_success('raceTuple', lambda w: '(False,%s)' % w[0]),
+    **_on_success('raceTuple cover', lambda w: '(False,%s)' % w[0]),
     **_on_success('pairResult', lambda w: 'Pair False ' + w[0]),
     **_on_success('dead mixed wake onlyWait', lambda w: 'False'),
     **_on_success('cross', lambda w: '(False,False)'),
@@ -135,10 +135,14 @@ _ORDER_FACTS = {
     **_always('failedPairL failedPairR', 'True'),
     # Provisional: left-first matches and addition; retain the origin
     # of an escaping failure even when another level also failed.
-    **_always('failedMatchL failedPlusL level'),
-    **_always('failedMatchR failedPlusR', 'True'),
+    **_always('failedMatchL failedPlusL heldL level'),
+    **_always('failedMatchR failedPlusR heldR', 'True'),
     **_always('outerL', '[]'),
     **_always('outerR', '[True]'),
+    **_always('coinSets', '(False,Values [True])', '(True,Values [False])'),
+    **_always('bodyFailure', 'True'),
+    **_always('force deep'),
+    **_always('shallow', 'False'),
 }
 _CORPUS = Path(__file__).resolve().parent / 'data/curry/setfn_guarantee'
 _REFERENCES = {_CORPUS / 'Guarantee.curry': _FACTS,

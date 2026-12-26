@@ -174,6 +174,7 @@ sharedCallCapsule x = (x =:<= True) &> sortValues (set1 (idpair . pickB) x)
 none :: Bool -> [Bool]
 none x = sortValues (set1 (\_ -> True ? False) x)
 some x = nub (sortValues (set1 (\a -> not a ? True) x))
+cover x = (isEmpty (set1 (\a -> not a ? True) x), x)
 allNeed x = sortValues (set1 (\a -> not a ? a) x)
 shared x = sortValues (set2 (\a b -> (not a,not b)) x x)
 nested = isEmpty (set1 (\b -> notEmpty (set1 not b)) True)

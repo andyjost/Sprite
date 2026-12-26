@@ -4,11 +4,6 @@ Developer Notes
 
 This page holds the facts a developer of Sprite needs and a user does not.
 
-.. toctree::
-   :maxdepth: 1
-
-   DeveloperNotes/SetFunctionGuarantee
-
 Value conversion
 ================
 

@@ -96,6 +96,7 @@ runs Curry in a browser.
    AfterAnEdit
    CompilationOptions
    SearchOrder
+   SetFunctionGuarantee
    REPL
    CommandLineInterface/index
 
