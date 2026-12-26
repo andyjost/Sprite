@@ -71,6 +71,7 @@ _FACTS = {
     'same': lambda w: ('True',) if w[0] == w[1] != FAILED else (),
     **_on_success('notB equalB', lambda w: str(w[0] != w[1])),
     **_on_success('plainOne', lambda w: str(w[0] != '1')),
+    **_on_success('unifyOne', lambda w: '(%s,%s)' % (w[0] != '1', w[0])),
     **_on_success('pin', lambda w: '[True]' if w[0] == w[1] else '[]'),
     **_on_success('pinE', lambda w: str(w[0] != w[1])),
     **_always('none', '[False,True]'),
@@ -142,7 +143,7 @@ _ORDER_FACTS = {
     **_always('outerR', '[True]'),
     **_always('coinSets', '(False,Values [True])', '(True,Values [False])'),
     **_always('bodyFailure', 'True'),
-    **_always('failedFunction failedEntry force deep'),
+    **_always('bothOutside failedFunction failedEntry force deep'),
     **_always('ignored shallow', 'False'),
 }
 _CORPUS = Path(__file__).resolve().parent / 'data/curry/setfn_guarantee'

@@ -114,6 +114,7 @@ notB x y = isEmpty (set2 (\a b -> (a =:= b) &> not a) x y)
 one :: Int -> Bool
 one 1 = True
 plainOne x = isEmpty (set1 one x)
+unifyOne x = (isEmpty (set1 (\z -> z =:= (1::Int)) x), x)
 pz x y = isEmpty (set1 one x) &> pin x y
 ka :: Int -> Int
 ka 1 = 0

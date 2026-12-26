@@ -19,8 +19,8 @@ ORDERS = 'data/curry/setfn_guarantee/Orders.curry'
 STRONG = 'matchL matchR plusL plusR pairL pairR nestL nestR keepL keepR bothL bothR'.split()
 CLOSED_ORDERS = '''
   failedMatchL failedMatchR failedPlusL failedPlusR failedPairL failedPairR
-  outerL outerR level heldL heldR coinSets bodyFailure failedFunction failedEntry
-  ignored force shallow deep
+  outerL outerR level heldL heldR coinSets bodyFailure bothOutside failedFunction
+  failedEntry ignored force shallow deep
 '''.split()
 
 # #527: the two covers agree, as do the distinct outer results of r4m.
@@ -38,7 +38,7 @@ PROGRAMS = '''
   onlyWait loopOnly loopL
 '''.split()
 FINITE = '''
-  pin pinE mix mixMin mixFold mixEmpty mixChoose plainOne pz pinG p16
+  pin pinE mix mixMin mixFold mixEmpty mixChoose plainOne unifyOne pz pinG p16
   sharedIntegerCall integer ordering
 '''.split()
 # Also keep the two-choice runs: an unfinished three-way choice discards
@@ -137,7 +137,7 @@ UNEQUAL = [(x, y) for x, y in product('012', repeat=2) if x != y]
 known('pin pinE mix mixMin mixFold', 'UNSOUND INCOMPLETE', 'free', UNEQUAL)
 known('mixChoose', 'UNSOUND', 'free', UNEQUAL)
 known('notB equalB', 'UNSOUND INCOMPLETE', 'free', [('False', 'True'), ('True', 'False')])
-known('plainOne', 'UNSOUND INCOMPLETE', 'free', [('0',), ('2',)])
+known('plainOne unifyOne', 'UNSOUND INCOMPLETE', 'free', [('0',), ('2',)])
 known('pz pinG p16', 'INCOMPLETE', 'free', list(product('02', '012')))
 known('gate_p7 gate_p7b', 'INCOMPLETE', 'free', [(x,) for x in '023'])
 known('gate_vvR gate_vv gate_oneRead gate_outsideRead gate_p13',
@@ -209,6 +209,7 @@ print(json.dumps(sweep()))
                            ('allNeed', []), ('mixed', []), ('inside', ['True'])]:
       self.assertEqual(self.reports[name]['reference'][-1],
                        {'world': ['failed'], 'values': expected})
+    self.assertEqual(self.reports['bothOutside']['reference'], [dict(world=[], values=[])])
 
   def test_worlds(self):
     self.assertEqual([r['world'] for r in self.reports['lights']['reference']],
@@ -324,6 +325,16 @@ class TestOracle(unittest.TestCase):
       self.assertEqual(result['reference'][0]['values'], ['(-1,False)'])
       self.assertEqual(len(result['reference']), n)
       self.assertEqual(evaluate.call_count, 8 * (n + 2))
+      self.assertEqual(result['runs'], evaluate.call_count)
+
+  def test_unify_one_work(self):
+    for n in (3, 6):
+      with patch.object(oracle.evaluator, 'evaluate',
+                        wraps=oracle.evaluator.evaluate) as evaluate:
+        result = oracle.check(MAIN, 'unifyOne', ints=(0, n - 1))
+      self.assertEqual(result['reference'], [
+          dict(world=(str(i),), values=['(%s,%d)' % (i != 1, i)]) for i in range(n)])
+      self.assertEqual(evaluate.call_count, len(ALL) * (n + 2))
       self.assertEqual(result['runs'], evaluate.call_count)
 
   def test_shared_instances(self):

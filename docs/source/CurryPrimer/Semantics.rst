@@ -170,9 +170,8 @@ If every alternative fails in the function's body, the set is empty::
     main8 = isEmpty (set1 source "main.c")   -- True
 
 A failure that comes from an argument is not a failure of the body.
-The set function fails if at least one alternative needs a failing
-argument without failing on its own, and every other alternative fails
-on its own.
+The set function fails if every alternative ends without a value and
+at least one needs a failing argument without failing on its own.
 Thus ``isEmpty (set1 id failed)`` has no value and
 ``sortValues (set1 (\a -> a ? True) failed)`` is ``[True]``.
 An argument the function does not demand fails nothing. The same rule

@@ -11,13 +11,15 @@ A *world* decides each outside choice and gives each outside free
 variable a value with no variables left in it. If a choice or a variable
 is used twice, a world gives both uses the same decision.
 
-**The strong guarantee.** Suppose that at **every set function call
-in the program**, nested ones included, the function and every part
-of an argument that it looks at have a value in every world. Suppose
-also that every search inside terminates and no function waits for a
-free variable from outside to be bound. Such waits can occur with
-``ensureNotFree``, arithmetic on numbers, and comparisons of numbers
-or characters. That case is open (see `Open cases`_).
+**The strong guarantee.** Suppose that in every world, every set
+function call in the program, nested ones included, meets three
+conditions:
+
+* The function and every part of an argument that it looks at have a value.
+* The search inside ends.
+* No function waits for a free variable from outside that nothing binds
+  (``ensureNotFree``, arithmetic, comparisons of numbers or characters;
+  this case is open; see `Open cases`_).
 
 Then in each world the result of a call is exactly the set of the
 function's values in that world. No call fails. If there are no values,
@@ -35,16 +37,18 @@ Five rules for writing calls
 
 The examples use ``Control.SetFunctions`` and ``fromJust`` from
 ``Data.Maybe``. ``isEmpty`` asks whether a set has no values.
-``failed`` has no value. Here ``bad = head []`` and ``loop = loop``
-both have type ``Bool``. The first fails; the second never ends.
+``failed`` has no value. A goal that fails has no answer.
+Here ``bad = head []`` and ``loop = loop`` both have type ``Bool``.
+The first fails; the second never ends.
 
 1. Give every set function call, nested ones too, arguments that cannot
-   fail. A choice is fine: in ``set1 not x`` with ``x = True ? False``,
-   each choice gives ``not`` a Boolean. The function itself must have
-   a value too.
+   fail, including the arguments a function value holds and the variables
+   it captures. A choice is fine: in ``set1 not x`` with ``x = True ? False``,
+   each choice gives ``not`` a Boolean. The function itself must have a
+   value too.
    ``isEmpty (set1 (failed :: Bool -> Bool) True)`` has no answer.
-   In ``set1 (fromJust (lookup k t)) x``, the entry for ``k`` must
-   supply a function even if ``x`` already has a value.
+   In ``set1 (fromJust (lookup k t)) x``, the table must hold a function
+   for ``k``: a missing key is an error, and a failing entry gives no answer.
 2. If failure should mean "no values", put the computation in the body.
    ``isEmpty (set1 (\_ -> bad) True)`` gives ``True``.
 3. If failure should prevent the call, evaluate the argument first.
@@ -137,6 +141,26 @@ For a known exception with two free Booleans, see `Current Sprite`_.
 ``shallow`` gives ``False``: the list constructor is enough for ``$!``.
 ``deep`` has no answer because ``$!!`` also evaluates the element.
 
+.. _Current Sprite:
+
+.. note::
+
+   Current Sprite can report a nonempty set in a world where the call
+   fails to match or unify a free variable from outside: with two free
+   Booleans in ``set2 (=:=) x y``, or one free ``Int`` in
+   ``isEmpty (set1 (\z -> z =:= 1) x)``, whose answer leaves ``x`` free.
+   That answer claims ``False`` even for ``x = 2``, where the set is
+   empty. Unifying two free integers can give the same wrong result or
+   add an extra value to a nonempty set.
+
+   * Combining an emptiness test on a free ``Int`` with a constraint
+     on the same variable can lose answers.
+   * After a binding by ``=:<=``, two uses of a shared call can make
+     different choices (issue #251, see :doc:`Status`).
+   * When ``&`` rejects ``False`` inside the call, Sprite can miss the
+     empty set. ``isEmpty (set1 (\z -> z & True) False)`` gives no
+     answer instead of ``True``.
+
 The fine print: an argument that fails outside
 ----------------------------------------------
 
@@ -154,7 +178,8 @@ made inside. It **stops outside** if it has no value, all its paths
 end, and none fails inside: it needed an argument that failed outside.
 
 * If any alternative gives a value, collect the values from **all**
-  alternatives, even if some stopped outside.
+  alternatives, even if some stopped outside. The set is complete only
+  once every alternative has ended.
 * With no values, the call gives the **empty set** when every
   alternative fails on its own. This is an answer.
 * If every alternative fails on its own or stops outside, and at least
@@ -170,7 +195,8 @@ which alternative the schedule runs first.
 **Two alternatives, no values.** In
 ``isEmpty (set1 (\a -> not a ? failed) failed)`` the first alternative
 stops outside. The second fails inside. The call fails; it does not
-return ``True``.
+return ``True``. In ``isEmpty (set1 (\a -> not a ? id a) failed)``
+both alternatives stop outside. This goal also has no answer.
 
 Fields and ordinary need
 ........................
@@ -266,14 +292,10 @@ calls. The second needs the ``failed`` supplied by ``g2``, outside
 the inner call but inside the outer one. Neither gives a value. The
 second failure cannot erase the first: ``level`` has no answer.
 
-.. _Current Sprite:
-
 .. note::
 
-   These rules describe the intended results. Current Sprite can miss
-   the empty set for ``(z, bad)``, return ``[]`` for ``level``, or
-   report a nonempty set for unequal worlds when both Booleans in the
-   unification example are free.
+   Current Sprite can miss the empty set for ``(z, bad)`` and returns
+   ``[]`` for ``level``.
 
 Open cases
 ----------
