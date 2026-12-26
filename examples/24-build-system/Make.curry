@@ -48,18 +48,20 @@ noDepends _ = failed
 -- 1. The build: the rules of every name from the goal down, with the edges
 -- and the variables beside them.  The goal comes last, after what it
 -- reads.  A name with no rule is a source.  The list seen stops a cycle of
--- rules.  Every question below reads the build and never the makefile.
-data Build = Build Deps Vars [(Target, [Rule])]
+-- rules.  Keep the expanded prerequisites that visit already needs, so
+-- every question below reads the build and never the makefile.
+data Build = Build Vars [(Target, ([Rule], [Target]))]
 
 build :: Rules -> Deps -> Vars -> Target -> Build
 build rule deps vars goal =
-  Build deps vars (reverse (snd (visit ([], []) goal)))
+  Build vars (reverse (snd (visit ([], []) goal)))
   where
     visit (seen, done) t
       | t `elem` seen = (seen, done)
-      | otherwise     = (seen', (t, rs) : done')
+      | otherwise     = (seen', (t, (rs, inputs)) : done')
       where rs = rulesOf rule t
-            (seen', done') = foldl visit (t : seen, done) (needsOf deps rs)
+            inputs = needsOf deps rs
+            (seen', done') = foldl visit (t : seen, done) inputs
 
 -- Which rules does a target have?  The relation is asked with the
 -- prerequisites free, and narrowing fills them in: the answers are every
@@ -78,20 +80,20 @@ withRecipe rs = [r | r@(_, recipe) <- rs, not (null recipe)]
 
 -- The names of a build, sources and targets, each after what it reads.
 names :: Build -> [Target]
-names (Build _ _ db) = map fst db
+names (Build _ db) = map fst db
 
 rules :: Build -> Target -> [Rule]
-rules (Build _ _ db) t = maybe [] id (lookup t db)
+rules (Build _ db) t = maybe [] fst (lookup t db)
 
 -- The targets of a build: the names with a rule with a recipe.
 targets :: Build -> [Target]
-targets b = [t | t <- names b, not (null (withRecipe (rules b t)))]
+targets (Build _ db) = [t | (t, (rs, _)) <- db, not (null (withRecipe rs))]
 
 -- 2. What does a target read?  The prerequisites of every rule of it, merged
 -- as make merges the prerequisite lines of a target, each with the headers it
 -- includes, directly or through another header.  A source reads nothing.
 needs :: Build -> Target -> [Target]
-needs b@(Build deps _ _) t = needsOf deps (rules b t)
+needs (Build _ db) t = maybe [] snd (lookup t db)
 
 needsOf :: Deps -> [Rule] -> [Target]
 needsOf deps rs
@@ -113,7 +115,7 @@ recipes :: Build -> Target -> [String]
 recipes b t = sortValues (set2 recipe b t)
 
 recipe :: Build -> Target -> String
-recipe b@(Build _ vars _) t = case withRecipe (rules b t) of
+recipe b@(Build vars _) t = case withRecipe (rules b t) of
   [(prereqs, template)] -> expand (value vars) t prereqs (needs b t) template
   _                 -> failed
 
@@ -145,7 +147,7 @@ expand v t prereqs all = go
 -- The variables that the recipe of a target reads and the table does not
 -- define.
 undefined :: Build -> Target -> [String]
-undefined b@(Build _ vars _) t =
+undefined b@(Build vars _) t =
   [ n | n <- nub (concatMap (references . snd) (withRecipe (rules b t)))
       , n `notElem` map fst vars ]
 
@@ -225,6 +227,8 @@ ambiguous b =
 -- a missing one has no stamp, so nothing can make it.  Each entry names the
 -- source and the targets that read it.
 missing :: Build -> Table -> [(Target, [Target])]
-missing b table =
-  [ (s, [t | t <- targets b, s `elem` needs b t])
-  | s <- names b, s `notElem` targets b, s `notElem` map fst table ]
+missing (Build _ db) table =
+  [ (s, [t | (t, inputs) <- readers, s `elem` inputs])
+  | (s, (rs, _)) <- db, null (withRecipe rs), s `notElem` present ]
+  where present = map fst table
+        readers = [(t, inputs) | (t, (_, inputs)) <- db, not (null inputs)]
