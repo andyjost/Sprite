@@ -314,19 +314,48 @@ namespace curryrt
 
   tag_type RuntimeState::procN(Configuration * C, Cursor root)
   {
-    // Address-keyed facts live only for this invocation, including across
-    // nested reductions. MPS must not move their nodes during that time.
+    // A scalar cannot interrupt or own a pending traversal.
+    auto leaf = [](Node * node)
+    {
+      InfoTable const & info = *node->info;
+      return info.tag >= T_CTOR && !is_partial(info)
+          && !(info.flags & F_OPAQUE)
+          && (info.arity == 0 || (info.arity == 1 && info.format[0] != 'p'));
+    };
+    if(leaf(root))
+    {
+      ++this->istate.normalization_visits;
+      return T_CTOR;
+    }
+    // Keep the DFS and its proofs together. The interrupted position is
+    // a slot, not the old function in it: read its tag again on reentry.
     GcClamp gc_clamp;
+    struct Normalization : ScanProgress
+    {
+      struct Pending { Node * node; size_t depth; };
+      std::vector<Pending> pending;
+      std::unordered_map<Node *, Node *> forward_ends;
+      std::unordered_set<Node *> clean;
+      bool memo_enabled = false;
+      size_t probe_depth = 0;
+      index_type probe_field = 0;
+      bool rotated = false;
+      size_t serial_prefix = 0;
+    };
+    Node * owner = C->scan.caller();
+    auto walk = C->resume<Normalization>(owner, root);
+    Scan::Scope scope(C->scan, walk->path);
+    auto & forward_ends = walk->forward_ends;
     // Cache transparent chain ends without changing the graph: capsule
     // private-state budgeting observes even intermediate forward nodes.
     // A remembered end can itself become a forward during a reduction.
-    // Follow it again, compressing only the memo's paths. Each physical
-    // target is read at most twice per invocation, on its first miss.
-    std::unordered_map<Node *, Node *> forward_ends;
+    // Follow it again, compressing only the memo's paths. A single
+    // transparent link already costs O(1) and needs no retained entry.
     auto forward_end = [&](Node * node)
     {
       if(node->info->tag != T_FWD) return node;
       Node * end = node;
+      bool missed = false;
       while(end->info->tag == T_FWD)
       {
         auto found = forward_ends.find(end);
@@ -335,11 +364,17 @@ namespace curryrt
         else
         {
           ++this->istate.normalization_forward_reads;
+          bool single = end == node;
           end = NodeU{end}.fwd->target;
+          if(single && end->info->tag != T_FWD) return end;
+          missed = true;
         }
       }
       // A second pass needs no growing scratch stack. A forward-only
       // cycle therefore keeps the original nonallocating first walk.
+      // wdgc can bypass intermediate links even if the argument is
+      // rooted. Keep both memo keys and endpoints stable until completion.
+      if(missed) walk->pin(end);
       while(node != end)
       {
         auto found = forward_ends.find(node);
@@ -352,30 +387,58 @@ namespace curryrt
         {
           ++this->istate.normalization_forward_reads;
           Node * next = NodeU{node}.fwd->target;
+          walk->pin(node);
           forward_ends.emplace(node, end);
           node = next;
         }
       }
       return end;
     };
-    // Nullary constructors and one-field unboxed literals are clean from
-    // their descriptors alone. This test costs O(1) even for wide nodes;
-    // other constructors retain the bottom-up proof and its memo.
-    auto leaf = [](Node * node)
+    // D53: another reader can fail a later field while this one is
+    // reducing a nonterminating earlier field. Recheck one pending slot
+    // per rotation, towards the root so a growing descent cannot starve
+    // an older ancestor. When the last sibling disappears there will
+    // be no more rotations: finish a full pass once. Another fork starts
+    // new walks. A collection alone changes no reading.
+    if(walk->rotated && C->scan.size() > 1)
     {
-      InfoTable const & info = *node->info;
-      return info.tag >= T_CTOR && !is_partial(info)
-          && !(info.flags & F_OPAQUE)
-          && (info.arity == 0 || (info.arity == 1 && info.format[0] != 'p'));
-    };
-    std::unordered_set<Node *> clean;
+      // A singleton queue cannot gain a sibling without a fork. Charge
+      // each enclosing singleton once, not once per turn.
+      auto & prefix = walk->serial_prefix;
+      while(prefix < this->qstack.size() && this->qstack[prefix]->size() == 1)
+        ++prefix;
+      bool const last = prefix == this->qstack.size();
+      auto & depth = walk->probe_depth;
+      auto & field = walk->probe_field;
+      if(last || !depth || depth >= C->scan.size())
+      {
+        depth = C->scan.size() - 1;
+        field = 0;
+      }
+      do
+      {
+        ++this->istate.normalization_visits;
+        auto const & level = C->scan.local_level(depth - 1);
+        if(field <= level.index) field = level.index + 1;
+        if(field < level.end)
+        {
+          Cursor child = level.cur->successor(field++);
+          if(child.kind == 'p' && forward_end(*child)->info->tag == T_FAIL)
+          {
+            C->scan.resize(depth);
+            this->record_failure(C, nullptr);
+            return T_FAIL;
+          }
+        }
+        if(field >= level.end) { --depth; field = 0; }
+      } while(last && depth);
+    }
+    auto & clean = walk->clean;
     // Before a branch, only one non-scalar path can be reached. There is
     // no completed subgraph to revisit on an acyclic unary prefix. Enable
-    // the memo before descending into the first branch, and conservatively
-    // on a resumed scan whose ancestors were entered by another invocation.
-    bool memo_enabled = C->scan.cursor() != root;
-    struct Pending { Node * node; size_t depth; };
-    std::vector<Pending> pending;
+    // the memo before descending into the first branch.
+    auto & memo_enabled = walk->memo_enabled;
+    auto & pending = walk->pending;
     // A frame is completed only after the ordinary scan leaves it. Never
     // record active nodes: in particular a back edge gets today's descent.
     auto complete = [&](size_t depth)
@@ -411,7 +474,8 @@ namespace curryrt
       switch(tag)
       {
         case T_UNBOXED : continue;
-        case T_SETGRD  : scan->extend(); ++(*scan); continue;
+        case T_SETGRD  : walk->interior(scan->cursor());
+                         scan->extend(); ++(*scan); continue;
         // Rule N.1: a failed successor fails the configuration.  At the
         // root of the configuration (procD) the discard changes no cell:
         // the root is a cell a sibling configuration shares after a
@@ -427,7 +491,9 @@ namespace curryrt
         case T_CONSTR  : *root = this->lift_constraint(C, root, scan->cursor());
                          return inspect::tag_of(root);
         case T_FREE    : tag = this->replace_freevar(C, root);
-                         if(tag <= E_RESTART) goto redoN; else continue;
+                         if(tag <= E_RESTART) goto redoN;
+                         walk->read_free = true;
+                         continue;
         case T_FWD     : {
                            Cursor cur = scan->cursor();
                            gc_count_slot_write(cur.arg);
@@ -444,7 +510,7 @@ namespace curryrt
                          goto redoN;
         case T_CHOICE  : *root = this->pull_tab(C, root, scan->cursor());
                          return T_CHOICE;
-        case T_FUNC    : if(this->stack_exhausted()) return E_UNWIND;
+        case T_FUNC    : if(this->stack_exhausted()) { tag = E_UNWIND; goto redoN; }
                          ret = scan->size();
                          #ifdef SPRITE_TRACE_ENABLED
                          if(this->trace) { key = this->trace->enter_position(this->Q(), *scan); }
@@ -458,12 +524,14 @@ namespace curryrt
         case E_YIELD   :
         case E_DIVERGE :
         case E_TERMINATE:
+        case E_ERROR   :
+        case E_RESTART : return tag;
         case E_UNWIND  :
         case E_GC      :
         case E_ROTATE  :
-        case E_ERROR   :
-        case E_RESIDUAL:
-        case E_RESTART : return tag;
+        case E_RESIDUAL: walk->rotated = tag == E_ROTATE;
+                         C->pause(owner, root, walk);
+                         return tag;
         default        :
           if(leaf(*scan->cursor()))
           {
@@ -481,6 +549,7 @@ namespace curryrt
             // pull-tabs a choice only when the scan reaches it.  This
             // also runs when procS returns a constructor at the cursor.
             Node * const cell = *scan->cursor();
+            walk->interior(cell);
             unsigned branches = 0;
             for(index_type i = 0; i < cell->info->arity; ++i)
             {

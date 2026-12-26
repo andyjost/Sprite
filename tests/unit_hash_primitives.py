@@ -15,6 +15,12 @@ import unittest
 
 
 MASK = (1 << 64) - 1
+# Stress marks the growing checked prefix after every rewrite: quadratic
+# collector work even though the primitive advances once per word. Keep two
+# sizes, many rotations and multiple full 128-word buffers in both modes.
+LAZY_SIZES = (2500, 5000) if cytest.GC_STRESS else (50000, 100000)
+INTERRUPTED_SIZES = (2500, 5000) if cytest.GC_STRESS else (10000, 20000)
+
 VECTORS = [
     ([], 0x99aa06d3014798d86001c324468d497f),
     ([0], 0x2c0a8a99dc147d5445c3b49d035665b2),
@@ -151,15 +157,19 @@ class TestHashPrimitives(cytest.TestCase):
     H, _ = self.modules()
     M = curry.compile(SOURCE)
     counts = []
-    for n in (50000, 100000):
+    state = cytest.raw.interp()._its
+    for n in LAZY_SIZES:
       goal = H.xxh3_128Words(M.lazyWords(n))
       evaluation = curry.eval(goal)
+      visits = state.normalization_visits
       before = curry.stats()['steps']
       start = time.perf_counter()
       result = evaluation.one()
       elapsed = time.perf_counter() - start
       steps = curry.stats()['steps'] - before
       counts.append(steps)
+      # Only the final integer, never the lazy input, goes through procN.
+      self.assertEqual(state.normalization_visits - visits, 1)
       self.assertEqual(result, curry.eval(
           H.xxh3_128Words(list(range(2, n + 2)))).one())
       print('hashprim lazy map (+1): words=%d steps=%d seconds=%.6f' %
@@ -170,17 +180,20 @@ class TestHashPrimitives(cytest.TestCase):
   def test_interrupted_lazy_lists(self):
     H, _ = self.modules()
     P = curry.import_('Prelude')
-    for n in (10000, 20000):
+    state = cytest.raw.interp()._its
+    for n in INTERRUPTED_SIZES:
       goal = curry.choice(
           H.xxh3_128Words(P.map(P.id, P.replicate(n, 0))),
           H.xxh3_128Words(P.map(P.id, P.replicate(n, 1))))
       evaluation = curry.eval(goal)
+      visits = state.normalization_visits
       before = curry.stats()['steps']
       start = time.perf_counter()
       answers = list(evaluation)
       print('hashprim interrupted: words=%d answers=%d steps=%d seconds=%.6f' %
             (n, len(answers), curry.stats()['steps'] - before,
              time.perf_counter() - start))
+      self.assertEqual(state.normalization_visits - visits, 2)
       self.assertEqual(answers, [curry.eval(H.xxh3_128Words([i] * n)).one()
                                  for i in (0, 1)])
 
@@ -206,8 +219,10 @@ class TestHashPrimitives(cytest.TestCase):
           list(curry.eval(H.xxh3_128Words(words)))
 
   def test_measurements(self):
-    # One evaluation per batch of 1,000 distinct lists. Exclude construction
-    # and evaluation setup; take three batches after a warm-up batch.
+    # The arithmetic control also marks the live batch on every rewrite
+    # under stress. Keep more than the default hot threshold of 100 calls.
+    calls = 128 if cytest.GC_STRESS else 1000
+    # Exclude construction and setup; take three batches after a warm-up.
     for jit in ('hot', 'off'):
       curry.reset(interpret='new', jit=jit)
       H, _ = self.modules()
@@ -221,7 +236,7 @@ class TestHashPrimitives(cytest.TestCase):
                                ('baseline', P.const(digest))]:
           times, steps_seen = [], []
           for repeat in range(4):
-            goal = M.batch(function, [list(range(n)) for _ in range(1000)])
+            goal = M.batch(function, [list(range(n)) for _ in range(calls)])
             evaluation = curry.eval(goal)
             before = curry.stats()['steps']
             start = time.perf_counter()
@@ -229,17 +244,17 @@ class TestHashPrimitives(cytest.TestCase):
             elapsed = time.perf_counter() - start
             steps = curry.stats()['steps'] - before
             if name != 'arithmetic':
-              self.assertEqual(result, 1000 * digest)
+              self.assertEqual(result, calls * digest)
             if repeat:
               times.append(elapsed)
               steps_seen.append(steps)
           self.assertEqual(len(set(steps_seen)), 1)
           timings[name] = statistics.median(times)
           print('hashprim batch interpret=new jit=%s words=%d method=%s '
-                'calls=1000 steps=%d median_ms=%.3f' %
-                (jit, n, name, steps_seen[0], timings[name] * 1000))
+                'calls=%d steps=%d median_ms=%.3f' %
+                (jit, n, name, calls, steps_seen[0], timings[name] * 1000))
         print('hashprim paired jit=%s words=%d incremental_ns=%.1f' %
-              (jit, n, (timings['native'] - timings['baseline']) * 1e6))
+              (jit, n, (timings['native'] - timings['baseline']) * 1e9 / calls))
       goal = H.xxh3_128Words(list(range(12)))
       before = curry.stats()['steps']
       self.assertEqual(curry.eval(goal).one(), VECTORS[-2][1])
@@ -483,6 +498,10 @@ int main()
     // neither the Python boundary nor an error formatter sees decimal digits.
     Node * positive = power_of_two(bits - 1);
     Node * negative = integer_binary('*', positive, int_(-1));
+    // procD can collect on its exception path. The current goal reaches
+    // only one sign; GcClamp prevents movement, not reclamation.
+    gc_add_root(positive);
+    gc_add_root(negative);
     for(Node * value: {positive, negative})
       for(bool hash: {true, false})
       {
@@ -510,6 +529,8 @@ int main()
             bits, value == positive ? "+" : "-", hash ? "hash" : "float",
             comparisons, decimal_calls);
       }
+    gc_remove_root(negative);
+    gc_remove_root(positive);
   }
 }
 '''

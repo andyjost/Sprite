@@ -267,7 +267,11 @@ class TestCMake(cytest.TestCase):
   @cytest.posix_only('CMake probes POSIX shebang tool fixtures')
   def test_auto_frontend_hint_precedence(self):
     """Prefer staged patches; retain fallback, version checks and overrides."""
-    root = Path(self.directory.name)
+    # Exercise canonicalization even when the system temp path has no
+    # symlink like the one from /var to /private/var on macOS.
+    root = Path(self.directory.name) / 'alias'
+    root.with_name('real').mkdir()
+    root.symlink_to('real', target_is_directory=True)
     staged = root / 'install/tools/curry-frontend'
     adjacent = root / 'pakcs/bin/pakcs-frontend'
     pakcs = adjacent.with_name('pakcs')
@@ -302,7 +306,8 @@ class TestCMake(cytest.TestCase):
             '" "${WITH_CURRY_FRONTEND}")\n')
         result = run(cmake_executable(), '-P', script, env=case_env)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual((root / 'selected').read_text(), selected.as_posix())
+        actual = Path((root / 'selected').read_text())
+        self.assertEqual(actual.resolve(strict=True), selected.resolve(strict=True))
 
   @cytest.posix_only('CMake probes POSIX shebang tool fixtures')
   def test_versioned_tool_probe_work_counts(self):

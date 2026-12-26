@@ -81,10 +81,13 @@ class TestConstructorMetadata(cytest.TestCase):
 
   def test_class_build_uses_constructor_lookups(self):
     curry.import_('Prelude')
+    # A fresh AOT compile imports the ICurry module for code generation
+    # and the shared object for use. Each builds its own constructor classes.
+    builds = 2 if curry.flags['interpret'] == 'off' else 1
     counts = []
     for n in (64, 128):
       module, work = self.measure(lambda: curry.compile(self.source(n)))
-      self.assertEqual(work, [0, n])
+      self.assertEqual(work, [0, builds * n])
       self.assertEqual(curry.show(module.C0), 'C0')
       counts.append(sum(work))
       print('489 import constructors=%d work=%s' % (n, work))

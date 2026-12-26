@@ -21,6 +21,37 @@ namespace curryrt
   using Bindings = std::shared_ptr<BindingMap>;
   enum WaitKind : unsigned char { DEMAND = 1, BOUND = 2 };
 
+  // A partially evaluated walk is private to one reading of its redex.
+  // Never store progress on a shared node. A clone starts with no walks.
+  struct ScanProgress
+  {
+    Scan::Path path;
+    Node * argument = nullptr;
+    InfoTable const * operation = nullptr;
+    bool read_free = false;
+    size_t bindings = 0, unions = 0;
+    std::vector<Node *> pins;
+
+    virtual ~ScanProgress()
+    {
+      for(auto node: pins) gc_remove_root(node);
+    }
+    void pin(Node * node)
+    {
+      pins.push_back(node);
+      try { gc_add_root(node); }
+      catch(...) { pins.pop_back(); throw; }
+    }
+    // wdgc traces immutable constructor fields from the saved argument.
+    // MPS also needs the individual addresses pinned for interior cursors.
+    void interior(Node * node)
+    {
+      #ifdef SPRITE_GC_MPS
+      pin(node);
+      #endif
+    }
+  };
+
   // Both reasons may be present for one variable. Removing an ordinary
   // demand must not cancel a rigid wait recorded by another redex.
   struct Residuals
@@ -137,6 +168,47 @@ namespace curryrt
     ErrorKind error_kind = ErrorKind::evaluation;
     std::string error_filename;
     std::pair<Node *, std::string> error; // pair of (error_object, message)
+    using Walks = std::unordered_map<Node *, std::unique_ptr<ScanProgress>>;
+    std::unique_ptr<Walks> walks;
+
+    template<class Walk>
+    std::unique_ptr<Walk> resume(Node * owner, Node * argument)
+    {
+      if(walks)
+      {
+        auto entry = walks->extract(owner);
+        if(entry)
+        {
+          auto & saved = *entry.mapped();
+          // Between forks a new binding adds an entry, or a union
+          // changes the class log. A free leaf may now need reduction.
+          if(saved.argument == argument && saved.operation == owner->info
+              && (!saved.read_free || (saved.bindings == bindings->size()
+                  && saved.unions == strict_constraints->united.size())))
+            return std::unique_ptr<Walk>(static_cast<Walk *>(entry.mapped().release()));
+        }
+      }
+      return std::make_unique<Walk>();
+    }
+
+    template<class Walk>
+    void pause(Node * owner, Node * argument, std::unique_ptr<Walk> & walk)
+    {
+      if(!walk->operation)
+      {
+        walk->operation = owner->info;
+        walk->argument = argument;
+        walk->pin(owner);
+        if(argument != owner) walk->pin(argument);
+      }
+      if(walk->read_free)
+      {
+        walk->bindings = bindings->size();
+        walk->unions = strict_constraints->united.size();
+      }
+      if(!walks) walks = std::make_unique<Walks>();
+      (*walks)[owner] = std::move(walk);
+    }
     #ifdef SPRITE_SCHEDULER_COUNTERS
     // The serial number of this configuration, unique in the process and
     // never zero.  The nodes a step allocates carry it (see graph/memory.hpp)

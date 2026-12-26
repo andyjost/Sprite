@@ -29,6 +29,12 @@ namespace curryrt
   inline void Scan::pop()
   {
     size_t ret = this->callstack.back();
+    if(!ret)
+    {
+      prepared = outer;
+      leave();
+      return;
+    }
     this->search.resize(ret);
     this->callstack.pop_back();
   }

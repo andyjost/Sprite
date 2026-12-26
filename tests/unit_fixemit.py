@@ -77,7 +77,16 @@ class TestExpressionText(cytest.TestCase):
         create = 'Node::create_partial' if kind == 'partial' else 'Node::create'
         prefix = create + '(CyX1M1C, '
         suffix = ', _2)' if kind == 'choice' else ')'
-        self.assertEqual(text, prefix * n + '_1' + suffix * n)
+        # Exact postorder and argument positions, with a constant bracket
+        # depth even on compilers that accept the old deeply nested text.
+        lines = [prefix + '([&]() {']
+        arg = '_1'
+        for i in range(n - 2):
+          lines.append('Node * node%d = %s%s%s;' % (i, prefix, arg, suffix))
+          arg = 'node%d' % i
+        lines.extend(['return ' + prefix + arg + suffix + ';', '}())' + suffix])
+        self.assertEqual(text, '\n'.join(lines))
+        self.assertEqual(text.count(prefix), n)
         self.assertEqual(count[1], len(text))
         self.assertLessEqual(sum(count), 3 * len(text))
         counts.append(sum(count))
@@ -87,7 +96,8 @@ class TestExpressionText(cytest.TestCase):
         nonprimary = emit.compileE(expr)
         self.assertEqual(nonprimary, text if kind == 'partial'
             else text[len('Node::create('):-1])
-      self.assertLessEqual(counts[1], 2 * counts[0])
+      # Temporary names gain decimal digits.
+      self.assertLessEqual(counts[1], 2.1 * counts[0])
       print(kind, 'emitted characters, sizes 256/512:', counts, flush=True)
 
   def test_singletons_and_nullary_partial(self):
