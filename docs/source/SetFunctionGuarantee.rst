@@ -17,9 +17,9 @@ conditions:
 
 * The function and every part of an argument that it looks at have a value.
 * The search inside ends.
-* No function waits for a free variable from outside that nothing binds
-  (``ensureNotFree``, arithmetic, comparisons of numbers or characters;
-  this case is open; see `Open cases`_).
+* No function waits for a free variable from outside that nothing binds.
+  ``ensureNotFree``, arithmetic and comparisons of numbers or characters
+  can all wait for such a binding.
 
 Then in each world the result of a call is exactly the set of the
 function's values in that world. No call fails. If there are no values,
@@ -98,6 +98,12 @@ For example, both tests below finish as soon as they find ``True``.
    :start-at: emptyNow =
    :end-at: nonemptyNow =
 
+The search inside a set function follows the same strategy as the
+search outside. Under a fair strategy, such as the default ``fair``,
+``isEmpty (set1 (\_ -> loop ? True) True)`` gives ``False``. Under
+a strategy that is not fair, such as ``dfs``, the search can stay on
+the left alternative forever without reaching ``True``.
+
 Examples
 --------
 
@@ -163,6 +169,11 @@ For a known exception with two free Booleans, see `Current Sprite`_.
 
 The fine print: an argument that fails outside
 ----------------------------------------------
+
+Waiting for a binding is not a failure. For example,
+``isEmpty (set1 ensureNotFree x) where x free`` suspends on every
+schedule because nothing binds ``x``. The third condition excludes
+this case from the guarantee.
 
 A program that follows rule 1 never meets the cases below.
 
@@ -296,15 +307,3 @@ second failure cannot erase the first: ``level`` has no answer.
 
    Current Sprite can miss the empty set for ``(z, bad)`` and returns
    ``[]`` for ``level``.
-
-Open cases
-----------
-
-* May depth-first search loop forever on the left in
-  ``isEmpty (set1 (\_ -> loop ? True) True)``, or must it give ``False``?
-* May a function wait forever for a free variable from outside to be
-  bound, or must it give the result for each world? This question covers
-  ``ensureNotFree``, arithmetic on numbers, and comparisons of numbers
-  or characters. For instance, must
-  ``isEmpty (set1 ensureNotFree x) where x free`` give ``False`` for
-  both Boolean worlds?
