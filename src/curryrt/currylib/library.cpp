@@ -196,7 +196,8 @@ namespace
       if(tag == T_TRUE || tag == T_FALSE)
       {
         C->residuals.swap(saved);
-        if(tag == T_FALSE) rts->record_failure(C, &constraint);
+        // False is a value; the rejection belongs to spawnConstraint.
+        if(tag == T_FALSE) rts->record_failure(C, nullptr);
         return finish(C, tag == T_TRUE ? C->cursor()[1].rvalue() : Fail, false);
       }
       if(tag != E_RESIDUAL)
