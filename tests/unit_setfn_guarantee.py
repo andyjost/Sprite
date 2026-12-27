@@ -31,7 +31,9 @@ PROGRAMS = '''
   failZpre failZpreR failZc e1 equalB notB main1 main2 main3 reopen1 reopen2 reopen3
   reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedBooleanCall
   mergedClassCall openBindingCall strictApplyCall normalApplyCall patternCall
-  sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
+  sharedCallCapsule pv pvLambda pvLazy pvNested
+  viaId viaLam viaJust viaData viaSnd
+  nested direct vt vv boxed pairResult same emptyNow
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
   maximumBy sortedBy asList printed none some cover allNeed shared mixed inside lights

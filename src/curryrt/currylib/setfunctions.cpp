@@ -337,7 +337,13 @@ namespace curryrt { inline namespace
     // The set and the queue register themselves with the collector, which
     // frees them when no node reaches them; see gc/wdgc.cpp.
     Set * new_set = new Set();
-    Node * goal = partial->materialize();
+    // setN need not saturate its function. In that case the goal is
+    // already a value: copy the supplied slots under the ordinary partial
+    // table, retaining the missing count. Only a complete call can supply
+    // every successor of the head (#529).
+    Node * goal = partial->complete()
+        ? partial->materialize()
+        : Node::create(partapplic_info(partial->nargs()), _1.target->successors());
     auto const arity = goal->info->arity;
     for(index_type i=0; i<arity; ++i)
     {

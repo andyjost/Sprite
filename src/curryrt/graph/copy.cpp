@@ -10,6 +10,7 @@
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/graph/node.hpp"
 #include "curryrt/utf8.hpp"
+#include <type_traits>
 #include <vector>
 
 namespace curryrt
@@ -85,6 +86,10 @@ namespace curryrt
 
     struct SkipBoth : SkipGrd
     {
+      // Only inside a caller payload may a cached endpoint skip boxes.
+      // Elsewhere the first box marks the boundary of that payload.
+      ForwardMemo payload;
+
       Node ** operator()(Node * expr, Set * skipgrd)
       {
         NodeU u{expr};
@@ -104,6 +109,8 @@ namespace curryrt
     template<typename Skipper, bool ConvertStrings = false>
     struct GraphCopier
     {
+      static constexpr bool capsule = std::is_same_v<Skipper, SkipBoth>;
+
       GraphCopier(memo_type & memo, Set * skipgrd=nullptr)
         : memo(memo), skipgrd(skipgrd), skip()
       {}
@@ -185,6 +192,7 @@ namespace curryrt
       {
         std::vector<Frame> stack;
         size_t suspended = 0;
+        size_t payload_depth = 0;
         Cursor cur = expr;
         Arg value;
         while(true)
@@ -197,7 +205,13 @@ namespace curryrt
               value = cur ? *cur.arg : Arg();
               break;
             }
-            cur = forwards.resolve(cur, [this](Node * node) -> Node ** {
+            ForwardMemo * links = &forwards;
+            if constexpr(capsule)
+              if(payload_depth)
+                links = &skip.payload;
+            cur = links->resolve(cur, [this, payload_depth](Node * node) -> Node ** {
+              if(capsule && !payload_depth && node->info->tag == T_SETGRD)
+                return nullptr;
               Node ** target = this->skip(node, this->skipgrd);
               // An entry supplied by the caller takes precedence over
               // skipping, including in the middle of a chain.
@@ -210,6 +224,29 @@ namespace curryrt
               break;
             }
             Node * node = cur;
+            if constexpr(capsule)
+            {
+              // Keep the caller's unevaluated arguments shared (#530).
+              // A local partial holds a box; a caller's partial is itself
+              // inside the box, possibly below ordinary data constructors.
+              if(node->info->tag == T_SETGRD
+                  && NodeU{node}.setgrd->set == skipgrd)
+              {
+                if(suspended)
+                {
+                  value = NodeU{node}.setgrd->value;
+                  break;
+                }
+                payload_depth = stack.size() + 1;
+                cur = Cursor(NodeU{node}.setgrd->value);
+                continue;
+              }
+              if(payload_depth && is_partial(*node->info))
+              {
+                value = node;
+                break;
+              }
+            }
             if constexpr(ConvertStrings)
             {
               // Only a list root can produce a Python string. In particular
@@ -251,6 +288,9 @@ namespace curryrt
               if(!suspended && (node->info->tag < T_CTOR || is_partial(*node->info)
                                || (node->info->flags & F_OPAQUE)))
                 suspended = stack.size();
+            if constexpr(capsule)
+              if(!suspended && is_partial(*node->info))
+                suspended = stack.size();
             cur = node->successor(0);
           }
           // Deliver ``value`` to the innermost frame.  Finished frames
@@ -259,6 +299,9 @@ namespace curryrt
           {
             if(stack.empty())
               return value;
+            // A shared partial or a memo hit need not have pushed a frame.
+            if constexpr(capsule)
+              if(payload_depth == stack.size() + 1) payload_depth = 0;
             Frame & frame = stack.back();
             frame.copy->successors()[frame.next] = value;
             if(++frame.next < frame.node->info->arity)
@@ -267,7 +310,7 @@ namespace curryrt
               break;
             }
             value = frame.copy;
-            if constexpr(ConvertStrings)
+            if constexpr(ConvertStrings || capsule)
               if(suspended == stack.size()) suspended = 0;
             stack.pop_back();
           }
@@ -289,7 +332,11 @@ namespace curryrt
       if(freevars)
         *freevars += copier.freevars;
       if(forward_reads)
+      {
         *forward_reads += copier.forwards.reads;
+        if constexpr(GraphCopier<Skipper>::capsule)
+          *forward_reads += copier.skip.payload.reads;
+      }
       return value;
     }
   }
