@@ -169,7 +169,9 @@ namespace curryrt { inline namespace
                            ));
                          return T_FWD;
         case T_FALSE   : C->residuals.swap(residuals);
-                         rts->record_failure(C, &_1);
+                         // False is a value. The conjunction rejects it;
+                         // only guards above the conjunction apply.
+                         rts->record_failure(C, nullptr);
                          _0->forward_to(Fail);
                          return T_FWD;
         default        : C->residuals.swap(residuals);
