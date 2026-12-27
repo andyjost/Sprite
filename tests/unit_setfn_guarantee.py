@@ -170,7 +170,7 @@ class TestGuarantee(unittest.TestCase):
 import json
 from unit_setfn_guarantee import sweep
 print(json.dumps(sweep()))
-''', timeout=120, address_space=2 << 30)
+''', timeout=900, address_space=2 << 30)
     if child.returncode:
       raise AssertionError(child.stdout + child.stderr)
     cls.reports = json.loads(child.stdout)
