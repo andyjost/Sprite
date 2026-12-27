@@ -171,6 +171,20 @@ normalApplyCall x = let r=pickB $!! x in (x =:<= True) &> (r,r)
 patternCall x = let r=pickB (unpair (x,x)) in (x =:<= True) &> (r,r)
 sharedCallCapsule x = (x =:<= True) &> sortValues (set1 (idpair . pickB) x)
 
+-- Apply the member outside the capsule. The call must still share x
+-- with solve's binding and with the tag of the caller's choice (#530).
+pv x = selectValue (set1 (\c -> (&&) c) x) True
+pvLambda x = selectValue (set1 (\c u -> c && u) x) True
+pvLazy x = selectValue (set1 (\c -> (&&) (not c)) x) True
+pvNested x = sortValues (set1 pv x)
+
+-- The caller can also supply the function, directly or inside data.
+viaId x = selectValue (set1 id ((&&) x)) True
+viaLam x = selectValue (set1 (\f -> f) (\u -> x && u)) True
+viaJust x = case selectValue (set1 Just ((&&) x)) of Just f -> f True
+viaData x = case selectValue (set1 id (Just ((&&) x))) of Just f -> f True
+viaSnd x = selectValue (set1 snd (x, (&&) x)) True
+
 -- New controls: no, some or all alternatives need the outside;
 -- repeated arguments share their choice. Use idempotent observations.
 none :: Bool -> [Bool]

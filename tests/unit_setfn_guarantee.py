@@ -31,7 +31,9 @@ PROGRAMS = '''
   failZpre failZpreR failZc e1 equalB notB main1 main2 main3 reopen1 reopen2 reopen3
   reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedBooleanCall
   mergedClassCall openBindingCall strictApplyCall normalApplyCall patternCall
-  sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
+  sharedCallCapsule pv pvLambda pvLazy pvNested
+  viaId viaLam viaJust viaData viaSnd
+  nested direct vt vv boxed pairResult same emptyNow
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
   maximumBy sortedBy asList printed none some cover allNeed shared mixed inside lights
@@ -168,7 +170,7 @@ class TestGuarantee(unittest.TestCase):
 import json
 from unit_setfn_guarantee import sweep
 print(json.dumps(sweep()))
-''', timeout=120, address_space=2 << 30)
+''', timeout=900, address_space=2 << 30)
     if child.returncode:
       raise AssertionError(child.stdout + child.stderr)
     cls.reports = json.loads(child.stdout)
