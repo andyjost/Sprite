@@ -171,8 +171,8 @@ If every alternative fails in the function's body, the set is empty::
 
 A failure that comes from an argument is not a failure of the body.
 The set function fails if every alternative ends without a value and
-at least one needs a failing argument without failing on its own.
-Thus ``isEmpty (set1 id failed)`` has no value and
+the search encountered at least one failing argument, even if the body
+failed too. Thus ``isEmpty (set1 id failed)`` has no value and
 ``sortValues (set1 (\a -> a ? True) failed)`` is ``[True]``.
 An argument the function does not demand fails nothing. The same rule
 holds for a failing captured variable::
@@ -184,7 +184,7 @@ holds for a failing captured variable::
 
 Sprite computes the values of a set as the program consumes them.
 With fair search, a looping alternative need not stop the others.
-Whether depth-first search must get past a looping left alternative
-is open.
+With a search that is not fair, such as depth-first search, a looping
+left alternative can keep the search from reaching the others.
 See :doc:`/SetFunctionGuarantee` for how to write calls that do not
 depend on pattern order, including calls inside other set functions.

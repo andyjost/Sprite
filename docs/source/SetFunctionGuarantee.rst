@@ -43,8 +43,8 @@ two cases:
 
 In either case, give the variables values before the call.
 
-Five rules for writing calls
-----------------------------
+Rules for writing calls
+-----------------------
 
 The examples use ``Control.SetFunctions`` and ``fromJust`` from
 ``Data.Maybe``. ``isEmpty`` asks whether a set has no values.
@@ -71,7 +71,7 @@ The first fails; the second never ends.
    failure.
 5. A call with an argument that has no value is outside the guarantee.
    Which failure the body reaches can depend on the order of pattern
-   matching.
+   matching and on the schedule.
    With ``g True True = True``, the result of
    ``isEmpty (set1 (\z -> g z bad) failed)`` depends on which argument
    ``g`` tests first.
@@ -86,12 +86,11 @@ must give exactly that world's result on every schedule. Sprite does
 not promise how many answers there are, how they split the worlds, or
 how far an outside variable is narrowed (bound to a more specific value).
 
-After a lazy binding (``=:<=``), two uses of a shared call that reads
-the bound variable can make different choices. The guarantee does not
-cover such uses (:doc:`Status`).
+Where the current release deviates from this page, :doc:`Status` says so.
 
 Nor does Sprite promise the order of values or the number of copies.
-Reading the first element of ``valuesOf`` or counting its elements can
+Reading the first element of ``valuesOf`` (the list of the values
+of a set) or counting its elements can
 give different results on different schedules. This also matters if
 you use that observation inside another set function.
 
@@ -184,9 +183,9 @@ belongs to the set even if another alternative needs a failing
 argument. The set is complete only once every alternative has ended.
 
 **When the search ends without a value**, you get the empty set if
-all the failures came from inside the body. If the search encountered
-even one failure from outside, the call fails. When there are both
-inside and outside failures, the outside failure wins.
+every failure the search encountered came from inside the body. If it
+encountered even one failure from outside, the call fails, even when
+it also encountered failures from inside.
 
 .. literalinclude:: ../../tests/data/curry/setfn_guarantee/Guarantee.curry
    :language: haskell
