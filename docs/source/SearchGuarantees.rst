@@ -197,7 +197,7 @@ constraint ``x =:= 3`` binds ``x`` directly.
 Set functions
 -------------
 
-A *set function* collects the values of a call into a set. ``set1 f x``
+A :doc:`set function <SetFunctionGuarantee>` collects the values of a call into a set. ``set1 f x``
 is the set of the values of ``f x``. Choices made inside ``f`` go into
 the set. A choice in the argument ``x`` stays outside, so the set is
 the one for the value that the argument takes. The operations come
@@ -221,7 +221,7 @@ the call ends, the call gives exactly the set of the function's values.
 The set is the same under any search strategy and any order of pattern
 matching.
 
-"No wasted steps" is not extended to set functions. Follow three rules
+"No wasted steps" is not extended to set functions. Follow :doc:`three rules <SetFunctionGuarantee>`
 in its place.
 
 1. Pass arguments that cannot fail. A choice in an argument is fine.
