@@ -681,12 +681,26 @@ namespace curryrt
           tag = inspect::tag_of(inductive->target);
           continue;
         }
-        // A failure at the inductive position: the redex becomes a failure.
-        // Inside a set function the failure goes into the record of the
-        // capsule first, with the guards of the position (record_failure).
-        case T_FAIL  : this->record_failure(C, inductive);
-                       _0->forward_to(Fail);
-                       return T_FWD;
+        // A split capsule can have another reader of this same call.
+        // Forward the failure with its argument guards, never the guards
+        // of this caller above the redex (#528).
+        case T_FAIL:
+        {
+          this->record_failure(C, inductive);
+          Node * failure = Fail;
+          if(!inductive->guards.empty() && this->in_recursive_call())
+          {
+            // Forwards are compressed. With only the argument index and
+            // one edge per guard, the slot already holds the guarded
+            // failure. Below a constructor, rebox just the failed field;
+            // enclosing calls can then share that chain too.
+            auto const & path = inductive->realpath;
+            failure = path.size() == 1 + inductive->guards.size()
+                ? *_0->successor(path[0]) : inductive->rvalue();
+          }
+          _0->forward_to(failure);
+          return T_FWD;
+        }
         case T_CONSTR: _0->forward_to(this->lift_constraint(C, inductive));
                        return T_FWD;
         case T_FREE  : tag = this->replace_freevar(C, inductive, guides);

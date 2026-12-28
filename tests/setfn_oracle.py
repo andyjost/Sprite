@@ -93,6 +93,9 @@ _FACTS = {
                     lambda w: _DIAGONAL if all(x == 'True' for x in w) else ()),
     'sharedCallCapsule': lambda w: ('[' + ','.join(_DIAGONAL) + ']',) if w == ('True',) else (),
     'sharedIntegerCall': lambda w: ('(0,0)', '(1,1)') if w == ('1',) else (),
+    **_on_success('pv pvLambda viaId viaLam viaJust viaData viaSnd', lambda w: w[0]),
+    **_on_success('pvLazy', lambda w: str(w[0] == 'False')),
+    **_on_success('pvNested', lambda w: '[%s]' % w[0]),
     'lateRet': lambda w: {('False', 'True'): ('True',), ('True', 'False'): ('False',)}.get(w, ()),
     'reopen1': lambda w: ('False',) if w == ('True',) else (),
     'reopen2': lambda w: ('False',) if w == ('False',) else (),
@@ -114,7 +117,7 @@ _FIELD_FACTS = {
     # Provisional: a failure outside both calls still makes the outer
     # call fail even if another argument fails inside the outer call.
     **_always('nin1 nin2 nin3 nin4 d3a d3b'),
-    'cj': lambda w: () if FAILED in w else (str(w[0] == 'False'),),
+    **_on_success('cj spawn', lambda w: str(w[0] == 'False')),
     **_always('eq21 r1 r2 r5 w5 w11 w12 w13 w14 w17', 'False'),
     **_always('r3', 'Pair True True'),
     # Regression pins, not consequences of the guarantee: stopping at a

@@ -3,6 +3,7 @@ module FailureProbes where
 
 import Control.SetFunctions
 import Data.List (nub)
+import System.IO.Unsafe (spawnConstraint)
 
 data Pair = Pair Bool Bool
 bad :: Bool
@@ -98,6 +99,7 @@ fa x = isEmpty (set1 (\z -> (z,bad)) x)
 argFirst = isEmpty (set1 (\z -> both z bad) failed)
 badFirst = isEmpty (set1 (\z -> both bad z) (failed :: Bool))
 cj x = isEmpty (set1 (\z -> z & True) x)
+spawn x = isEmpty (set1 (\z -> spawnConstraint z True) x)
 m4 = isEmpty (set1 right failed)
 m5 = isEmpty (set1 left failed)
 outside = isEmpty (set1 id (failed :: Bool))

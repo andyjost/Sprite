@@ -2830,6 +2830,14 @@
         "tests": 13
       }
     },
+    "unit_issue529.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "peak_rss_mb": 256,
+        "tests": 3
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,

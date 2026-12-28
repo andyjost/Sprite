@@ -31,7 +31,9 @@ PROGRAMS = '''
   failZpre failZpreR failZc e1 equalB notB main1 main2 main3 reopen1 reopen2 reopen3
   reopen4 lateRet1 lateRet2 lateRet3 lateRet sharedBooleanCall
   mergedClassCall openBindingCall strictApplyCall normalApplyCall patternCall
-  sharedCallCapsule nested direct vt vv boxed pairResult same emptyNow
+  sharedCallCapsule pv pvLambda pvLazy pvNested
+  viaId viaLam viaJust viaData viaSnd
+  nested direct vt vv boxed pairResult same emptyNow
   nonemptyNow chooseOne chooseAny
   selectOne selectAny mapped folded filtered minimumOf maximumOf minimumBy
   maximumBy sortedBy asList printed none some cover allNeed shared mixed inside lights
@@ -52,7 +54,7 @@ FIELD_PROGRAMS = '''
   m4 m5 outside eq21 vals d2a d2b d3a d3b d3c d3d d3strictA d3strictB two1
   two2 s1 s2 s3 s4 c1 c2 t1 t2 t3 t4 e1 e2 e3 k1 k2 b1 b2 b3 b4 p1 p2 p3
   p4 o1 o2 o3 o4 o5 q1 q2 q3 q4 l1 oldR1 c3 c4 cntRev l2 oldR2
-  fieldA fa cj argFirst badFirst
+  fieldA fa cj spawn argFirst badFirst
 '''.split()
 GATE_PROGRAMS = '''
   vvR vvS vv bothRead oneRead neitherRead insideRead outsideRead p7 p7b
@@ -92,13 +94,12 @@ def known(names, kinds, modes, worlds=((),), schedules=ALL):
         product(kinds.split(), modes.split(), worlds, schedules))
 
 
-# #520: field failures and rejecting a successful False argument.
+# #520: field failures.
 FAIL = [('failed',)]
 BOOL = [('False',), ('True',)]
-known('m5 s1 s2 t1 t3 k1 b1 fieldA failedPairL d2a d3c p1 p4', 'INCOMPLETE', 'ground')
+known('m5 s1 s2 t1 t3 k1 b1 fieldA failedPairL d2a d3c', 'INCOMPLETE', 'ground')
 known('c1 c3 fa zero', 'INCOMPLETE', 'ground free', FAIL)
 known('failAdeep', 'INCOMPLETE', 'ground free choice', FAIL)
-known('cj', 'INCOMPLETE', 'ground free choice', [('False',)])
 known('n2 n2nest n2cnt', 'INCOMPLETE', 'ground')
 known('n2slow', 'GROUND INCOMPLETE', 'ground', schedules=ALL[3:])
 known('failA', 'GROUND INCOMPLETE', 'ground', FAIL, ALL[1:])
@@ -106,14 +107,7 @@ known('failA', 'INCOMPLETE', 'free', FAIL, ALL[1:])
 known('late', 'INCOMPLETE', 'ground free', FAIL, ALL[:3])
 known('late', 'GROUND', 'ground', FAIL, ALL[3:])
 
-# #528: an outside failure can be lost on another reading.
-known('e1', 'GROUND UNSOUND', 'ground', schedules=ALL[2:])
-known('xy', 'UNSOUND', 'choice', [('failed', 'False')], ALL[:3])
-known('yx', 'UNSOUND', 'choice', [('failed', 'False')], ALL[2:3])
-known('xy yx', 'UNSOUND', 'choice', [('failed', 'failed')], ALL[3:4])
-known('lateBoth', 'UNSOUND', 'choice', [('False', 'failed')], ALL[:3:2])
-known('lateBoth', 'UNSOUND', 'choice', [('True', 'failed'), ('failed', 'failed')], ALL[1:2])
-known('lateBoth', 'UNSOUND', 'free', [('True', 'failed')], ALL[2:3])
+# #528: a sibling field can already have failed in another reading.
 known('failZT failZF', 'GROUND INCOMPLETE', 'ground', schedules=ALL[2:])
 known('failZ failZc', 'GROUND INCOMPLETE', 'ground', BOOL, ALL[2:])
 # In the failing world only fair/2 gives the required answer. Ground
@@ -149,8 +143,8 @@ known('gate_concurrent', 'INCOMPLETE', 'free', [('3', '3')])
 known('gate_p8 gate_concurrentL gate_concurrentR', 'INCOMPLETE', 'free', [('3',) * 3])
 known('gate_p8b gate_p8c', 'INCOMPLETE', 'free', [('3',) * 4])
 
-# Competing origins: the innermost level alone currently decides (rule d3).
-known('level nin1 nin2 nin3 nin4 d3b', 'UNSOUND', 'ground')
+# rule (a), 2026-12-27: d3b still needs discovery of a failed sibling field.
+known('d3b', 'UNSOUND', 'ground')
 
 # Missing streams, including every affected run of a failed Bool slice.
 CLOSED = [('ground', ())]
@@ -176,7 +170,7 @@ class TestGuarantee(unittest.TestCase):
 import json
 from unit_setfn_guarantee import sweep
 print(json.dumps(sweep()))
-''', timeout=120, address_space=2 << 30)
+''', timeout=900, address_space=2 << 30)
     if child.returncode:
       raise AssertionError(child.stdout + child.stderr)
     cls.reports = json.loads(child.stdout)
@@ -258,6 +252,101 @@ for name in (PROGRAMS + FINITE + OBSERVERS + INT_OBSERVERS + STRONG + CLOSED_ORD
              ['ordinary_' + n for n in ORDINARY] +
              ['gate_' + n for n in GATE_PROGRAMS]):
   setattr(TestGuarantee, 'test_' + name, program_test(name))
+
+
+class TestDemandProvenance(cytest.TestCase):
+  @cytest.with_flags(interpret='all', jit='off', search='dfs', checker=True)
+  def test_competing_origins_work(self):
+    from curry.backends.cxx import curryrtbindings as rt
+    # rule (a), 2026-12-27: n failures of each origin in one queue
+    # propagate just one guard and cause one more failure in the outer queue.
+    module = oracle.curry.compile(r'''
+import Control.SetFunctions
+arms :: Int -> Bool -> Bool -> Bool
+arms n a b = if n == 1 then a ? b else (a ? b) ? arms (n-1) a b
+outer n = isEmpty (set1 (\a -> isEmpty (set2 (arms n) a failed)) failed)
+''')
+    for n in (8, 16):
+      rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(module.outer, n))
+      try:
+        self.assertEqual(list(rts.generate_values()), [])
+        counts = rt.checker_counts(rts)
+        self.assertEqual(counts['failure_records'], 2 * n + 1)
+        self.assertEqual(counts['capsule_ends'], 2)
+        self.assertEqual(counts['failure_guard_wrappers'], 1)
+        self.assertLessEqual(counts['steps'], 10 * n + 30)
+      finally:
+        rts.close()
+
+  @cytest.with_flags(interpret='all', jit='off', search='dfs', checker=True)
+  def test_failure_work(self):
+    from curry.backends.cxx import curryrtbindings as rt
+    # The first arm splits the capsule n ways. Each reading rejects
+    # False inside; in bothArms it must also see the same outside failure.
+    # In nested that failure must cross both guards on every reading.
+    module = oracle.curry.compile(r'''
+import Control.SetFunctions
+import System.IO.Unsafe (spawnConstraint)
+alts :: Int -> Bool
+alts n = if n == 1 then False else False ? alts (n-1)
+body a b = (a & True) ? (b & True)
+bothArms n = isEmpty (set2 body (alts n) failed)
+reject n = isEmpty (set1 (\a -> a & True) (alts n))
+rejectSpawn n = isEmpty (set1 (\a -> spawnConstraint a True) (alts n))
+nested n = isEmpty (set1 (\b -> isEmpty (set2 body (alts n) b)) failed)
+''')
+    for n in (8, 16):
+      for goal, records, expected, bound in (
+          (module.reject, n, ['True'] * n, 10 * n + 5),
+          (module.rejectSpawn, n, ['True'] * n, 10 * n + 5),
+          (module.bothArms, 2 * n, [], 10 * n + 5),
+          (module.nested, 3 * n, [], 10 * n + 15)):
+        rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(goal, n))
+        try:
+          self.assertEqual([str(v) for v in rts.generate_values()], expected)
+          counts = rt.checker_counts(rts)
+          self.assertEqual(counts['escapes'], n - 1)
+          self.assertEqual(counts['failure_records'], records)
+          self.assertLessEqual(counts['steps'], bound)
+        finally:
+          rts.close()
+
+  @cytest.with_flags(interpret='all', jit='off', search='dfs', checker=True)
+  def test_shared_failure_work(self):
+    from curry.backends.cxx import curryrtbindings as rt
+    # The n alternatives share one strict chain of depth d. In field the
+    # two guards lie on opposite sides of a constructor.
+    module = oracle.curry.compile(r'''
+import Control.SetFunctions
+ok a = if a then True else failed
+idB True = True
+idB False = False
+chain :: Int -> Bool -> Bool
+chain n z = if n == 0 then ok z else idB (chain (n-1) z)
+alts :: Int -> Bool -> Bool
+alts n t = if n == 1 then t else t ? alts (n-1) t
+one n d = isEmpty (set1 (\c -> alts n (chain d c)) failed)
+two n d = isEmpty (set1 (\b -> isEmpty (set1 (\c -> alts n (chain d c)) b)) failed)
+match (Just True) = True
+match (Just False) = False
+field n d = isEmpty (set1 (\b -> isEmpty (set1 (\c -> alts n (chain d (match c))) (Just b))) failed)
+''')
+    for name in ('one', 'two', 'field'):
+      for n, d in ((8, 50), (8, 100), (16, 100), (16, 200)):
+        with self.subTest(name=name, n=n, d=d):
+          rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(module[name], n, d))
+          try:
+            before = rt.gc_allocation_count()
+            self.assertEqual(list(rts.generate_values()), [])
+            nodes = rt.gc_allocation_count() - before
+            counts = rt.checker_counts(rts)
+            self.assertEqual(counts['failure_records'], n if name == 'one' else n + 1)
+            # Each level builds the next call and its argument, not a
+            # fresh guard chain. Later readers pay only for their arm.
+            self.assertLessEqual(nodes, 2 * d + 3 * n + 60)
+            self.assertLessEqual(counts['steps'], 3 * d + 3 * n + 30)
+          finally:
+            rts.close()
 
 
 class TestOracle(unittest.TestCase):

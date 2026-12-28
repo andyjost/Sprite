@@ -161,11 +161,8 @@ namespace curryrt
   // on its operand pair.  constrain_equal records a failing union with
   // those guards before procD drops the configuration (issue #133).
   //
-  // The level of an outside failure is failure_level, and the choice of
-  // the records at the end of the capsule is failure_guards (queue.cpp);
-  // the checker calls both (Checker::check_failure_record and
-  // check_capsule_end), so a change of the reading of rule (d3) touches
-  // those two functions alone.
+  // The checker verifies the level with failure_level. At queue end
+  // failure_guards (queue.cpp) combines the guards regardless of level.
   void RuntimeState::record_failure(
       Configuration * C, Variable const * inductive
     )
