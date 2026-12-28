@@ -143,8 +143,8 @@ known('gate_concurrent', 'INCOMPLETE', 'free', [('3', '3')])
 known('gate_p8 gate_concurrentL gate_concurrentR', 'INCOMPLETE', 'free', [('3',) * 3])
 known('gate_p8b gate_p8c', 'INCOMPLETE', 'free', [('3',) * 4])
 
-# Competing origins: the innermost level alone currently decides (rule d3).
-known('level nin1 nin2 nin3 nin4 d3b', 'UNSOUND', 'ground')
+# rule (a), 2026-12-27: d3b still needs discovery of a failed sibling field.
+known('d3b', 'UNSOUND', 'ground')
 
 # Missing streams, including every affected run of a failed Bool slice.
 CLOSED = [('ground', ())]
@@ -255,6 +255,29 @@ for name in (PROGRAMS + FINITE + OBSERVERS + INT_OBSERVERS + STRONG + CLOSED_ORD
 
 
 class TestDemandProvenance(cytest.TestCase):
+  @cytest.with_flags(interpret='all', jit='off', search='dfs', checker=True)
+  def test_competing_origins_work(self):
+    from curry.backends.cxx import curryrtbindings as rt
+    # rule (a), 2026-12-27: n failures of each origin in one queue
+    # propagate just one guard and cause one more failure in the outer queue.
+    module = oracle.curry.compile(r'''
+import Control.SetFunctions
+arms :: Int -> Bool -> Bool -> Bool
+arms n a b = if n == 1 then a ? b else (a ? b) ? arms (n-1) a b
+outer n = isEmpty (set1 (\a -> isEmpty (set2 (arms n) a failed)) failed)
+''')
+    for n in (8, 16):
+      rts = rt.RuntimeState(cytest.raw.interp(), cytest.raw.expr(module.outer, n))
+      try:
+        self.assertEqual(list(rts.generate_values()), [])
+        counts = rt.checker_counts(rts)
+        self.assertEqual(counts['failure_records'], 2 * n + 1)
+        self.assertEqual(counts['capsule_ends'], 2)
+        self.assertEqual(counts['failure_guard_wrappers'], 1)
+        self.assertLessEqual(counts['steps'], 10 * n + 30)
+      finally:
+        rts.close()
+
   @cytest.with_flags(interpret='all', jit='off', search='dfs', checker=True)
   def test_failure_work(self):
     from curry.backends.cxx import curryrtbindings as rt

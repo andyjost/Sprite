@@ -111,13 +111,9 @@ namespace curryrt { inline namespace
       // is a failure when the capsule produced no value and recorded some
       // outside failure, whatever inside failures it recorded (D45,
       // 2026-10-25); the list ends otherwise, so an empty set is a value.
-      // (d3): the failure goes under the guards of the enclosing sets that
-      // the recorded failures
-      // at the innermost level crossed (Queue::failure_guards, the one
-      // place of that choice), so an enclosing set function whose argument
-      // the failure came from fails in turn when it demands it, and a
-      // failure that crossed the guard of this set alone is a plain
-      // failure of the enclosing configuration.
+      // Rule (a), 2026-12-27: propagate every enclosing guard crossed
+      // by a recorded outside failure. The failure is plain only when
+      // none of the records names an enclosing set.
       Queue * const Q = seteval->queue;
       Node * written = nil();
       if(Q->fails_at_end())
