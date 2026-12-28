@@ -340,7 +340,7 @@ class TestKnownGood(CheckerTestCase):
     '''The probes of the failure rule in its deferred form.'''
     values = self.module_goals('SetFunctionsFailures', FAILURES_GOALS)
     self.assertEqual(values['t1'], ['[True]'])
-    self.assertEqual(values['level'], ['[]'])
+    self.assertEqual(values['level'], [])  # rule (a), 2026-12-27
 
   def test_setfunction_bindings(self):
     values = self.module_goals('SetFunctionsBindings')
@@ -510,7 +510,7 @@ class TestKnownGoodInterpreted(cytest.TestCase):
         "out.update(module_goals('SetFunctionsFailures', FAILURES_GOALS))"
       )
     self.assertEqual(values['t1'], ['[True]'])
-    self.assertEqual(values['level'], ['[]'])
+    self.assertEqual(values['level'], [])  # rule (a), 2026-12-27
 
   def test_setfunction_bindings(self):
     values = self.both_ways("out.update(module_goals('SetFunctionsBindings'))")
@@ -927,7 +927,7 @@ class TestFreeVariables(CheckerTestCase):
 
 
 class TestSetFunctions(CheckerTestCase):
-  '''RI S0, S-split, and the failure rule F2 (d1), (d2), (d3).'''
+  '''RI S0, S-split, and the failure rule F2 (d1), (d2), (a).'''
   def test_escape_set_holds_argument_derived_identifiers(self):
     '''A pull-tab across a box inserts the identifier into the escape set
     of the set (def:s-pull); the identifier must be argument-derived for
@@ -1122,17 +1122,19 @@ class TestSetFunctions(CheckerTestCase):
   def test_capsule_end(self):
     '''F2 (d2): the capsule is a failure when it produced no value,
     recorded some outside failure, whatever inside failures it recorded
-    (D45), and the empty set otherwise.  F2 (d3): the failure goes under the
-    guards of the records at the least level, together.'''
+    (D45), and the empty set otherwise.'''
     cb = _cb()
     rts = _state(_node(1))
     outer = cb.checker_debug_push_capsule(rts, _node(1))
-    inner = cb.checker_debug_push_capsule(rts, _node(2))
+    middle = cb.checker_debug_push_capsule(rts, _node(2))
+    inner = cb.checker_debug_push_capsule(rts, _node(3))
     try:
       check = lambda *args: cb.checker_debug_check_capsule_end(rts, *args)
       check(0, False, [], None)
       check(0, False, [(0, [])], [])
-      check(0, False, [(1, [1]), (0, [])], [])
+      # rule (a), 2026-12-27: keep every enclosing guard, regardless of level.
+      check(0, False, [(1, [1]), (0, [])], [1])
+      check(0, False, [(1, [1]), (2, [2])], [2, 1])
       check(0, False, [(1, [1])], [1])
       check(1, False, [(1, [1])], None)
       check(0, True, [], None)
@@ -1144,12 +1146,13 @@ class TestSetFunctions(CheckerTestCase):
         check(1, False, [(1, [1])], [1])
       with self.assertRaisesRegex(cb.InvariantViolation, r'F2 \(d2\).*an inside failure.*wrote the empty set'):
         check(0, True, [(1, [1])], None)
-      with self.assertRaisesRegex(cb.InvariantViolation, r'F2 \(d3\).*least level 0'):
-        check(0, False, [(1, [1]), (0, [])], [1])
+      with self.assertRaisesRegex(cb.InvariantViolation, r'F2 \(a\).*outside failures name sets'):
+        check(0, False, [(1, [1]), (0, [])], [])
     finally:
       cb.checker_debug_pop_capsule(rts)
       cb.checker_debug_pop_capsule(rts)
-      del inner, outer
+      cb.checker_debug_pop_capsule(rts)
+      del inner, middle, outer
 
 
 class TestNeededness(CheckerTestCase):
