@@ -1,7 +1,7 @@
-#include <algorithm>
 #include <cassert>
 #include "curryrt/graph/memory.hpp"
 #include "curryrt/state/queue.hpp"
+#include <unordered_set>
 #include <vector>
 
 namespace curryrt
@@ -164,20 +164,16 @@ namespace curryrt
       ++C->holders;
   }
 
-  // The level choice of rule (d3); see the declaration.
+  // Keep first occurrence order, but never let a nearer failure erase
+  // an enclosing guard crossed by another alternative.
   std::vector<Set *> failure_guards(std::vector<FailureRecord> const & records)
   {
     std::vector<Set *> guards;
-    if(records.empty())
-      return guards;
-    size_t least = records.front().level;
+    std::unordered_set<Set *> seen;
     for(FailureRecord const & record: records)
-      least = std::min(least, record.level);
-    for(FailureRecord const & record: records)
-      if(record.level == least)
-        for(Set * set: record.guards)
-          if(std::find(guards.begin(), guards.end(), set) == guards.end())
-            guards.push_back(set);
+      for(Set * set: record.guards)
+        if(seen.insert(set).second)
+          guards.push_back(set);
     return guards;
   }
 

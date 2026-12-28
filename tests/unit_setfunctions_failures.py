@@ -16,12 +16,10 @@ capsules; a failure that crossed no guard is the function's own, and the
 capsule records an inside failure.  (d2) When the queue of the capsule is
 empty, the capsule is a failure when it produced no value and recorded
 some outside failure, whatever inside failures it recorded (D45); its set
-stands otherwise, empty or not.  (d3) The failure goes under the guards of the
-records at the innermost level (the failures that entered the chain
-innermost; deviation 147 of the README of the Lean development), together,
-so it escapes to the capsule whose argument it came from; a failure that
-crossed the guard of the capsule alone is a plain failure of the enclosing
-configuration.  record_failure (state/rts_setfunctions.cpp) makes the
+stands otherwise, empty or not.  Under rule (a), 2026-12-27, the failure
+keeps the enclosing guards of all outside records.  Only when none names
+an enclosing guard is it a plain failure of the enclosing configuration.
+record_failure (state/rts_setfunctions.cpp) makes the
 record, and allValues (currylib/setfunctions.cpp) gives the verdict.
 
 Before the 2026-10-12 deferred rule the runtime failed at the first boxed
@@ -146,9 +144,8 @@ class TestOneCapsule(GoalsCase):
 
 class TestNestedCapsules(GoalsCase):
   '''
-  Two capsules.  The level of a failure through both (level, levelB: the
-  records at the innermost level decide, so the inner capsule is a plain
-  failure and the outer set is empty), the outer argument alone demanded
+  Two capsules.  Competing failures (level, levelB: the outer argument's
+  failure escapes both capsules in either order), the outer argument alone demanded
   inside the inner capsule (levelC: both capsules fail), the inner
   capsule's own argument inside a total outer one (level2), an inside
   failure of the inner function under the box of the outer argument
@@ -158,8 +155,8 @@ class TestNestedCapsules(GoalsCase):
   failure goes under the outer guard, where the outer capsule fails too.
   '''
   EXPECTED = {
-      'level': ['[]']
-    , 'levelB': ['[]']
+      'level': []  # rule (a), 2026-12-27: the outside cause wins.
+    , 'levelB': []  # rule (a), 2026-12-27: reversing the arms still fails.
     , 'levelC': []
     , 'level2': ['[]']
     , 'ownflag': ['[0]']
@@ -183,7 +180,7 @@ class TestNestedCapsules(GoalsCase):
 class TestChecker(cytest.TestCase):
   '''
   The goals under the checker: the values are the same, and no invariant
-  is reported (the checks F2 (d1), (d2) and (d3) of the record).
+  is reported (the checks F2 (d1), (d2) and (a) of the record).
   '''
   @classmethod
   def setUpClass(cls):
@@ -194,5 +191,6 @@ class TestChecker(cytest.TestCase):
     self.assertEqual(run_child(expected, checker=True), expected)
 
   def test_nested_capsules(self):
+    # rule (a), 2026-12-27: level and levelB also fail under the checker.
     expected = dict(TestNestedCapsules.EXPECTED)
     self.assertEqual(run_child(expected, checker=True), expected)

@@ -23,14 +23,10 @@ namespace curryrt
     std::vector<Set *> guards;
   };
 
-  // Rule (d3) of the failure rule F2: the guards of the failure a capsule
-  // with the outside failures ``records`` becomes.  This is the one place
-  // that chooses the records: the records at the least level (the
-  // failures that entered the chain innermost; deviation 147 of the
-  // README of the Lean development), and the union of their guards.  A
-  // record of level zero makes a plain failure, which escapes to no
-  // enclosing capsule.  Queue::failure_guards and the checker
-  // (Checker::check_capsule_end) call it.
+  // Rule (a), 2026-12-27: a failed capsule keeps the union of the
+  // enclosing guards of all its outside failures. A failure local to
+  // the enclosing capsule cannot mask a failure of its argument.
+  // Queue::failure_guards and Checker::check_capsule_end share this rule.
   std::vector<Set *> failure_guards(std::vector<FailureRecord> const & records);
 
   // A queue of configurations.  The queue owns its configurations: pop_front
@@ -107,7 +103,7 @@ namespace curryrt
     {
       return this->produced == 0 && !this->outside_failures.empty();
     }
-    // Rule (d3): the guards of the failure the capsule becomes
+    // Rule (a): the guards of the failure the capsule becomes
     // (curryrt::failure_guards over outside_failures).
     std::vector<Set *> failure_guards() const;
 
