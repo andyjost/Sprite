@@ -230,11 +230,17 @@ valuesOf (Values s) = s
 
 ------------------------------------------------------------------------
 --- Returns the values in ascending order, each once.
+--- As for `sortValues`, `<=` must be a total order on the type, which
+--- it is not for `Float` with NaN.
+--- Evaluates the whole multiset and uses O(n log n) comparisons for n members.
 distinctValues :: Ord a => Values a -> [a]
 distinctValues = distinctValuesBy (<=)
 
---- Returns one representative of each class in order under the given total
---- preorder, which ties `x` and `y` when both `leq x y` and `leq y x` hold.
+--- Returns each value once in the given order.
+--- To ensure that the result is independent of the evaluation order,
+--- the given ordering must be a total order (reflexive, antisymmetric,
+--- transitive and total).
+--- The result is defined only for such an order.
 distinctValuesBy :: (a -> a -> Bool) -> Values a -> [a]
 distinctValuesBy leq s = case sortValuesBy leq s of
   []     -> []

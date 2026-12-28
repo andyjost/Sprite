@@ -107,11 +107,17 @@ Set functions
 A set function collects the values of a function, so a program can ask
 whether a search has a value or which is the smallest, without leaving
 the program.  A value may occur more than once in the collection; how
-often is not specified.  ``isEmpty``, ``notEmpty``, ``distinctValues``,
-``minValue`` and ``maxValue`` do not depend on how often a value occurs.
-Use ``distinctValues`` to list each value once in ascending order.  When
-folding, use an operation for which extra copies make no difference, or
-fold over ``distinctValues``.
+often is not specified.  ``isEmpty``, ``notEmpty``, ``minValue`` and
+``maxValue`` do not depend on how often a value occurs.
+``distinctValues`` lists each value once in ascending order when ``<=``
+is a total order on the type, which it is not for ``Float`` with NaN.
+When folding, use an operation for which extra copies make no difference,
+or fold over ``distinctValues``.
+
+Use ``distinctValuesBy`` to list each value once in an order you supply.
+As with ``sortValuesBy``, the ordering must be a total order (reflexive,
+antisymmetric, transitive and total) so the result is independent of the
+evaluation order.  The result is defined only for such an order.
 
 ``set1 f`` is the set function of
 the unary ``f`` and ``set0`` to ``set7`` cover the other arities.  The

@@ -25,6 +25,12 @@ every search uses Sprite's scheduler and value order. ``rewriteAll`` and
 its externals have Curry alternatives under PAKCS.
 Sprite provides weak encapsulation (:ref:`CurryPrimer/Semantics:Set functions`).
 
+``Control.SetFunctions.distinctValuesBy`` lists each value once in the
+given order. As with ``sortValuesBy``, the ordering must be a total order
+(reflexive, antisymmetric, transitive and total) so the result is
+independent of the evaluation order. The result is defined only for such
+an order.
+
 Every module of the Curry library compiles, ships compiled and imports.
 Missing externals refused by the support rule raise the named errors
 listed in :doc:`Compatibility`. Other externals without a primitive in
