@@ -109,12 +109,17 @@ class _Variables:
         if inspect.isa_freevar(held):
           # Preserve the first source identity when markers share an id.
           held_vars.setdefault(inspect.get_freevar_id(held), var)
+        elif held.info is self.interp.backend.fundamental_symbols.PythonFree:
+          # An undemanded marker has no runtime variable id yet.
+          held_vars.setdefault(('marker', held.id()), var)
     self.held = held_vars
 
   def __call__(self, node):
     vid = inspect.get_freevar_id(node)
     if self.held is None:
       self._index()
+    if vid is None:
+      return self.held.get(('marker', node.id()))
     if vid in self.held:
       return self.held[vid]
     if vid not in self.foreign:
