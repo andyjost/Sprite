@@ -166,7 +166,8 @@ class Build:
     self.jobs = jobs
     self.trace = trace
     depends = getattr(module, 'depends', Make.noDepends)
-    self.build = Make.build(module.rule, depends, table, goal)
+    # Share the value, not a goal that reads the rules again on every ask.
+    self.build = ask(Make.build, module.rule, depends, table, goal)
     # The names of the build: the goal, what it reads, and so on.  The
     # targets are the names with a recipe; the rest are sources.
     self.names = ask(Make.names, self.build)

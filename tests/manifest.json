@@ -2830,6 +2830,14 @@
         "tests": 13
       }
     },
+    "unit_issue529.py": {
+      "cxx": {
+        "duration_s": 3.0,
+        "failures": 0,
+        "peak_rss_mb": 256,
+        "tests": 3
+      }
+    },
     "unit_jit.py": {
       "cxx": {
         "duration_s": 8.0,
@@ -3322,6 +3330,16 @@
         "measured_on_mem_gb": 123,
         "peak_rss_mb": 126,
         "tests": 3
+      }
+    },
+    "unit_setfn_guarantee.py": {
+      "cxx": {
+        "duration_s": 19.6,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 200,
+        "tests": 309
       }
     },
     "unit_setfunctions_bindings.py": {

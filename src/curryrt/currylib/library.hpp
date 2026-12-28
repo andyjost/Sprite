@@ -11,6 +11,7 @@ namespace curryrt
   struct InspectWork
   {
     size_t nodes = 0, edges = 0, path_items = 0, guard_items = 0;
+    size_t scan_steps = 0;
     size_t class_items = 0, name_lookups = 0, constructor_lookups = 0, integer_hashes = 0;
     size_t frame_items = 0, path_peak = 0, frames_peak = 0, seen_peak = 0;
   };

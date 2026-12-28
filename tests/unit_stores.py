@@ -488,6 +488,20 @@ assert interp.topython(state.next()) is True
 state.close()
 del goal, state
 pending = rt.gc_configuration_count()
+# Stress has already grown the persistent mark stack to fit this queue.
+# Leave a second, ordinary queue on the runtime root list. Bare choices
+# fork without rewrite safepoints, so its roots take up that spare capacity
+# before the trace reaches SetEval, without priming a still larger stack.
+extra = 0
+if os.environ.get('SPRITE_GC_STRESS') == '1':
+    goal = e.raw_expr(interp, [True])
+    for k in range(pending.bit_length()):
+        goal = e.raw_expr(interp, e.choice(300000+k, goal, goal))
+    other = rt.RuntimeState(interp, goal)
+    del goal
+    assert interp.topython(other.next()) == [True]
+    extra = other.queue_size
+    assert extra == pending
 before = curry.stats()
 
 ctypes.CDLL(None).malloc_trim(0)
@@ -504,23 +518,25 @@ finally:
     resource.setrlimit(resource.RLIMIT_AS, old)
 failure = rt.gc_last_collection()
 assert failed and failure['marked'] > 0, (failed, failure)
-assert 0 < failure['configurations_pushed'] < pending, failure
+assert extra < failure['configurations_pushed'] < extra + pending, failure
 
 scans = []
 for _ in range(2):
     rt.gc_collect()
     retry = rt.gc_last_collection()
-    row = [pending, failure['marked'], failure['configurations_pushed'],
-        retry['marked'], retry['configurations_pushed'],
+    row = [pending, failure['marked'], failure['configurations_pushed'] - extra,
+        retry['marked'], retry['configurations_pushed'] - extra,
         retry['queues_destroyed'], retry['configurations_destroyed']]
     print(json.dumps(row), flush=True)
     # Stop before dereferencing the freed queue on a broken collector.
-    assert retry['configurations_pushed'] == pending, row
+    assert retry['configurations_pushed'] == extra + pending, row
     assert retry['queues_destroyed'] == retry['configurations_destroyed'] == 0, row
     scans.append(row)
 assert scans[0] == scans[1], scans
 after = curry.stats()
 assert (before['steps'], before['forks']) == (after['steps'], after['forks'])
+if extra:
+    other.close()
 state = rt.RuntimeState(interp, rt.make_node(prelude.head,
     rt.make_node(prelude.tail, values)))
 assert interp.topython(state.next()) is True

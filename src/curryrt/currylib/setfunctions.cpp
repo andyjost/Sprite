@@ -111,13 +111,9 @@ namespace curryrt { inline namespace
       // is a failure when the capsule produced no value and recorded some
       // outside failure, whatever inside failures it recorded (D45,
       // 2026-10-25); the list ends otherwise, so an empty set is a value.
-      // (d3): the failure goes under the guards of the enclosing sets that
-      // the recorded failures
-      // at the innermost level crossed (Queue::failure_guards, the one
-      // place of that choice), so an enclosing set function whose argument
-      // the failure came from fails in turn when it demands it, and a
-      // failure that crossed the guard of this set alone is a plain
-      // failure of the enclosing configuration.
+      // Rule (a), 2026-12-27: propagate every enclosing guard crossed
+      // by a recorded outside failure. The failure is plain only when
+      // none of the records names an enclosing set.
       Queue * const Q = seteval->queue;
       Node * written = nil();
       if(Q->fails_at_end())
@@ -337,7 +333,13 @@ namespace curryrt { inline namespace
     // The set and the queue register themselves with the collector, which
     // frees them when no node reaches them; see gc/wdgc.cpp.
     Set * new_set = new Set();
-    Node * goal = partial->materialize();
+    // setN need not saturate its function. In that case the goal is
+    // already a value: copy the supplied slots under the ordinary partial
+    // table, retaining the missing count. Only a complete call can supply
+    // every successor of the head (#529).
+    Node * goal = partial->complete()
+        ? partial->materialize()
+        : Node::create(partapplic_info(partial->nargs()), _1.target->successors());
     auto const arity = goal->info->arity;
     for(index_type i=0; i<arity; ++i)
     {

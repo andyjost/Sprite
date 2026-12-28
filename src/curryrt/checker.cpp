@@ -2424,13 +2424,10 @@ namespace curryrt
         );
   }
 
-  // The end of a capsule, rules (d2) and (d3): the capsule is a failure
+  // The end of a capsule, rules (d2) and (a): the capsule is a failure
   // when it produced no value and recorded some outside failure, whatever
   // inside failures it recorded (D45, 2026-10-25), and the empty list
-  // otherwise; the failure goes under the guards of the sets of the
-  // records at the least level, the failures
-  // that entered the chain innermost (deviation 147 of the README of the
-  // Lean development), together.
+  // otherwise; the failure retains all recorded enclosing guards.
   void Checker::capsule_end(Queue * Q, Node * written)
   {
     this->check_capsule_end(
@@ -2446,10 +2443,14 @@ namespace curryrt
     ++this->counts["capsule_ends"];
     bool const expected = produced == 0 && !outside_failures.empty();
     SetList guards;
+    std::unordered_set<Set *> seen;
     Node * node = written;
     while(node && node->info->tag == T_SETGRD)
     {
-      add(guards, NodeU{node}.setgrd->set);
+      ++this->counts["failure_guard_wrappers"];
+      Set * set = NodeU{node}.setgrd->set;
+      if(seen.insert(set).second)
+        guards.push_back(set);
       node = NodeU{node}.setgrd->value;
     }
     bool const failed = node && node->info->tag == T_FAIL;
@@ -2465,23 +2466,15 @@ namespace curryrt
         );
     if(!failed)
       return;
-    // The choice of the records is the runtime's own (curryrt::failure_guards
-    // of state/queue.cpp): the check pins the verdict to that one place.
-    size_t least = outside_failures.front().level;
-    for(FailureRecord const & r: outside_failures)
-      least = std::min(least, r.level);
-    SetList innermost;
-    for(Set * set: curryrt::failure_guards(outside_failures))
-      add(innermost, set);
-    bool same = innermost.size() == guards.size();
-    for(Set * set: guards)
-      same = same && contains(innermost, set);
-    if(!same)
+    auto const required = curryrt::failure_guards(outside_failures);
+    if(required.size() != guards.size() ||
+       !std::all_of(required.begin(), required.end(),
+                    [&](Set * set) { return seen.count(set); }))
       this->violation(
-          "F2 (d3)", "capsule end"
+          "F2 (a)", "capsule end"
         , record + ", and wrote the failure under the guards of sets "
-          + this->set_names(guards) + " where the records at the least level "
-          + std::to_string(least) + " name sets " + this->set_names(innermost)
+          + this->set_names(guards) + " where the outside failures name sets "
+          + this->set_names(required)
         , nullptr
         );
   }

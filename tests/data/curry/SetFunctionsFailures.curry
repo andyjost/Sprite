@@ -50,12 +50,10 @@ g a = 1 ? (a + 1)
 valThenFail :: [Int]
 valThenFail = sortValues (set1 g failed)
 
--- level, levelB: the level of a failure through two capsules.  The inner
--- capsule records the failure of the outer argument (it entered the chain
--- at the outer capsule) and the failure of its own argument; the records
--- at the innermost level decide (rule (d3)), so the inner capsule is a
--- plain failure, an inside failure of the outer function: [].  The two
--- orders of the alternatives of h must agree.
+-- level, levelB (rule (a), 2026-12-27): the inner capsule records the
+-- failure of the outer argument and the failure of its own argument.
+-- It keeps the outer guard, so both capsules fail. No value in either
+-- order of the alternatives of h.
 h :: Bool -> Bool -> Bool
 h a b = a ? b
 
@@ -108,8 +106,8 @@ ownflag = sortValues (set1 id sizeG)
 -- inner capsule boxes a under its own guard, over the guard of the outer
 -- argument.  The inner capsule meets the failure as an outside failure
 -- that entered the chain at the outer level, has no value and no inside
--- failure, so it fails, and the failure goes under the outer guard (the
--- record at the innermost level), where the outer capsule fails in turn.
+-- failure, so it fails, and the failure goes under the outer guard,
+-- where the outer capsule fails in turn.
 -- No value, as before the lift, when the inner capsule met the failure
 -- through the outer guard alone.
 set0Inner :: [[Int]]
