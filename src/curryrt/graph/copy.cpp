@@ -124,6 +124,7 @@ namespace curryrt
       ForwardMemo forwards;
       // The number of free variables copied.
       size_t      freevars = 0;
+      bool share_markers = false;
 
       ResultStrings * strings = nullptr;
       bool partial_string = false;
@@ -260,7 +261,9 @@ namespace curryrt
                 break;
               }
             }
-            if(is_shared(node))
+            // A partial application can still hold Python's allocator.
+            // Keep its identity in the result just as for a realized variable.
+            if(is_shared(node) || (share_markers && node->info == &PythonFree_Info))
             {
               // The value shares the node of a free variable.  It still
               // counts: a later goal that holds the value must find the
@@ -328,6 +331,9 @@ namespace curryrt
       )
     {
       GraphCopier<Skipper> copier(memo, skipgrd);
+      // Only make_value requests a variable count. Capsule results and
+      // ordinary graph copies keep their own unevaluated computations.
+      copier.share_markers = freevars && !skipgrd;
       Expr value{copier(expr), expr.kind};
       if(freevars)
         *freevars += copier.freevars;
@@ -346,6 +352,7 @@ namespace curryrt
   {
     memo_type memo;
     GraphCopier<SkipFwd, true> copier(memo);
+    copier.share_markers = true;
     copier.strings = &strings;
     Expr value{copier(expr), expr.kind};
     freevars += copier.freevars;
