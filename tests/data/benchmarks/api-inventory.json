@@ -746,8 +746,7 @@
     "probes": [
       "values-equality",
       "values-iterate",
-      "values-distinct",
-      "values-distinct-by"
+      "values-distinct"
     ]
   },
   "Values.__bool__": {

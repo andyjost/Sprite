@@ -20,7 +20,7 @@ if 'PYTHON_GIL' in os.environ:
 # and update the hash here.
 PINNED_SHA256 = {
     'Prelude'              : '0e80d110de5e2d33f6d270df7549cd56b89c22a3c81d0596261d5c56c5d4b4e4'
-  , 'Control.SetFunctions' : '01780fa58ffb364aef47d6962d2fd3f226ae714821e259c335bddbe2a787b71d'
+  , 'Control.SetFunctions' : 'b0e32c706ba17c58155a24fbd3ac61a7aaccde2e6d918abea8fdaa29b7bac298'
   , 'Data.Char'            : 'f4d64684dff42c64eaeb62e0fe32b2cd2bf56a548913a674bc448cf9519e25f7'
   , 'Data.Either'          : '48d4a26127999f6a67e56fa23dc67d3efedc302b9b4dee002ce9c3e22ea5cc57'
   , 'Data.Function'        : '1c73aa4fde467d8017dbaa7be047fad96a19c0d35ae1bc774c1f00eaaf6f5182'

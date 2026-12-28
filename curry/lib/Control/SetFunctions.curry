@@ -8,7 +8,7 @@ module Control.SetFunctions
   , foldValues, filterValues
   , minValue, minValueBy, maxValue, maxValueBy
   , values2list, printValues, sortValues, sortValuesBy
-  , distinctValues, distinctValuesBy
+  , distinctValues
   ) where
 
 import Data.List ( delete, minimum, minimumBy, maximum, maximumBy, sortBy )
@@ -234,18 +234,10 @@ valuesOf (Values s) = s
 --- it is not for `Float` with NaN.
 --- Evaluates the whole multiset and uses O(n log n) comparisons for n members.
 distinctValues :: Ord a => Values a -> [a]
-distinctValues = distinctValuesBy (<=)
-
---- Returns each value once in the given order.
---- To ensure that the result is independent of the evaluation order,
---- the given ordering must be a total order (reflexive, antisymmetric,
---- transitive and total).
---- The result is defined only for such an order.
-distinctValuesBy :: (a -> a -> Bool) -> Values a -> [a]
-distinctValuesBy leq s = case sortValuesBy leq s of
+distinctValues s = case sortValues s of
   []     -> []
   (x:xs) -> x : more x xs
  where
   more _ [] = []
-  more x (y:ys) | leq y x   = more x ys
+  more x (y:ys) | y <= x    = more x ys
                 | otherwise = y : more y ys

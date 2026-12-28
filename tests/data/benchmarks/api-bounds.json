@@ -137,10 +137,6 @@
     "bound": "O(n log n)",
     "status": "met"
   },
-  "values-distinct-by": {
-    "bound": "O(n log n)",
-    "status": "met"
-  },
   "char": {
     "bound": "O(n)",
     "status": "met"
