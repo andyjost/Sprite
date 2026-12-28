@@ -26,6 +26,10 @@ class TestIssue447(cytest.TestCase):
     check(*(capture(P.Just(v), 'Maybe Bool') for v in (x, x, y)))
     self.assertEqual(curry.eval(P.id(a), search=search).one(), a)
 
+    ground, same = capture(True), capture(True)
+    self.assertEqual(ground, same)
+    self.assertEqual(hash(ground), hash(same))
+
     # Ordinary Curry unknown is a computation, not a Python marker.
     ordinary, other = capture(P.unknown), capture(P.unknown)
     self.assertEqual(str(ordinary), 'const unknown')
@@ -50,6 +54,12 @@ class TestIssue447(cytest.TestCase):
 
   @cytest.with_flags(interpret='off', jit='off')
   def test_compiled(self):
+    for search in ('fair', 'dfs'):
+      with self.subTest(search=search):
+        self.check_captures(search)
+
+  @cytest.with_flags(interpret='all', jit='eager')
+  def test_eager(self):
     for search in ('fair', 'dfs'):
       with self.subTest(search=search):
         self.check_captures(search)
