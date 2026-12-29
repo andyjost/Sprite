@@ -81,8 +81,11 @@ ordered same n = map (\\(Key x) -> x) (distinctValues (sample same n))
 sortedOnly :: Bool -> Int -> [Int]
 sortedOnly same n = map (\\(Key x) -> x) (sortValues (sample same n))
 ''', name='CountDistinct')
+    # Stress marks and verifies the growing live heap after every rewrite.
+    # Keep both sizes that check the exact comparison count against sortValues.
+    sizes = (512, 1024) if cytest.GC_STRESS else (512, 1024, 50000, 100000)
     for same in (False, True):
-      for n in (512, 1024, 50000, 100000):
+      for n in sizes:
         with self.subTest(same=same, n=n):
           comparisons = 0
           result = curry.eval(m.ordered(same, n)).one()
