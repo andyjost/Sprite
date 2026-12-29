@@ -27,11 +27,15 @@ class CountingConverter(ToPython):
 
 
 class TestIssue471(cytest.TestCase):
+  def setUp(self):
+    # Compiled objects stay mapped by name across interpreter resets.
+    self.name = 'MixedSharing_' + self._testMethodName
+
   @cytest.hardreset
   def test_both_orders(self):
-    for flags in ({}, dict(interpret='all', jit='off')):
+    for name, flags in (('MixedSharing', {}), (self.name, dict(interpret='all', jit='off'))):
       curry.reset(**flags)
-      M = curry.compile(SOURCE, name='MixedSharing')
+      M = curry.compile(SOURCE, name=name)
       for goal, reverse in ((M.mix, False), (M.other, True)):
         with self.subTest(flags=flags, reverse=reverse):
           term = goal((91827, 91828))
@@ -41,7 +45,7 @@ class TestIssue471(cytest.TestCase):
           self.assertIs(pair, box.args[0])
 
   def test_fields_and_equal_but_distinct_pairs(self):
-    M = curry.compile(SOURCE, name='MixedSharing')
+    M = curry.compile(SOURCE, name=self.name)
     interp = cytest.raw.interp()
     p = cytest.raw.expr((91827, 91828))
     q = cytest.raw.expr((91827, 91828))
@@ -50,7 +54,7 @@ class TestIssue471(cytest.TestCase):
     # p is encountered directly first, q through the constructor first.
     root = cytest.raw.expr((p, fields, q))
     ty, _ = parse_type(interp,
-        '((Int, Int), MixedSharing.Fields (Int, Int), (Int, Int))')
+        f'((Int, Int), {M.__name__}.Fields (Int, Int), (Int, Int))')
     for native in (False, True):
       with self.subTest(native=native):
         a, record, b = ToPython(interp=interp, native=native)(root, typeexpr=ty)
@@ -61,13 +65,13 @@ class TestIssue471(cytest.TestCase):
         self.assertIs(record.args[2], a)
 
   def test_type_and_result_isolation(self):
-    M = curry.compile(SOURCE, name='MixedSharing')
+    M = curry.compile(SOURCE, name=self.name)
     interp = cytest.raw.interp()
     pair = cytest.raw.expr(([], 91827))
     fields = cytest.raw.expr(M.Fields, pair, pair, pair)
     root = cytest.raw.expr((pair, fields, pair))
     ty, _ = parse_type(interp,
-        '(([Int], Int), MixedSharing.Fields ([Int], Int), (String, Int))')
+        f'(([Int], Int), {M.__name__}.Fields ([Int], Int), (String, Int))')
     for native in (False, True):
       convert = ToPython(interp=interp, native=native)
       direct, record, text = convert(root, typeexpr=ty)
@@ -81,7 +85,7 @@ class TestIssue471(cytest.TestCase):
       self.assertEqual(again, ([], 91827))
 
   def test_unshared_work(self):
-    M = curry.compile(SOURCE, name='MixedSharing')
+    M = curry.compile(SOURCE, name=self.name)
     interp = cytest.raw.interp()
     for n in (100, 1000):
       expected = [(i, i + 1) for i in range(10000, 10000 + 2*n, 2)]
@@ -93,7 +97,7 @@ class TestIssue471(cytest.TestCase):
       self.assertEqual(convert.visits, 0)
 
       boxes = [cytest.raw.expr(M.Box, p) for p in pairs]
-      ty, _ = parse_type(interp, '[MixedSharing.Box]')
+      ty, _ = parse_type(interp, f'[{M.__name__}.Box]')
       convert = CountingConverter(interp=interp)
       result = convert(cytest.raw.expr(boxes), typeexpr=ty)
       self.assertEqual([r.args[0] for r in result], expected)
@@ -101,9 +105,9 @@ class TestIssue471(cytest.TestCase):
       self.assertLessEqual(convert.visits, 1 + 4*n)
 
   def test_shared_depth_and_length(self):
-    M = curry.compile(SOURCE, name='MixedSharing')
+    M = curry.compile(SOURCE, name=self.name)
     interp = cytest.raw.interp()
-    ty, _ = parse_type(interp, '((Int, Int), MixedSharing.Tree, [(Int, Int)])')
+    ty, _ = parse_type(interp, f'((Int, Int), {M.__name__}.Tree, [(Int, Int)])')
     p = cytest.raw.expr((91827, 91828))
     for n in (32, 64, 100000):
       tree = cytest.raw.expr(M.Tip, p)
