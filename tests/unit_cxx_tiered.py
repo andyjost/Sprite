@@ -1183,12 +1183,24 @@ assert Cpp2So(curry._interpreter_).format_version(%r) is not None
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=TIMEOUT)
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
     self.assertTrue(os.path.isfile(self.sofile(name)))
-class TestPrograms(cytest.TestCase):
-  '''
-  A fresh copy of a benchmark program under sprite-exec: the values and the
-  steps of the compiled code, and no object left behind by a program that
-  ends before its compile.
-  '''
+
+
+# Apply the result inside sprite-exec's program_warnings context, before
+# --stats cancels unfinished jobs. The child timeout bounds the wait (#516).
+WAIT_FOR_COMPILE = '''
+import curry, sys
+from curry.__main__ import Main, PROGRAM_NAME
+
+class WaitForCompile(Main):
+  def run(self, args):
+    super().run(args)
+    curry.wait()
+
+WaitForCompile(PROGRAM_NAME)(sys.argv[1:])
+'''
+
+
+class ProgramTestCase(cytest.TestCase):
   def setUp(self):
     super().setUp()
     self.tmpdir = tempfile.mkdtemp(prefix='sprite-tiered-exec-')
@@ -1197,7 +1209,7 @@ class TestPrograms(cytest.TestCase):
     shutil.rmtree(self.tmpdir, ignore_errors=True)
     super().tearDown()
 
-  def run_child(self, program, mode, currypath, **extra):
+  def run_child(self, program, mode, currypath, wait_for_compile=False, **extra):
     # The child collects at every step only when asked: a program of a few
     # million steps does not end in time otherwise.
     env = dict(os.environ)
@@ -1205,17 +1217,36 @@ class TestPrograms(cytest.TestCase):
     env['CURRYPATH'] = currypath
     env.pop('SPRITE_GC_STRESS', None)
     env.update(extra)
-    cmd = cytest.limit_prefix(ADDRESS_SPACE, TIMEOUT) + [
-        *cytest.tool_command([config.installed_path('bin', 'sprite-exec')]), '--stats', '-m', program
-      ]
+    driver = ([sys.executable, '-c', WAIT_FOR_COMPILE] if wait_for_compile else
+              cytest.tool_command([config.installed_path('bin', 'sprite-exec')]))
+    cmd = cytest.limit_prefix(ADDRESS_SPACE, TIMEOUT) + driver + ['--stats', '-m', program]
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=TIMEOUT)
     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
     self.last_stderr = proc.stderr
-    stats = dict(
+    self.last_stats = dict(
         item.split('=', 1)
           for item in proc.stderr.strip().splitlines()[-1].split()
       )
-    return proc.stdout.strip(), int(stats['steps'])
+    return proc.stdout.strip(), int(self.last_stats['steps'])
+
+  def run_failed_compile(self, program, mode, **extra):
+    actual = self.run_child(program, mode, self.tmpdir, wait_for_compile=True,
+                            CXXFLAGS=BAD_CXXFLAGS, **extra)
+    stderr = self.last_stderr
+    self.assertEqual(sum('WARNING:' in line and 'stays interpreted' in line
+        for line in stderr.splitlines()), 1, stderr)
+    self.assertIn('no-such-flag-of-sprite', stderr)
+    self.assertEqual(self.last_stats['swapped'], '0', stderr)
+    self.assertEqual(self.last_stats['failed_compiles'], '1', stderr)
+    return actual
+
+
+class TestPrograms(ProgramTestCase):
+  '''
+  A fresh copy of a benchmark program under sprite-exec: the values and the
+  steps of the compiled code, and no object left behind by a program that
+  ends before its compile.
+  '''
 
   def test_fresh_program(self):
     expected = self.run_child('Fib', 'off', BENCHMARKS)
@@ -1231,24 +1262,9 @@ class TestPrograms(cytest.TestCase):
     self.assertTrue(os.path.exists(os.path.splitext(sofile)[0] + '.img'))
 
   def test_failed_compile_is_logged(self):
-    # A compile that fails during the evaluation of a program is reported
-    # on the standard error of sprite-exec, once, and counted in the stats
-    # line; the program ends with the values of the interpreter.  Tak1
-    # runs long enough for the child to fail first.
     expected = self.run_child('Tak1', 'off', BENCHMARKS)
     shutil.copy(os.path.join(BENCHMARKS, 'Tak1.curry'), self.tmpdir)
-    actual = self.run_child(
-        'Tak1', 'cxx', self.tmpdir, CXXFLAGS=BAD_CXXFLAGS
-      )
-    self.assertEqual(actual, expected)
-    stderr = self.last_stderr
-    self.assertIn('WARNING:', stderr)
-    self.assertEqual(sum('WARNING:' in line and 'stays interpreted' in line
-        for line in stderr.splitlines()), 1, stderr)
-    self.assertIn('no-such-flag-of-sprite', stderr)
-    stats = stderr.strip().splitlines()[-1]
-    self.assertIn(' swapped=0 ', stats)
-    self.assertIn(' failed_compiles=1', stats)
+    self.assertEqual(self.run_failed_compile('Tak1', 'cxx'), expected)
 
 
 # The sequence of the API study's probe (P55) for a child process: the

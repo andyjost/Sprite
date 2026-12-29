@@ -2850,6 +2850,16 @@
         "tests": 13
       }
     },
+    "unit_issue516.py": {
+      "cxx": {
+        "duration_s": 7.5,
+        "failures": 0,
+        "measured_on_cores": 24,
+        "measured_on_mem_gb": 123,
+        "peak_rss_mb": 244,
+        "tests": 1
+      }
+    },
     "unit_issue529.py": {
       "cxx": {
         "duration_s": 3.0,
