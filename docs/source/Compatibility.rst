@@ -72,9 +72,10 @@ functions as weak encapsulation too.
 Global state with Data.Global
 -----------------------------
 
-Sprite supports ``Data.Global`` from the ``global`` package under the
-discipline of that package.
-Declare a global at the top level and give it a ground initial value.
+Sprite supports temporary globals from ``Data.Global`` in the ``global``
+package under the discipline of that package.
+Declare a global at the top level with a closed, ground initial value,
+such as ``0``, ``[]``, ``Nothing`` or ``False``.
 For a temporary global, use its qualified name as the key and a concrete
 type. The `package documentation
 <https://cpm.curry-lang.org/DOC/global-3.2.0/Data.Global.html>`_ describes
@@ -87,8 +88,12 @@ this interface:
     counter :: GlobalT Int
     counter = globalT "Example.counter" 0
 
-Sprite requires a closed initializer for ``globalT``. If the initializer
-reaches a caller's choice, binding or free variable, Sprite raises
+A helper passing its caller's lazy computation to ``globalT`` is outside
+the guarantee, even before a free variable is visible. Top-level syntax
+alone is insufficient. A shared computation that can produce a free
+variable can yield a value, a named error or a suspension depending on
+evaluation order (#451).
+Detected dependencies on a caller's choice, binding or free variable raise
 ``EvaluationError`` with the key's name. A second definition of a key must
 give the same initial value or raise the same error. One ground value becomes the
 initial value; no value fails; multiple values raise an error with the
