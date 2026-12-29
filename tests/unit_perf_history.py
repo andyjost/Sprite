@@ -741,10 +741,25 @@ class TestWorkflow(unittest.TestCase):
 
   def test_workflow(self):
     text = read(WORKFLOW)
+    triggers = re.split(r'\n\w', text.split('\non:', 1)[1], maxsplit=1)[0]
+    self.assertIn("\n  schedule:\n    - cron: '17 5 * * *'\n", triggers)
+    self.assertIn('\n  workflow_dispatch:\n', triggers)
+    jobs = text.split('\njobs:', 1)[1]
+    job = re.split(r'\n  [\w-]+:', jobs.split('\n  perf:\n', 1)[1], maxsplit=1)[0]
+    self.assertNotRegex(job, r'(?m)^    if *:')
+    steps = job.split('\n    steps:', 1)[1].split('\n      - ')[1:]
+    publish = [s for s in steps if s.startswith('name: Append the records to the history\n')]
+    self.assertEqual(len(publish), 1)
+    # Count indented continuation lines as part of the condition.
+    self.assertEqual(
+        re.findall(r'^        if *: *(.*(?:\n {9}.*)*)', publish[0], re.M)
+      , ["github.event_name != 'workflow_dispatch' || inputs.publish"]
+      )
+    self.assertIn('        run: .github/scripts/perf-history.sh "$RUNNER_TEMP"/perf/*.jsonl',
+        publish[0].splitlines())
     for needle in (
-        'schedule:', 'cron:', 'workflow_dispatch:', 'permissions:'
-      , 'contents: write', 'concurrency:', 'continue-on-error: true'
-      , 'run-perf.sh', 'perf-history.sh', 'HISTORY_BRANCH: ' + BRANCH
+        'permissions:', 'contents: write', 'concurrency:', 'continue-on-error: true'
+      , 'run-perf.sh', 'HISTORY_BRANCH: ' + BRANCH
       , 'upload-artifact', 'steps.measure.outcome'
       ):
       self.assertIn(needle, text)
