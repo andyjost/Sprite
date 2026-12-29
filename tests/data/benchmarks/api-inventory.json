@@ -745,7 +745,8 @@
     "status": "tested",
     "probes": [
       "values-equality",
-      "values-iterate"
+      "values-iterate",
+      "values-distinct"
     ]
   },
   "Values.__bool__": {

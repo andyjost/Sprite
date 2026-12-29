@@ -8,6 +8,7 @@ module Control.SetFunctions
   , foldValues, filterValues
   , minValue, minValueBy, maxValue, maxValueBy
   , values2list, printValues, sortValues, sortValuesBy
+  , distinctValues
   ) where
 
 import Data.List ( delete, minimum, minimumBy, maximum, maximumBy, sortBy )
@@ -93,6 +94,8 @@ evalS external
 
 
 --- Abstract type representing multisets of values.
+--- `values2list`, `sortValues`, `foldValues` and `printValues` use each value
+--- as often as the search produced it, but that number is not specified.
 data Values a = Values [a]
 
 --- Is a multiset of values empty?
@@ -223,3 +226,18 @@ allValues external
 --- Internal operation to extract all elements of a multiset of values.
 valuesOf :: Values a -> [a]
 valuesOf (Values s) = s
+
+
+------------------------------------------------------------------------
+--- Returns the values in ascending order, each once.
+--- As for `sortValues`, `<=` must be a total order on the type, which
+--- it is not for `Float` with NaN.
+--- Evaluates the whole multiset and uses O(n log n) comparisons for n members.
+distinctValues :: Ord a => Values a -> [a]
+distinctValues s = case sortValues s of
+  []     -> []
+  (x:xs) -> x : more x xs
+ where
+  more _ [] = []
+  more x (y:ys) | y <= x    = more x ys
+                | otherwise = y : more y ys

@@ -104,9 +104,17 @@ using that value in later comparisons.
 Set functions
 -------------
 
-A set function collects the values of a function into a set, so a program
-can ask whether a search has a value, how many or which is the
-smallest, without leaving the program.  ``set1 f`` is the set function of
+A set function collects the values of a function, so a program can ask
+whether a search has a value or which is the smallest, without leaving
+the program.  A value may occur more than once in the collection; how
+often is not specified.  ``isEmpty``, ``notEmpty``, ``minValue`` and
+``maxValue`` do not depend on how often a value occurs.
+``distinctValues`` lists each value once in ascending order when ``<=``
+is a total order on the type, which it is not for ``Float`` with NaN.
+When folding, use an operation for which extra copies make no difference,
+or fold over ``distinctValues``.
+
+``set1 f`` is the set function of
 the unary ``f`` and ``set0`` to ``set7`` cover the other arities.  The
 module ``Control.SetFunctions`` provides them with ``sortValues``,
 ``isEmpty`` and the other operations on a set.  The prompt of the REPL
