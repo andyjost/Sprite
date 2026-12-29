@@ -803,15 +803,25 @@ class TestWorkflow(unittest.TestCase):
       ]:
       self.assertIn(entry, job)
     self.assertIn('timeout-minutes: 240', job)
-    self.assertIn('SPRITE_TEST_FLAGS: interpret:${{ matrix.mode }}', job)
+    triggers = re.split(r'\n\w', ci.split('\non:', 1)[1], maxsplit=1)[0]
+    self.assertIn("\n  schedule:\n    - cron: '17 3 * * *'\n", triggers)
+    steps = job.split('\n    steps:', 1)[1].split('\n      - ')[1:]
+    header = ('name: Tests under interpret:${{ matrix.mode }}, '
+              '${{ matrix.suite }} ${{ matrix.shard }}\n')
+    tests = [s for s in steps if s.startswith(header)]
+    self.assertEqual(len(tests), 1)
+    self.assertNotRegex(tests[0], r'(?m)^        if *:')
+    lines = tests[0].splitlines()
+    self.assertIn('          SPRITE_TEST_FLAGS: interpret:${{ matrix.mode }}', lines)
     self.assertIn(
-        "run-tests.sh cxx '${{ matrix.pattern }}' ${{ matrix.shard }}", job
+        "        run: .github/scripts/run-tests.sh cxx '${{ matrix.pattern }}' ${{ matrix.shard }}"
+      , lines
       )
     self.assertNotIn('unit_cxx_interp.py', job)
     # Nightly runs stay unconditional; explicit requests belong to the full
     # tier. Platform receipts must not pick up these six additional jobs.
     self.assertEqual(
-        re.findall(r'^    if: (.+)$', job, re.M)
+        re.findall(r'^    if: (.*(?:\n {5}.*)*)', job, re.M)
       , ["github.event_name == 'schedule' || "
          "(github.event_name == 'workflow_dispatch' && inputs.tier == 'full' && inputs.interpreter)"]
       )
