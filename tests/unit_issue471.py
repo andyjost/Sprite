@@ -27,6 +27,7 @@ class CountingConverter(ToPython):
 
 
 class TestIssue471(cytest.TestCase):
+  @cytest.hardreset
   def test_both_orders(self):
     for flags in ({}, dict(interpret='all', jit='off')):
       curry.reset(**flags)
