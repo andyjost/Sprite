@@ -500,6 +500,12 @@ class ToPython(object):
     else:
       if self.interp is None or not isinstance(value, backends.Node):
         return value
+      if self.variable is not None and value.info is self.interp.backend.fundamental_symbols.PythonFree:
+        # Recover a captured Var before symbol lookup presents the marker
+        # as Prelude.unknown. Unowned markers keep that representation.
+        var = self.variable(value)
+        if var is not None:
+          return var
       from ..typecheck.builder import _partial_parts
       head, stored = _partial_parts(value) if value.info.is_partial else (value.info, value.successors)
       from ..backends.cxx import curryrtbindings as curryrt

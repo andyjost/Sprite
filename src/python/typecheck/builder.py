@@ -1345,7 +1345,9 @@ class TypedBuilder:
       node = pending.pop()
       if node.id() in copies:
         continue
-      if node.id() in shared or inspect.isa_freevar(node):
+      # A returned Function can be an argument before the enclosing goal
+      # supplies its variables. Its private allocators still belong to it.
+      if node.id() in shared or inspect.isa_freevar(node) or node.info is self.fsyms.PythonFree:
         copies[node.id()] = node
       elif node.info.name == GENERATOR_NODE and IteratorCursor.of_node(node) is not None:
         cursor = IteratorCursor.of_node(node).fork()
@@ -1359,9 +1361,9 @@ class TypedBuilder:
       if node.id() in seen:
         continue
       seen.add(node.id())
-      if node.id() in shared or inspect.isa_freevar(node):
-        continue
       copy = copies[node.id()]
+      if copy.id() == node.id():
+        continue
       for index, child in enumerate(node.successors):
         if isinstance(child, backends.Node):
           copy.set_successor(index, copies[child.id()])
