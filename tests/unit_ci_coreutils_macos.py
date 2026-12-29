@@ -122,8 +122,14 @@ printf 'all:\n\t@true\ninstall:\n\tmkdir -p "%%s/bin"\n\tcp timeout "%%s/bin/tim
                                    ('frontend', 'matrix.runner', 'macos-15-intel')]:
       with self.subTest(workflow=name):
         text = (ROOT / ('.github/workflows/' + name + '.yml')).read_text()
-        job = re.split(r'\n  [\w-]+:\n', text.split('\n  macos:\n', 1)[1])[0]
+        jobs = text.split('\njobs:', 1)[1]
+        job = re.split(r'\n  [\w-]+:', jobs.split('\n  macos:\n', 1)[1], maxsplit=1)[0]
+        # Include more deeply indented continuations of each if expression.
+        job_conditions = re.findall(r'^    if *: *(.*(?:\n {5}.*)*)', job, re.M)
         if name == 'ci':
+          self.assertEqual(job_conditions, [
+              "github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' "
+              "|| startsWith(github.ref, 'refs/heads/wt/macos')"])
           # The platform tier omits Intel; full and master retain both shards.
           # A literal Intel include would add it back to the platform tier.
           # Pin the whole matrix so that runner selection, architecture and
@@ -142,6 +148,7 @@ printf 'all:\n\t@true\ninstall:\n\tmkdir -p "%%s/bin"\n\tcp timeout "%%s/bin/tim
           self.assertIn('    runs-on: ${{ matrix.runner }}\n', job)
           self.assertIn('    continue-on-error: ${{ matrix.experimental }}\n', job)
         else:
+          self.assertEqual(job_conditions, [])
           self.assertIn('runner: macos-15-intel', job)
         condition = selector + " == '" + intel + "'"
         branch = job.split('if [ "${{ ' + selector + ' }}" = ' + intel + ' ]; then', 1)[1].split('fi', 1)[0]
@@ -149,23 +156,32 @@ printf 'all:\n\t@true\ninstall:\n\tmkdir -p "%%s/bin"\n\tcp timeout "%%s/bin/tim
         self.assertNotIn('coreutils', intel_branch)
         self.assertIn('HOMEBREW_NO_INSTALL_UPGRADE=1', intel_branch)
         self.assertIn('brew install gmp coreutils make', arm_branch)
-        steps = re.split(r'\n      - ', job)
-        restore = next(s for s in steps if 'id: coreutils\n' in s)
-        build = next(s for s in steps if 'name: Build GNU coreutils\n' in s)
-        save = next(s for s in steps if 'name: Save GNU coreutils\n' in s)
-        use = next(s for s in steps if 'name: Use GNU coreutils\n' in s)
-        self.assertIn('actions/cache/restore@v4', restore)
-        self.assertIn('actions/cache/save@v4', save)
-        for step in (restore, build, save, use):
-          self.assertIn('if: ' + condition, step)
-        for step in (build, save):
-          self.assertIn("&& steps.coreutils.outputs.cache-hit != 'true'", step)
+        steps = job.split('\n    steps:', 1)[1].split('\n      - ')[1:]
+
+        def coreutils_step(action, expected):
+          header = 'name: %s GNU coreutils\n' % action
+          matches = [s for s in steps if s.startswith(header)]
+          self.assertEqual(len(matches), 1, header)
+          step = matches[0]
+          conditions = re.findall(r'^        if *: *(.*(?:\n {9}.*)*)', step, re.M)
+          self.assertEqual(conditions, [expected], action)
+          return step
+
+        miss = condition + " && steps.coreutils.outputs.cache-hit != 'true'"
+        restore = coreutils_step('Restore', condition)
+        build = coreutils_step('Build', miss)
+        save = coreutils_step('Save', miss)
+        use = coreutils_step('Use', condition)
+        self.assertIn('        id: coreutils', restore.splitlines())
+        self.assertIn('        uses: actions/cache/restore@v4', restore.splitlines())
+        self.assertIn('        uses: actions/cache/save@v4', save.splitlines())
         key = re.search(r'          key: (.+)', restore).group(1)
         self.assertEqual(re.search(r'          key: (.+)', save).group(1), key)
         self.assertEqual(key, "coreutils-macos-x86_64-${{ hashFiles('.github/scripts/install-coreutils-macos.sh') }}")
         for step in (restore, save):
           self.assertIn('path: ~/sprite-coreutils', step)
-        self.assertIn('.github/scripts/install-coreutils-macos.sh "$HOME/sprite-coreutils"', build)
+        self.assertIn('        run: .github/scripts/install-coreutils-macos.sh "$HOME/sprite-coreutils"',
+                      build.splitlines())
         self.assertEqual(steps.index(save), steps.index(build) + 1)
         self.assertLess(steps.index(restore), steps.index(build))
         self.assertLess(steps.index(save), steps.index(use))

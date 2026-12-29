@@ -12,6 +12,7 @@ import shutil
 import statistics
 import struct
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,6 +120,16 @@ def upstream_pi(relative, suffix, data):
   return data
 
 
+def check_library_product(label, relative, suffix, expected, actual):
+  if label in ('baseline', 'list'):
+    expected = upstream_pi(relative, suffix, expected)
+  # All four writers use writeModule's text handle (native newlines).
+  # The pins are LF on every checkout; compare the output as written.
+  if sys.platform == 'win32':
+    expected = expected.replace(b'\n', b'\r\n')
+  assert expected == actual, (label, relative.name, suffix)
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   for name in ('binary', 'baseline-binary', 'list-binary', 'output'):
@@ -141,13 +152,12 @@ def main():
     for source in sources:
       compile_module(binary, source, library)
     for source in sources:
-      original = ROOT / 'curry/lib' / source.relative_to(library)
+      relative = source.relative_to(library)
+      original = ROOT / 'curry/lib' / relative
       for suffix in ('.fcy', '.fint', '.acy', '.icurry'):
         pin = original.parent / '.curry/sprite-pakcs-3.10.0' / (original.stem + suffix)
-        expected = pin.read_bytes()
-        if label in ('baseline', 'list'):
-          expected = upstream_pi(source.relative_to(library), suffix, expected)
-        assert expected == product(source, suffix).read_bytes(), (label, source.name, suffix)
+        check_library_product(label, relative, suffix, pin.read_bytes(),
+                              product(source, suffix).read_bytes())
         if label == 'list':
           # The list patch must preserve every byte, independent of pins.
           baseline_source = roots['baseline'] / 'lib' / source.relative_to(library)

@@ -288,6 +288,49 @@ class TestCurrentFrontend(unittest.TestCase):
 
 
 class TestPatchGate(unittest.TestCase):
+  def test_library_product_bytes(self):
+    root = pathlib.Path(__file__).resolve().parent.parent
+    check = runpy.run_path(str(root / 'frontend/check-patches.py'))['check_library_product']
+    corrected = b'Floatc 3.141592653589793)'
+    old = b'Floatc 3.1415926535897927)'
+    prelude, other = pathlib.Path('Prelude.curry'), pathlib.Path('Other.curry')
+    for platform, nl, wrong in [('win32', b'\r\n', b'\n'), ('linux', b'\n', b'\r\n')]:
+      with self.subTest(platform=platform), mock.patch.object(sys, 'platform', platform):
+        for label in ('baseline', 'list', 'float', 'combined'):
+          pi = old if label in ('baseline', 'list') else corrected
+          check(label, prelude, '.fcy', corrected, pi)
+          check(label, prelude, '.acy', corrected + b'\n', pi + nl)
+          check(label, other, '.acy', corrected + b'\n', corrected + nl)
+          for module, bad in [(prelude, corrected if pi == old else old), (other, old)]:
+            with self.assertRaises(AssertionError):
+              check(label, module, '.acy', corrected + b'\n', bad + nl)
+
+        pin = b'a\nb\n'
+        check('baseline', other, '.acy', pin, b'a' + nl + b'b' + nl)
+        check('baseline', other, '.icurry', b'a\nb', b'a' + nl + b'b')
+        check('baseline', other, '.fint', b'a', b'a')
+        for bad in (b'x' + nl + b'b' + nl, b'a' + wrong + b'b' + wrong,
+                    b'a' + wrong + b'b' + nl, b'a' + nl + b'b'):
+          with self.subTest(bad=bad), self.assertRaises(AssertionError):
+            check('baseline', other, '.acy', pin, bad)
+
+  def test_library_newline_work(self):
+    root = pathlib.Path(__file__).resolve().parent.parent
+    check = runpy.run_path(str(root / 'frontend/check-patches.py'))['check_library_product']
+    for size in (256, 512):
+      visited = []
+      class Counted(bytes):
+        def replace(self, *args):
+          visited.append(len(self))
+          return super().replace(*args)
+      pin = Counted(b'x\n' * size)
+      with mock.patch.object(sys, 'platform', 'linux'):
+        check('baseline', pathlib.Path('M.curry'), '.acy', pin, bytes(pin))
+      self.assertEqual(visited, [])
+      with mock.patch.object(sys, 'platform', 'win32'):
+        check('baseline', pathlib.Path('M.curry'), '.acy', pin, b'x\r\n' * size)
+      self.assertEqual(visited, [len(pin)])
+
   def test_only_prelude_pi_is_the_upstream_exception(self):
     root = pathlib.Path(__file__).resolve().parent.parent
     upstream_pi = runpy.run_path(str(root / 'frontend/check-patches.py'))['upstream_pi']
