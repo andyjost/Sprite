@@ -1347,7 +1347,7 @@ it does not require a primitive to export a mangled C++ data symbol.
 Unregistered externals continue to raise ``not implemented`` when called.
 ``Data.Global.globalT`` declares a top-level entity: its key is its qualified
 name and its initial value has a type without type variables. Its initializer
-runs in a capsule and must be closed: reaching a caller's choice, binding or
+runs in a capsule and must be closed: detecting a caller's choice, binding or
 free variable raises ``EvaluationError`` naming the key. A second definition
 of a key must give the same initial value or raise the same error (#266,
 owner decision of 2026-11-08). One ground value is stored, no value fails,
@@ -1355,8 +1355,7 @@ and multiple values raise an error naming the key.
 A free variable of a term built from Python uses a private runtime descriptor.
 A Curry call of ``Prelude.unknown`` is an ordinary call, evaluated where it
 stands, including inside the initializer. The inliner keeps a call whose
-inlining would bring a free-variable declaration into the caller, so the
-result of a program with ``Data.Global`` does not depend on the inline budget.
+inlining would bring a free-variable declaration into the caller.
 A function value storing a Python-built variable no longer compares equal
 to one storing a call of ``unknown``. The compiler generation is 35;
 products of generation 34 are made again at the first import (#275).

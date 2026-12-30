@@ -5,6 +5,10 @@ Release Notes
 Unreleased
 ==========
 
+The ``Data.Global`` temporary global guarantee covers only conventional
+closed, ground top-level definitions. Claims of independence from the
+inline budget exclude caller-supplied lazy initializers (#451).
+
 ``Control.SetFunctions`` adds ``distinctValues`` to list each value once
 in ascending order when ``<=`` is a total order on the type.
 How often a set function produces a value is not specified (#522).
