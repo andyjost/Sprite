@@ -245,6 +245,25 @@ class TestFixBound(cytest.TestCase):
     self.assertNotEqual(a, m.And(m.Not(p.id(m.T)), m.Not(p.id(m.T))))
     self.assertNotEqual(a, m.And(m.Not(x), m.Not(p.id(m.F))))
 
+  def test_distinct_choice_references(self):
+    # Leaving Not must not free the number of the choice inside it (#531).
+    m = self.m
+    def pair():
+      a, b = curry.choice(m.T, m.F), curry.choice(m.T, m.F)
+      prefix = m.And(m.Not(a), b)
+      return m.And(prefix, a), m.And(prefix, b)
+
+    x, y = pair()
+    copy_x, copy_y = pair()
+    left, right = (set(map(str, curry.eval(t))) for t in (x, y))
+    self.assertIn('And (And (Not T) F) T', left - right)
+    self.assertIn('And (And (Not F) T) T', right - left)
+    for original, copy in ((x, copy_x), (y, copy_y)):
+      self.assertEqual(original, copy)
+      self.assertEqual(hash(original), hash(copy))
+    self.assertNotEqual(x, y)
+    self.assertEqual(len({x, y, copy_x, copy_y}), 2)
+
   def test_shared_cycle_at_different_depths(self):
     def ones():
       return curry.let(curry.ref('a'), a=self.p[':'](1, curry.ref('a')))
