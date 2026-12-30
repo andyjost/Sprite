@@ -1316,6 +1316,7 @@ def _graph_key_general(root, variables=None, *, compress=True, pool=None):
   from .. import backends, inspect
   from ..backends.cxx import curryrtbindings as curryrt
   records, completed, seen, results = [], {}, {}, []
+  ref_counts = {}
   # Computation references are local to one element. Only a subtree
   # containing neither computations nor their references can cross roots.
   computations = 0
@@ -1375,9 +1376,7 @@ def _graph_key_general(root, variables=None, *, compress=True, pool=None):
         return _graph_key_general(root, variables, compress=False, pool=pool)
       index = record(('ref', seen[identity]))
     else:
-      # As in the preorder key, only ancestors and computations own
-      # reference numbers. A constructor releases its number on exit.
-      seen[identity] = len(seen)
+      number = len(seen)
       children = tuple(node.successors)
       info = node.info
       head = ('partial', info.arity) if info.is_partial else id(info)
@@ -1385,6 +1384,15 @@ def _graph_key_general(root, variables=None, *, compress=True, pool=None):
       constructor = inspect.isa_ctor(node)
       if not constructor:
         computations += 1
+        if compress:
+          # Leaving a constructor can return len(seen) to a number still
+          # held by a computation. Keep its first use compatible with the
+          # cyclic preorder key and distinguish each later computation.
+          prior = ref_counts.get(number, 0)
+          ref_counts[number] = prior + 1
+          if prior:
+            number = (number, prior)
+      seen[identity] = number
       pending.append((True, (identity, label, len(children), constructor, computations)))
       pending.extend((False, child) for child in reversed(children))
       continue
