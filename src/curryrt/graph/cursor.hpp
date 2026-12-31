@@ -51,13 +51,19 @@ namespace curryrt
     GuardList      guards;
 
     Variable() {}
-    Variable(Node *, index_type, bool update_fwd_nodes=true); // indexing.hxx
+    Variable(Variable const &) = default;
+    Variable(Variable &&) = default;
+    Variable & operator=(Variable const &) = default;
+    // As for skip, force the annotated members inline: GCC can leave their
+    // path and guard operations out of line in generated steps.
+    __attribute__((always_inline)) Variable & operator=(Variable &&) = default;
+    __attribute__((always_inline)) Variable(Node *, index_type, bool update_fwd_nodes=true); // indexing.hxx
     Variable operator[](index_type) const;                      // indexing.hxx
 
     // The node that successor ``pos`` of the target denotes, for an argument
     // that a step only passes on: what (*this)[pos].rvalue() yields, without
     // the Variable when none is needed.  See indexing.hxx.
-    Node * successor_node(index_type pos) const;
+    __attribute__((always_inline)) Node * successor_node(index_type pos) const;
 
     // The node this variable denotes, wrapped in any set guards crossed on
     // the way to it.  An unassigned variable yields nullptr.  Generated code
@@ -79,7 +85,7 @@ namespace curryrt
     // and the guards crossed.  ``skip`` steps over forward nodes and set
     // guards at the target; ``parent`` is the node whose slot the target is,
     // or null at the root.
-    void index(Node * root, index_type pos, bool update_fwd_nodes);
+    __attribute__((always_inline)) void index(Node * root, index_type pos, bool update_fwd_nodes);
     // Always inline: an argument access of a step makes no call (see
     // indexing.hxx), whatever the optimizer decides; without strict
     // aliasing GCC left it out of line (unit_cxx_heap.py checks).
