@@ -233,16 +233,13 @@ class TestGeneratedCode(cytest.TestCase):
 
 @unittest.skipIf(shutil.which('objdump') is None, 'objdump is not installed')
 @cytest.linux_only('reads the disassembly of GNU objdump of an ELF object')
-@cytest.skipIfInterpreted(
-    'the tests read the objects and the generated code of Tak1 and Fib'
-  )
+@cytest.skipIfInterpreted('the tests read compiled steps')
 class TestStepFunctions(cytest.TestCase):
   '''
   The steps of tak and fibgen build no Variable: their code refers to none
   of the functions a Variable brings in (the release of its inline storage,
-  the guarded rvalue), and the generated text declares none.  Under
-  interpret:new and interpret:all no object of the two modules is made, so
-  the tests skip there.
+  the guarded rvalue), and the generated text declares none.  The steps of
+  ReverseUser and the Prelude do use Variables, but inline the accessors.
   '''
   BENCHMARKS = os.path.join(HERE, 'data', 'curry', 'benchmarks')
   # The release of the inline storage, the constructor and destructor of
@@ -295,6 +292,22 @@ class TestStepFunctions(cytest.TestCase):
       self.assertIsNotNone(match, step)
       self.assertNotIn('Variable', match.group(1))
       self.assertIn('successor_node', match.group(1))
+
+  @unittest.skipUnless(
+      config.cxx_flavor() == 'release' and not curry.flags['debug']
+    , 'checks inlining in release code'
+    )
+  def test_variable_accessors_inline(self):
+    # GCC can call a local clone (.isra or .constprop) instead of the
+    # original. Match the member, not its suffix. aSEO is move assignment.
+    accessor = re.compile(r'8Variable(?:C[12]EPNS_4NodeE|5indexE|aSEO|14successor_nodeE)')
+    for name, step in ('ReverseUser', 'CyF11ReverseUser6append'), ('Prelude', 'CyF7Prelude3map'):
+      with self.subTest(module=name):
+        module = curry.import_(name, path=[self.BENCHMARKS] + curry.path)
+        refs = self.references(getHandle(module).sofilename)
+        self.assertIn(step, refs)
+        calls = {r for targets in refs.values() for r in targets if accessor.search(r)}
+        self.assertEqual(sorted(calls), [])
 
 
 @unittest.skipIf(config.cxx_tool() is None, 'no C++ compiler is installed')
