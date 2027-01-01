@@ -9,7 +9,7 @@ dynamic = ["version"]
 description = "Sprite is an implementation of the multi-paradigm programming language Curry, embedded in Python."
 readme = "README.pypi.md"
 requires-python = ">=3.11.4"
-dependencies = ["curry-frontend>=3.1.0"]
+dependencies = ["curry-frontend>=3.1.0.post3"]
 license = "BSD-3-Clause"
 license-files = ["LICENSE", "curry/lib/LICENSE", "curry/lib/NOTICE", "curry/containers/LICENSE", "curry/containers/NOTICE", "extern/pybind11/LICENSE", "extern/xxhash/LICENSE"]
 classifiers = [

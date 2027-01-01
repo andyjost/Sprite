@@ -2,8 +2,8 @@
 Release Notes
 =============
 
-Unreleased
-==========
+0.9.0a5 (unreleased)
+====================
 
 The ``Data.Global`` temporary global guarantee covers only conventional
 closed, ground top-level definitions. Claims of independence from the
@@ -22,8 +22,10 @@ and ``references`` expose the finer view. ``curry.info(M)`` adds
 ``definitions`` and ``compilation``. Missing definition text raises
 ``DefinitionUnavailableError``. The scheme makes no cross-release promise.
 
-The front-end build recipe is now ``curry-frontend`` 3.1.0.post3, a minimal
-patch-carrying fork of 3.1.0. Decimal float literals use Haskell's ``read``
+Sprite 0.9.0a5 requires ``curry-frontend>=3.1.0.post3``, so an upgrade
+from a4 replaces the compiler that misreads seven float literals (#475).
+The published wheel is a minimal patch-carrying fork of upstream 3.1.0.
+Decimal float literals use Haskell's ``read``
 through the lexer hunks of
 `upstream #155 <https://github.com/cau-placc/curry-frontend/pull/155>`_ (#475,
 `upstream #154 <https://github.com/cau-placc/curry-frontend/issues/154>`_),
@@ -32,8 +34,7 @@ and list literals collect type predicates once (#477). ``pi`` is
 Overflow remains
 infinity. Sprite reads non-finite FlatCurry and ICurry literals and invalidates
 user products after a compiler upgrade. The list patch is to be offered upstream.
-The published front-end package remains 3.1.0.post2 until the release workflow
-is dispatched.
+
 Sprite's own ``Data.Hash`` provides native ``xxh3_128Words :: [Int] -> Int``
 with scheme ``sprite-words-xxh3-128-draft1``. Each checked 64-bit word is
 encoded least significant byte first; the unseeded XXH3 result is a
