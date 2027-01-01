@@ -56,7 +56,7 @@ jobs:
       - name: Tools
         run: |
           set -euxo pipefail
-          python -m pip install --quiet cmake ninja scikit-build-core numpy llvmlite psutil curry-frontend==3.1.0.post2
+          python -m pip install --quiet cmake ninja scikit-build-core numpy llvmlite psutil curry-frontend==3.1.0.post3
           cmake --version
           clang++ --version || echo "no clang++ on PATH"
           ninja --version

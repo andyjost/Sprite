@@ -26,9 +26,9 @@ def script(name):
   return module
 
 
-# The Requires-Dist lines of the wheels and the sdist, in order: the front
-# end and the extra jit (llvmlite).
-REQUIREMENTS = ('curry-frontend>=3.1.0', 'llvmlite>=0.50; extra == "jit"')
+# Pin the release and its Requires-Dist lines independently of the build.
+VERSION = '0.9.0a5'
+REQUIREMENTS = ('curry-frontend>=3.1.0.post3', 'llvmlite>=0.50; extra == "jit"')
 
 
 class TestDistribution(cytest.TestCase):
@@ -80,12 +80,12 @@ class TestDistribution(cytest.TestCase):
     self.assertEqual(frontend['name'], 'curry-frontend')
     self.assertEqual(frontend['authors'], [{'name': 'Andy Jost'}])
     self.assertIn('Sprite', project['description'])
-    self.assertEqual((ROOT / 'VERSION').read_text().strip(), '0.9.0a4')
+    self.assertEqual((ROOT / 'VERSION').read_text().strip(), VERSION)
     self.assertEqual(project['license'], 'BSD-3-Clause')
     self.assertIn('Development Status :: 3 - Alpha', project['classifiers'])
     self.assertTrue((ROOT / project['readme']).is_file())
     self.assertEqual(set(project['urls']), {'Homepage', 'Documentation', 'Source', 'Issues'})
-    self.assertEqual(project['dependencies'], ['curry-frontend>=3.1.0'])
+    self.assertEqual(project['dependencies'], [REQUIREMENTS[0]])
     self.assertEqual(project['optional-dependencies'], {'jit': ['llvmlite>=0.50']})
     self.assertEqual(data['build-system']['requires'],
         ['scikit-build-core>=1.1', 'cmake>=3.24', 'ninja'])
@@ -136,6 +136,7 @@ class TestDistribution(cytest.TestCase):
         self.assertEqual(metadata['Author'], 'Andy Jost')
         self.assertIsNone(metadata['Author-email'])
         # The front end the package needs, and the extra jit (llvmlite).
+    self.assertEqual(metadata['Version'], VERSION)
     self.assertEqual(metadata.get_all('Requires-Dist'), list(REQUIREMENTS))
     self.assertEqual(metadata.get_all('Provides-Extra'), ['jit'])
 
@@ -232,7 +233,7 @@ else:
   def distributions(self, directory, requirements=REQUIREMENTS):
     '''A matrix fixture for testing the publication gate, without native code.'''
     gate = script('check-dist')
-    metadata = ('Metadata-Version: 2.4\nName: curry\nVersion: 0.9.0a4\n'
+    metadata = (f'Metadata-Version: 2.4\nName: curry\nVersion: {VERSION}\n'
                 'Author: Andy Jost\n'
                 'License-Expression: BSD-3-Clause\n'
                 'License-File: extern/xxhash/LICENSE\n'
@@ -241,34 +242,34 @@ else:
                 + ''.join('Requires-Dist: %s\n' % req for req in requirements) + '\n')
     for py, abi in gate.PYTHONS:
       for tag, suffix in gate.PLATFORMS:
-        path = Path(directory) / f'curry-0.9.0a4-{py}-{abi}-{tag}.whl'
+        path = Path(directory) / f'curry-{VERSION}-{py}-{abi}-{tag}.whl'
         with zipfile.ZipFile(path, 'w') as archive:
-          archive.writestr('curry-0.9.0a4.dist-info/METADATA', metadata)
+          archive.writestr(f'curry-{VERSION}.dist-info/METADATA', metadata)
           archive.writestr('curry/_sprite/lib/curryrt-helpers.bc', b'BC')
           archive.writestr('curry/_sprite/sysconfig/jit_bitcode', 'lib/curryrt-helpers.bc\n')
-          archive.writestr('curry-0.9.0a4.dist-info/licenses/extern/xxhash/LICENSE', '')
+          archive.writestr(f'curry-{VERSION}.dist-info/licenses/extern/xxhash/LICENSE', '')
           archive.writestr('curry/_sprite/licenses/xxhash-LICENSE', '')
           for module in ('Hash', 'FloatBits'):
             archive.writestr(f'curry/_sprite/curry/lib/Data/{module}.curry', '')
             for ext in ('.icy', '.fint', '.icurry', '.icy.imports', '.icy.source', '.img'):
               archive.writestr('curry/_sprite/curry/lib/Data/.curry/sprite-pakcs-3.10.0/'
                                + module + ext, '')
-          for required in gate.containers_wheel_files(tag, '0.9.0a4'):
+          for required in gate.containers_wheel_files(tag, VERSION):
             archive.writestr(required, b'fixture')
         path.with_suffix(suffix).write_text('Report fixture\n')
-    with tarfile.open(Path(directory) / 'curry-0.9.0a4.tar.gz', 'w:gz') as archive:
+    with tarfile.open(Path(directory) / f'curry-{VERSION}.tar.gz', 'w:gz') as archive:
       for name in gate.SDIST_FILES:
-        info = tarfile.TarInfo('curry-0.9.0a4/' + name)
+        info = tarfile.TarInfo(f'curry-{VERSION}/' + name)
         archive.addfile(info, io.BytesIO())
     return gate
 
   def test_complete_matrix(self):
     with tempfile.TemporaryDirectory() as directory:
       gate = self.distributions(directory)
-      gate.check(directory, '0.9.0a4', 'v0.9.0a4')
+      gate.check(directory, VERSION, 'v' + VERSION)
 
   def test_wrong_distribution_identity(self):
-    for old, new in [('curry-', 'currylang-'), ('0.9.0a4', '0.9.0a1')]:
+    for old, new in [('curry-', 'currylang-'), (VERSION, '0.9.0a1')]:
       with self.subTest(replacement=new), tempfile.TemporaryDirectory() as directory:
         gate = self.distributions(directory)
         path = next(Path(directory).glob('*.whl'))
@@ -277,14 +278,14 @@ else:
         suffix = next(s for tag, s in gate.PLATFORMS if tag in path.name)
         path.with_suffix(suffix).rename(renamed.with_suffix(suffix))
         with self.assertRaises(AssertionError):
-          gate.check(directory, '0.9.0a4')
+          gate.check(directory, VERSION)
 
   def test_missing_freethreaded_wheel(self):
     with tempfile.TemporaryDirectory() as directory:
       gate = self.distributions(directory)
       next(Path(directory).glob('*-cp314-cp314t-manylinux_2_28_x86_64.whl')).unlink()
       with self.assertRaisesRegex(AssertionError, 'thirty wheels'):
-        gate.check(directory, '0.9.0a4')
+        gate.check(directory, VERSION)
 
   def test_missing_jit_bitcode(self):
     '''A wheel without the bitcode of the JIT helpers fails the gate.'''
@@ -298,7 +299,7 @@ else:
           if name != 'curry/_sprite/lib/curryrt-helpers.bc':
             archive.writestr(name, data)
       with self.assertRaisesRegex(AssertionError, 'no bitcode of the JIT helpers'):
-        gate.check(directory, '0.9.0a4')
+        gate.check(directory, VERSION)
 
   def test_missing_containers_object(self):
     with tempfile.TemporaryDirectory() as directory:
@@ -312,15 +313,17 @@ else:
           if name != missing:
             archive.writestr(name, data)
       with self.assertRaisesRegex(AssertionError, 'missing bundled containers product .*Map.so'):
-        gate.check(directory, '0.9.0a4')
+        gate.check(directory, VERSION)
 
   def test_runtime_dependencies(self):
-    for requirements in [(), ('curry-frontend>=3.1.0', 'uv'), REQUIREMENTS[:1]]:
+    # The old minimum lets pip keep the compiler with the rounding bug (#475).
+    old_minimum = ('curry-frontend>=3.1.0', REQUIREMENTS[1])
+    for requirements in [(), (REQUIREMENTS[0], 'uv'), REQUIREMENTS[:1], old_minimum]:
       with self.subTest(requirements=requirements):
         with tempfile.TemporaryDirectory() as directory:
           gate = self.distributions(directory, requirements=requirements)
           with self.assertRaises(AssertionError):
-            gate.check(directory, '0.9.0a4')
+            gate.check(directory, VERSION)
 
   def test_wrong_platform(self):
     with tempfile.TemporaryDirectory() as directory:
@@ -330,20 +333,20 @@ else:
       path.rename(renamed)
       path.with_suffix('.auditwheel.txt').rename(renamed.with_suffix('.auditwheel.txt'))
       with self.assertRaises(AssertionError):
-        gate.check(directory, '0.9.0a4')
+        gate.check(directory, VERSION)
 
   def test_missing_auditwheel_evidence(self):
     with tempfile.TemporaryDirectory() as directory:
       gate = self.distributions(directory)
       next(Path(directory).glob('*.auditwheel.txt')).unlink()
       with self.assertRaisesRegex(AssertionError, 'Missing auditwheel show report'):
-        gate.check(directory, '0.9.0a4')
+        gate.check(directory, VERSION)
 
   def test_wrong_release_tag(self):
     with tempfile.TemporaryDirectory() as directory:
       gate = self.distributions(directory)
       with self.assertRaises(AssertionError):
-        gate.check(directory, '0.9.0a4', 'v0.9.0')
+        gate.check(directory, VERSION, 'v0.9.0')
 
   def test_elf_symbol_floor(self):
     repair = script('repair')
@@ -355,7 +358,7 @@ else:
   def test_auditwheel_symbol_verdict(self):
     repair = script('repair')
     # The filename alone must never be enough to pass an audit.
-    report = ('curry-0.9.0a4-cp311-cp311-manylinux_2_28_x86_64.whl is '
+    report = (f'curry-{VERSION}-cp311-cp311-manylinux_2_28_x86_64.whl is '
               'consistent with the following platform tag: "linux_x86_64".')
     with self.assertRaises(AssertionError):
       repair.check_auditwheel_report(report)

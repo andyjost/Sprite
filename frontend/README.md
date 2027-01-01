@@ -1,11 +1,10 @@
 # curry-frontend
 
-The package supports front end 2.0.0 with PAKCS 3.4.1 (the default) and
-front end 3.1.0 with PAKCS 3.10.0. Since 2026-10-26 the distribution
-`curry` depends on `curry-frontend>=3.1.0` at run time: its wheels carry
-the pinned library products of that front end, whose interfaces and
-instance names the front end 2.0.0 cannot read. 2.0.0 serves the legacy
-pair of a checkout build.
+The default pair is front end 3.1.0 with PAKCS 3.10.0; front end 2.0.0
+with PAKCS 3.4.1 remains supported for checkout builds. Sprite 0.9.0a5
+requires `curry-frontend>=3.1.0.post3` at run time: its wheels carry
+the pinned library products of upstream 3.1.0, whose interfaces and
+instance names the front end 2.0.0 cannot read.
 Nothing is published by a push: the owner dispatches the protected release
 workflow after reviewing the source-build artifacts.
 
@@ -119,8 +118,8 @@ conda's GMP with `$ORIGIN/../lib`. Conda builds remain reviewer work.
 
 ## Minimal 3.1.0 fork (post3 recipe)
 
-The published package remains 3.1.0.post2 until the owner dispatches the
-release workflow. The post3 recipe carries only two source patches:
+`curry-frontend` 3.1.0.post3 is published on PyPI for all five platforms.
+It carries only two source patches:
 
 - Decimal literals use Haskell's read through upstream's lexer fix
   [curry-frontend#155](https://github.com/cau-placc/curry-frontend/pull/155)

@@ -1666,8 +1666,8 @@ curry-frontend#155, fixing #475 and curry-frontend#154) and repeated list-predic
 collection (#477); it retains infinity on overflow. The fork stays minimal,
 and the list patch is to be offered upstream. Patch hashes accompany
 the wheel in ``build-info.json``. See ``frontend/README.md`` for the local
-regression command and CI controls. The published revision is still post2
-until the owner dispatches the release workflow.
+regression command and CI controls. The published revision is 3.1.0.post3;
+Sprite 0.9.0a5 requires ``curry-frontend>=3.1.0.post3``.
 
 Source completion receipts now include ``cache.compiler_identity()``. It
 hashes the configured executable and, when installed, the front-end wheel's
